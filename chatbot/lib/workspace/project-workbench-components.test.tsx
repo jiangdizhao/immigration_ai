@@ -380,6 +380,7 @@ test("the task panel shows per-target commercial status without implying a schoo
   const copy = getWorkspaceCopy("en").projectEntry;
   const markup = renderToStaticMarkup(
     React.createElement(ProjectTaskWorkspacePanel, {
+      commercialPreparationCopy: getWorkspaceCopy("en").commercialPreparation,
       journeyLoad: readyLoad(withCommercial),
       onOpenWorkspace: () => undefined,
       onRefresh: () => undefined,
@@ -745,6 +746,7 @@ test("the task panel shows selected matter metadata and navigates to existing se
   const copy = getWorkspaceCopy("en").projectEntry;
   const markup = renderToStaticMarkup(
     React.createElement(ProjectTaskWorkspacePanel, {
+      commercialPreparationCopy: getWorkspaceCopy("en").commercialPreparation,
       journeyCopy: copy.projectJourney,
       journeyLoad: readyLoad(buildJourney()),
       locale: "en",
@@ -799,6 +801,7 @@ test("School, Admissions and Student 500 selections show distinct read-only reco
   const renderTarget = (selectedNodeId: string) =>
     renderToStaticMarkup(
       React.createElement(ProjectTaskWorkspacePanel, {
+        commercialPreparationCopy: getWorkspaceCopy("en").commercialPreparation,
         journeyCopy: copy.projectJourney,
         journeyLoad: readyLoad(journey),
         locale: "en",
@@ -860,6 +863,7 @@ test("closed Projects retain history details while suppressing section entry", (
   };
   const markup = renderToStaticMarkup(
     React.createElement(ProjectTaskWorkspacePanel, {
+      commercialPreparationCopy: getWorkspaceCopy("en").commercialPreparation,
       journeyCopy: copy.projectJourney,
       journeyLoad: readyLoad(journey),
       locale: "en",
@@ -912,6 +916,7 @@ test("an unavailable Project State read does not render stale target metadata", 
   );
   const task = renderToStaticMarkup(
     React.createElement(ProjectTaskWorkspacePanel, {
+      commercialPreparationCopy: getWorkspaceCopy("en").commercialPreparation,
       journeyCopy: copy.projectJourney,
       journeyLoad: failedLoad,
       locale: "en",

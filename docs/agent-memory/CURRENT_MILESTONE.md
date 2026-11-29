@@ -1,3 +1,38 @@
+<!-- BEGIN PHASE15_FINAL_OWNER_CLOSEOUT_2026_11_30 -->
+## Current milestone — Phase 15 closed with limitations (2026-11-30)
+
+**Owner decision:** `PHASE15_CLOSED_WITH_LIMITATIONS`, including `PHASE15_M5_OWNER_ACCEPTED_WITH_LIMITATIONS`. `LIVE_PRODUCTION_NO_GO` remains.
+
+All five milestone boundaries remain recorded: M1 engineering accepted with limitations; M2 and M3 owner accepted with limitations; M4 owner accepted with reduced scope and limitations; M5 owner accepted only within the implemented bounded scope. M4 extended T4, T7, and T2/T6 remain unaccepted.
+
+M5’s actual PostgreSQL lifecycle passed in the dedicated synthetic lab only, with migration history verified through 0058 (59 entries). Consent withdrawal and re-grant, request/response persistence with unverified customer provenance, isolation checks, and fresh-process readback passed. School Applications remained unchanged and no package was created. Migrations in that lab are not evidence of installation elsewhere.
+
+The Build was blocked by Google Fonts network access; TypeScript remains at 44 historical diagnostics. Authenticated browser, real-provider/model, and actual human staff evaluation were NOT RUN. Restricted document, Fact, and private-package access remains unavailable. The original full M5 product acceptance is not established. No Phase 16 work or production activation is authorized by this closeout.
+<!-- END PHASE15_FINAL_OWNER_CLOSEOUT_2026_11_30 -->
+
+<!-- BEGIN PHASE15_M5_FINAL_ACCEPTANCE_PREPARATION_2026_11_30 -->
+## Historical checkpoint — M5 implementation and bounded synthetic PostgreSQL acceptance recorded (2026-11-30)
+
+**Status:** `PHASE15_M5_IMPLEMENTED_PENDING_OWNER_ACCEPTANCE / PHASE15_M4_OWNER_ACCEPTED_WITH_REDUCED_SCOPE_AND_LIMITATIONS / EXTENDED_T4_NOT_ACCEPTED / T7_NOT_ACCEPTED / T2T6_NOT_ACCEPTED / LIVE_PRODUCTION_NO_GO`. Baseline `448693940d2c45d557542740bb844aeb530c14a5`.
+
+The bounded M5 workspace retains its assignment, target, privacy and copy-only draft limits. Migration 0057 foreign-key ordering and consent-generation duplicate detection were corrected. A runtime SQL alias defect found under PostgreSQL was corrected by additive migration 0058 without rewriting 0057 history.
+
+**Acceptance evidence:** dedicated synthetic PostgreSQL 17.12 lab identity was guarded; migrations 0000–0058 were verified as 59 ledger rows; the service-backed customer/staff lifecycle and fresh-process readback passed. Two requests span withdrawn and active consent generations; only the active-generation request received a customer response, persisted with unverified provenance. No package or School Application update was created. Offline focused Node tests passed 6/6 files with 0 skips, plus the separate component test 1/1; Biome checked 6 files and passed; `pnpm db:check` and `git diff --check` passed. TypeScript remains at 44 baseline diagnostics, with 0 in changed M5 paths.
+
+The one Build attempt failed on unavailable Google Fonts network access. Authenticated browser, real provider/model, and human novice-worker evaluation remain NOT RUN. Owner acceptance is pending. Both M4 and M5 feature gates remain required and production-like environments remain disabled. M4’s extended T4, T7 and T2/T6 remain unaccepted. `LIVE_PRODUCTION_NO_GO` is unchanged.
+<!-- END PHASE15_M5_FINAL_ACCEPTANCE_PREPARATION_2026_11_30 -->
+
+<!-- BEGIN PHASE15_M5_ENGINEERING_DELIVERY_2026_11_29 -->
+## Historical checkpoint — M5 Domestic Staff Copilot implementation delivered with limitations (2026-11-29)
+
+**Status:** `PHASE15_M5_IMPLEMENTED_PENDING_OWNER_ACCEPTANCE / PHASE15_M4_OWNER_ACCEPTED_WITH_REDUCED_SCOPE_AND_LIMITATIONS / EXTENDED_T4_NOT_ACCEPTED / T7_NOT_ACCEPTED / T2T6_NOT_ACCEPTED / LIVE_PRODUCTION_NO_GO`. Baseline `448693940d2c45d557542740bb844aeb530c14a5`.
+
+The implementation provides an assignment-scoped bilingual staff queue, exact target metadata view, existing-service invitation acceptance and optional review-only bilingual AI templates. It does not add business write or external-send authority. Existing content gates remain in force: document/Project Fact/private M8 content and student messages are unavailable. Unknown student-response, team-readiness, package freshness, source location, conflict and external receipt states remain explicitly unavailable.
+
+**Validation:** 20 focused offline Node tests pass; Biome passes on 14 changed files; TypeScript remains at 44 existing baseline diagnostics with none in changed files. Build was attempted once and failed on unavailable Google Fonts network access. PostgreSQL, browser, live provider and human worker evaluation were not run. No migration/schema change or database write occurred. Engineering implementation is delivered, but M5 owner acceptance and the novice-worker comparison remain pending. Production remains `LIVE_PRODUCTION_NO_GO`.
+
+<!-- END PHASE15_M5_ENGINEERING_DELIVERY_2026_11_29 -->
+
 <!-- BEGIN PHASE15_M4_OWNER_ACCEPTED_REDUCED_SCOPE_2026_11_29 -->
 ## Current milestone — M4 owner-accepted with reduced scope and limitations (2026-11-29)
 

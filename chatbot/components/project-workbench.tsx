@@ -51,6 +51,7 @@ import {
 } from "@/lib/workspace/project-workflows";
 import type { ProjectWorkspaceView } from "@/lib/workspace/project-workspace-view";
 import type { WorkspaceCopy } from "@/lib/workspace-copy";
+import { CommercialPreparationPanel } from "./commercial-preparation-panel";
 import { CourseResearchWorkspace } from "./course-research-workspace";
 import { ProjectActionProposalPanel } from "./project-action-proposal-panel";
 import { ProjectGuidedJourneyContent } from "./project-guided-journey";
@@ -1583,6 +1584,7 @@ export function ProjectTaskWorkspacePanel({
   selectedWorkflowTaskSelection,
   workbenchCopy,
   journeyCopy,
+  commercialPreparationCopy,
   projectView,
   locale,
   navigationBusy,
@@ -1603,6 +1605,7 @@ export function ProjectTaskWorkspacePanel({
   selectedWorkflowTaskSelection?: ActiveStepSelectionV1 | null;
   workbenchCopy: ProjectWorkbenchCopy;
   journeyCopy: ProjectJourneyCopy;
+  commercialPreparationCopy: WorkspaceCopy["commercialPreparation"];
   projectView: ProjectWorkspaceView;
   locale: string;
   navigationBusy: boolean;
@@ -1685,6 +1688,15 @@ export function ProjectTaskWorkspacePanel({
                 {workbenchCopy.selectedTarget}
               </button>
               {children}
+              {selectedNode?.kind === "school_application" ? (
+                <div className="mt-4">
+                  <CommercialPreparationPanel
+                    copy={commercialPreparationCopy}
+                    projectId={projectId}
+                    schoolApplicationId={selectedNode.targetId}
+                  />
+                </div>
+              ) : null}
             </>
           )}
         </div>
@@ -1776,6 +1788,13 @@ export function ProjectTaskWorkspacePanel({
                   onApplied={onMutation ?? onRefresh}
                   projectId={projectId}
                   task={selectedWorkflowTask}
+                />
+              ) : null}
+              {selectedNode?.kind === "school_application" ? (
+                <CommercialPreparationPanel
+                  copy={commercialPreparationCopy}
+                  projectId={projectId}
+                  schoolApplicationId={selectedNode.targetId}
                 />
               ) : null}
               {selectedWorkflowTask ? (

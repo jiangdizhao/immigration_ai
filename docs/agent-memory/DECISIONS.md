@@ -1,3 +1,38 @@
+<!-- BEGIN D_P15_014_2026_11_30 -->
+## D-P15-014 — Accept M5 with limitations and close Phase 15 engineering
+
+**Date:** 2026-11-30 (Australia/Sydney). **Owner decision:** `PHASE15_M5_OWNER_ACCEPTED_WITH_LIMITATIONS / PHASE15_CLOSED_WITH_LIMITATIONS / LIVE_PRODUCTION_NO_GO`.
+
+The owner accepts M5 within the implemented bounded scope and documented limitations. This closes Phase 15 engineering without approving production traffic, production flag activation, or deployment. The prior milestone boundaries remain intact: M1 engineering acceptance with limitations; M2 and M3 owner acceptance with limitations; M4 owner acceptance under reduced scope and limitations. Extended M4 T4, T7, and T2/T6 remain unaccepted.
+
+The accepted M5 evidence is the bounded service-backed synthetic PostgreSQL lifecycle in its dedicated lab. Migrations through 0058 (59 entries) were verified in that lab only. The scenario established consent withdrawal and re-grant, separate request generations, denial of response to the withdrawn-generation request, persistence of the current customer reply as unverified, authorization isolation, and fresh-process readback. The two School Applications remained draft and unchanged; no package or external transmission was created.
+
+Limitations remain material: the production Build was blocked by Google Fonts network access; TypeScript has 44 historical diagnostics; authenticated browser, real-provider/model, and actual human staff evaluation were NOT RUN; assigned staff still lack document, Project Fact, private-package, Student 500, messaging, professional approval, package-readiness, and external-receipt capabilities; and original full M5 product acceptance is not established. The pre-closeout reviewed 41-path implementation patch SHA-256 is `e15802008e65e518b4ce759fad9f3fb547c1d9e19555f0921bad09ae065388d4`; the owner closeout updates the four project-record contents within that same path inventory. `LIVE_PRODUCTION_NO_GO` remains, and Phase 16 has not started.
+
+<!-- END D_P15_014_2026_11_30 -->
+
+<!-- BEGIN D_P15_013_2026_11_30 -->
+## D-P15-013 — Record bounded M5 synthetic acceptance and preserve owner review
+
+**Date:** 2026-11-30 (Australia/Sydney). **Engineering disposition:** record the corrected M5 implementation and bounded PostgreSQL lifecycle as review evidence. **Status:** `PHASE15_M5_IMPLEMENTED_PENDING_OWNER_ACCEPTANCE / LIVE_PRODUCTION_NO_GO`.
+
+The M5 lifecycle passed in the exact isolated synthetic PostgreSQL lab after verifying all 59 migrations through 0058. The run used the existing assignment, consent, request and response services. A withdrawn-consent request remained persisted and inaccessible; a new request under the active consent received a customer response stored with unverified provenance. Fresh-process readback confirmed no School Application mutation or package creation and preserved School B. Migration 0058 repairs the confirmed trigger alias defect without rewriting migration 0057 history.
+
+This is bounded engineering acceptance evidence, not owner acceptance or production authorization. Browser, real-provider and human novice-worker evaluation remain NOT RUN; the single Build attempt was blocked by Google Fonts network access. Existing assignment, content-access, copy-only, feature-gate and external-action limits remain. M4 extended T4, T7 and T2/T6 remain unaccepted. No production activation is authorized.
+
+<!-- END D_P15_013_2026_11_30 -->
+
+<!-- BEGIN D_P15_012_2026_11_29 -->
+## D-P15-012 — Deliver M5 staff workspace within existing assignment and resource gates
+
+**Date:** 2026-11-29 (Australia/Sydney). **Implementation direction:** keep the Domestic Staff Copilot as a named-worker, exact-target workspace over existing M4 `SchoolCommercialAssignment` records. **Status:** `PHASE15_M5_IMPLEMENTED_PENDING_OWNER_ACCEPTANCE / LIVE_PRODUCTION_NO_GO`.
+
+The M5 workspace may expose only current School Application metadata for the worker's active assignment, exact target revision, active domestic-intake organization, active Project and matching target owner. Assignment acceptance reuses the M4 service. Do not infer that the assignment grants access to Project Documents, Facts, student messages, Student 500 data, M8 package contents or external receipt. Existing M4 disclosure and lawyer-message policies remain authoritative; unavailable resources must be labelled unavailable.
+
+Optional AI drafts use the existing model configuration with a bounded administrative prompt only, no research/search tools, no conversation or customer context, no persistence and no send/confirm action. No new workflow engine, table, migration, customer write or production capability is authorized by this implementation. Additional content access, staff communication/response capture, or handoff/receipt authority requires a separately reviewed authorization path. This decision records the implementation boundary, not M5 owner acceptance or release approval.
+
+<!-- END D_P15_012_2026_11_29 -->
+
 <!-- BEGIN D_P15_011_2026_11_29 -->
 ## D-P15-011 — Accept M4 under reduced scope with limitations; hand off immediately to M5
 

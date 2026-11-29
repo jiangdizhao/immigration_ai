@@ -117,6 +117,138 @@ type ProjectJourneyCopy = {
 };
 
 export type WorkspaceCopy = {
+  staffCopilot: {
+    title: string;
+    launchLink: string;
+    subtitle: string;
+    notice: string;
+    disabled: string;
+    loading: string;
+    retry: string;
+    empty: string;
+    laneLabels: Record<
+      | "needs_verification"
+      | "waiting_for_student"
+      | "response_received"
+      | "ready_for_team"
+      | "requires_escalation",
+      string
+    >;
+    laneUnavailable: string;
+    invitationTitle: string;
+    acceptInvitation: string;
+    accepting: string;
+    selectedApplication: string;
+    institution: string;
+    course: string;
+    intake: string;
+    intakeMissing: string;
+    revision: string;
+    sourceStatus: string;
+    applicationStatus: string;
+    sourceUnverified: string;
+    sourceStatuses: Record<
+      | "unverified_customer_declared"
+      | "unverified_catalog_match"
+      | "synthetic_catalog_match",
+      string
+    >;
+    packagePreparedRecorded: string;
+    unavailableTitle: string;
+    documentsUnavailable: string;
+    factsUnavailable: string;
+    packageUnavailable: string;
+    sourcesUnavailable: string;
+    conflictsUnavailable: string;
+    messagesUnavailable: string;
+    externalStatusUnavailable: string;
+    escalationReasons: Record<string, string>;
+    draftTitle: string;
+    draftKinds: Record<
+      | "missing_document_request"
+      | "student_follow_up"
+      | "preparation_guidance"
+      | "internal_handoff_summary"
+      | "escalation_recommendation",
+      string
+    >;
+    generateDraft: string;
+    generatingDraft: string;
+    language: string;
+    languageOptions: { en: string; zhCN: string; bilingual: string };
+    copyDraft: string;
+    copied: string;
+    draftReviewNotice: string;
+    requestFailed: string;
+    preparationTitle: string;
+    customerAuthorization: string;
+    authorizationStatuses: Record<
+      "not_granted" | "active" | "withdrawn",
+      string
+    >;
+    consentRequired: string;
+    preparationLoading: string;
+    preparationUnavailable: string;
+    requestCounts: (open: number, responded: number) => string;
+    generatingSuggestion: string;
+    suggestRequest: string;
+    requestCategories: Record<
+      | "intake_clarification"
+      | "application_information"
+      | "business_owner_review",
+      string
+    >;
+    requestText: string;
+    aiSuggested: string;
+    deterministicSuggested: string;
+    humanConfirmNotice: string;
+    confirmRequest: string;
+    creatingRequest: string;
+    duplicateRequest: string;
+    noRequests: string;
+    waitingCustomer: string;
+    responseReceived: string;
+    customerResponse: string;
+    responseUnverified: string;
+    copyReviewSummary: string;
+    summaryCopied: string;
+    ownerReviewInstruction: string;
+  };
+  commercialPreparation: {
+    title: string;
+    notice: string;
+    loading: string;
+    retry: string;
+    unavailable: string;
+    noAssignment: string;
+    assignmentUnavailable: string;
+    assignedWorker: string;
+    targetRevision: string;
+    consentStatus: Record<"not_granted" | "active" | "withdrawn", string>;
+    grantConsent: string;
+    withdrawConsent: string;
+    aiContextConsent: string;
+    aiContextExplanation: string;
+    requestHistory: string;
+    noRequests: string;
+    historyTruncated: string;
+    requestOpen: string;
+    requestAuthorizationEnded: string;
+    responseReceived: string;
+    requestCategories: Record<
+      | "intake_clarification"
+      | "application_information"
+      | "business_owner_review",
+      string
+    >;
+    responseLabel: string;
+    responsePlaceholder: string;
+    submitResponse: string;
+    submitting: string;
+    responseUnverified: string;
+    responseSaved: string;
+    saved: string;
+  };
   identity: { title: string; subtitle: string };
   status: {
     label: string;
@@ -1191,6 +1323,156 @@ export type WorkspaceCopy = {
 };
 
 const zh: WorkspaceCopy = {
+  staffCopilot: {
+    title: "国内团队工作台",
+    launchLink: "打开国内团队工作台",
+    subtitle: "仅显示分配给当前账户的学校申请准备任务。",
+    notice:
+      "此工作台只读取指定分配目标的有限申请元数据。客户文件、Project Facts、M8 私有材料和学生消息当前不可用；AI 文本仅为草稿，不会发送或修改业务记录。",
+    disabled: "国内团队 Copilot 当前未启用。",
+    loading: "正在加载分配任务…",
+    retry: "重试",
+    empty: "当前账户没有可用的国内 intake 分配。",
+    laneLabels: {
+      needs_verification: "需要核实",
+      waiting_for_student: "等待学生",
+      response_received: "已收到回复，待人工查看",
+      ready_for_team: "团队待审",
+      requires_escalation: "需要升级处理",
+    },
+    laneUnavailable: "现有授权范围没有可靠的学生回复或可交接状态来源。",
+    invitationTitle: "待接受的任务分配",
+    acceptInvitation: "接受分配",
+    accepting: "正在接受…",
+    selectedApplication: "申请概览",
+    institution: "学校",
+    course: "课程",
+    intake: "入学时间",
+    intakeMissing: "入学时间尚未记录；请向授权负责人核实。",
+    revision: "目标版本",
+    sourceStatus: "信息来源状态",
+    applicationStatus: "申请记录状态",
+    sourceUnverified: "客户/目录信息未独立核实。",
+    sourceStatuses: {
+      unverified_customer_declared: "客户声明，尚未独立核实",
+      unverified_catalog_match: "目录匹配信息，尚未独立核实",
+      synthetic_catalog_match: "合成测试目录数据",
+    },
+    packagePreparedRecorded:
+      "记录显示准备包已创建；当前内容和时效性无法在此授权范围内核实。",
+    unavailableTitle: "当前不可读取的材料与状态",
+    documentsUnavailable: "客户文件内容不可用：缺少可授权的当前文件访问路径。",
+    factsUnavailable: "Project Facts 不可用：当前没有授权的内容读取路径。",
+    packageUnavailable: "M8 私有提交材料不可用：员工访问权限尚未批准。",
+    sourcesUnavailable: "来源位置不可用：分配没有提供授权证据位置。",
+    conflictsUnavailable: "冲突状态不可用：当前不能比较受保护来源。",
+    messagesUnavailable:
+      "学生消息不可用：现有消息发送权限仅适用于符合条件的律师。",
+    externalStatusUnavailable:
+      "本工作台没有外部发送或回执记录；不会声称代理或学校已收到材料。",
+    escalationReasons: {
+      assignment_target_revision_changed: "目标版本已变化，请联系分配负责人。",
+      project_or_target_unavailable: "Project 或申请已关闭/归档，详情不可用。",
+      organization_unavailable: "合作组织当前不可用，请联系负责人。",
+      application_requires_business_review: "申请状态需要业务负责人复核。",
+    },
+    draftTitle: "AI 行政草稿",
+    draftKinds: {
+      missing_document_request: "待核实材料请求",
+      student_follow_up: "学生跟进",
+      preparation_guidance: "准备指引",
+      internal_handoff_summary: "内部交接摘要",
+      escalation_recommendation: "升级处理建议",
+    },
+    generateDraft: "生成草稿",
+    generatingDraft: "正在生成…",
+    language: "草稿语言",
+    languageOptions: { en: "英文", zhCN: "简体中文", bilingual: "中英双语" },
+    copyDraft: "复制草稿",
+    copied: "已复制",
+    draftReviewNotice:
+      "发送前请由授权人员核对并补全占位内容。此处不会发送或保存草稿。",
+    requestFailed: "操作未完成，请刷新后重试。",
+    preparationTitle: "客户行政请求与回复",
+    customerAuthorization: "客户授权",
+    authorizationStatuses: {
+      not_granted: "尚未授权",
+      active: "有效",
+      withdrawn: "已撤回",
+    },
+    consentRequired: "客户尚未授权此员工通过此工作台发送请求或查看回复。",
+    preparationLoading: "正在加载授权的请求与回复…",
+    preparationUnavailable:
+      "请求与回复当前无法读取；不会将不可用状态显示为没有记录。",
+    requestCounts: (open, responded) =>
+      `待回复 ${open} 项；已收到未核实回复 ${responded} 项。`,
+    generatingSuggestion: "正在整理建议…",
+    suggestRequest: "建议一个请求",
+    requestCategories: {
+      intake_clarification: "核实入学时间信息",
+      application_information: "补充行政申请信息",
+      business_owner_review: "请负责人审核未解决问题",
+    },
+    requestText: "发给客户的行政问题",
+    aiSuggested: "AI 建议，必须人工审核",
+    deterministicSuggested: "使用确定性模板",
+    humanConfirmNotice:
+      "只有点击确认后请求才会保存并显示给客户。AI 建议不会自动发送；这不是材料要求、法律建议或申请更改。",
+    confirmRequest: "确认并保存请求",
+    creatingRequest: "正在保存…",
+    duplicateRequest: "此类别已有待回复请求；没有创建重复记录。",
+    noRequests: "当前没有已授权的行政请求或客户回复。",
+    waitingCustomer: "等待客户回复",
+    responseReceived: "已收到客户回复",
+    customerResponse: "客户提交的回复",
+    responseUnverified: "客户提供，未经核实；不是已验证证据",
+    copyReviewSummary: "复制审核摘要",
+    summaryCopied: "摘要已复制",
+    ownerReviewInstruction:
+      "如需更改申请记录或解决未核实事项，请提交给项目负责人，并使用现有学校申请业务流程。",
+  },
+  commercialPreparation: {
+    title: "学校申请行政请求",
+    notice:
+      "此功能仅用于客户与指定国内支持员工之间的有限行政信息请求和回复。回复来自客户，未经核实，不是证据、专业批准或申请完成状态。不会分享文件、Project Facts、私聊、学生签证材料或提交包；不会更改申请，也不会向学校发送信息。",
+    loading: "正在加载授权的行政记录…",
+    retry: "刷新",
+    unavailable: "此学校申请的行政请求目前不可用；记录未显示为空。",
+    noAssignment: "此学校申请目前没有可用的指定国内支持员工。",
+    assignmentUnavailable:
+      "指定员工或目标版本已不可用。历史记录仍保留，但不能在当前目标上继续请求或回复。",
+    assignedWorker: "指定员工账户",
+    targetRevision: "申请版本",
+    consentStatus: {
+      not_granted: "尚未授权",
+      active: "授权有效",
+      withdrawn: "授权已撤回或目标已失效",
+    },
+    grantConsent: "授权此员工发送行政请求并查看我的回复",
+    withdrawConsent: "撤回授权",
+    aiContextConsent: "另外允许使用有限状态类别生成 AI 行政草稿",
+    aiContextExplanation:
+      "仅在你勾选且该功能获准启用时，记录的申请状态、来源状态类别、缺失信息类别和请求/回复状态类别会发送给配置的 AI 服务。不会发送姓名、邮箱、编号、学校或课程名称、请求/回复文字或文件内容。未勾选时会使用确定性模板。",
+    requestHistory: "请求与回复历史",
+    noRequests: "目前没有行政请求。",
+    historyTruncated: "较早的记录仍已保留；此处仅显示最近 50 条。",
+    requestOpen: "等待你的回复",
+    requestAuthorizationEnded: "此请求属于先前授权；记录保留，但当前不能回复。",
+    responseReceived: "已回复",
+    requestCategories: {
+      intake_clarification: "入学时间信息",
+      application_information: "申请行政信息",
+      business_owner_review: "负责人审核",
+    },
+    responseLabel: "你的回复",
+    responsePlaceholder:
+      "仅填写你希望指定员工在此申请协助中查看的信息。请勿上传文件或填写密码。",
+    submitResponse: "提交回复",
+    submitting: "正在保存…",
+    responseUnverified: "你的回复会标记为客户提供且未经核实。",
+    responseSaved: "回复已保存；指定员工可在授权仍有效时查看。",
+    saved: "授权状态已更新。",
+  },
   identity: { title: "AI 工作台", subtitle: "移民咨询与案件上下文" },
   status: {
     label: "助手状态",
@@ -2906,6 +3188,187 @@ const zh: WorkspaceCopy = {
 };
 
 const en: WorkspaceCopy = {
+  staffCopilot: {
+    title: "Domestic Staff Workspace",
+    launchLink: "Open Domestic Staff Workspace",
+    subtitle:
+      "Only school preparation tasks assigned to this account are shown.",
+    notice:
+      "This workspace reads limited metadata for the exact assigned application. Customer documents, Project Facts, private M8 material and student messages are unavailable. AI text is a draft only; it is not sent and does not change business records.",
+    disabled: "The Domestic Staff Copilot is not enabled.",
+    loading: "Loading assigned work…",
+    retry: "Retry",
+    empty:
+      "There are no available domestic-intake assignments for this account.",
+    laneLabels: {
+      needs_verification: "Needs verification",
+      waiting_for_student: "Waiting for student",
+      response_received: "Response received / human review",
+      ready_for_team: "Ready for team review",
+      requires_escalation: "Requires escalation",
+    },
+    laneUnavailable:
+      "The current authorization scope has no reliable source for student replies or handoff readiness.",
+    invitationTitle: "Pending assignment",
+    acceptInvitation: "Accept assignment",
+    accepting: "Accepting…",
+    selectedApplication: "Application overview",
+    institution: "Institution",
+    course: "Course",
+    intake: "Intake",
+    intakeMissing:
+      "Intake is not recorded; confirm it with an authorized owner.",
+    revision: "Target revision",
+    sourceStatus: "Source status",
+    applicationStatus: "Application record status",
+    sourceUnverified:
+      "Customer/catalog information is not independently verified.",
+    sourceStatuses: {
+      unverified_customer_declared:
+        "Customer-declared; not independently verified",
+      unverified_catalog_match: "Unverified catalog match",
+      synthetic_catalog_match: "Synthetic catalog data",
+    },
+    packagePreparedRecorded:
+      "The record says a preparation package was created; its current contents and freshness cannot be checked within this authorization scope.",
+    unavailableTitle: "Materials and status not available here",
+    documentsUnavailable:
+      "Customer documents are unavailable: no authorized current content-read path exists.",
+    factsUnavailable:
+      "Project Facts are unavailable: there is no authorized content-read path here.",
+    packageUnavailable:
+      "Private M8 submission material is unavailable: staff access has not been approved.",
+    sourcesUnavailable:
+      "Source locations are unavailable: this assignment provides no authorized evidence locations.",
+    conflictsUnavailable:
+      "Conflict status is unavailable: protected sources cannot be compared here.",
+    messagesUnavailable:
+      "Student messages are unavailable: the current messaging permission is limited to eligible lawyers.",
+    externalStatusUnavailable:
+      "This workspace has no external dispatch or receipt record; it will not claim an agent or school received material.",
+    escalationReasons: {
+      assignment_target_revision_changed:
+        "The target revision changed. Contact the assignment owner.",
+      project_or_target_unavailable:
+        "The Project or application is closed or archived; details are unavailable.",
+      organization_unavailable:
+        "The partner organization is unavailable. Contact an owner.",
+      application_requires_business_review:
+        "The application state needs business-owner review.",
+    },
+    draftTitle: "AI administrative draft",
+    draftKinds: {
+      missing_document_request: "Request confirmed documents",
+      student_follow_up: "Student follow-up",
+      preparation_guidance: "Preparation guidance",
+      internal_handoff_summary: "Internal handoff summary",
+      escalation_recommendation: "Escalation recommendation",
+    },
+    generateDraft: "Generate draft",
+    generatingDraft: "Generating…",
+    language: "Draft language",
+    languageOptions: {
+      en: "English",
+      zhCN: "Simplified Chinese",
+      bilingual: "Bilingual",
+    },
+    copyDraft: "Copy draft",
+    copied: "Copied",
+    draftReviewNotice:
+      "An authorized person must check and complete placeholders before sending. This page does not send or save drafts.",
+    requestFailed: "The action could not be completed. Refresh and try again.",
+    preparationTitle: "Customer requests and replies",
+    customerAuthorization: "Customer authorization",
+    authorizationStatuses: {
+      not_granted: "Not granted",
+      active: "Active",
+      withdrawn: "Withdrawn",
+    },
+    consentRequired:
+      "The customer has not authorized this worker to send requests or read replies in this workspace.",
+    preparationLoading: "Loading authorized requests and replies…",
+    preparationUnavailable:
+      "Requests and replies could not be read; unavailable state is not shown as an empty history.",
+    requestCounts: (open, responded) =>
+      `${open} awaiting a reply; ${responded} customer reply/replies received and unverified.`,
+    generatingSuggestion: "Preparing suggestion…",
+    suggestRequest: "Suggest a request",
+    requestCategories: {
+      intake_clarification: "Clarify intake information",
+      application_information: "Additional administrative information",
+      business_owner_review: "Ask the owner to review an open issue",
+    },
+    requestText: "Administrative question for the customer",
+    aiSuggested: "AI suggestion; human review required",
+    deterministicSuggested: "Deterministic template",
+    humanConfirmNotice:
+      "The request is stored and shown to the customer only after you confirm it. AI suggestions are not sent automatically and are not requirements, legal advice, or application changes.",
+    confirmRequest: "Confirm and save request",
+    creatingRequest: "Saving…",
+    duplicateRequest:
+      "An unanswered request in this category already exists. No duplicate was created.",
+    noRequests:
+      "There are no authorized administrative requests or customer replies yet.",
+    waitingCustomer: "Waiting for customer",
+    responseReceived: "Customer response received",
+    customerResponse: "Customer-submitted response",
+    responseUnverified:
+      "Unverified customer information; not verified evidence",
+    copyReviewSummary: "Copy review summary",
+    summaryCopied: "Summary copied",
+    ownerReviewInstruction:
+      "Refer application changes or unresolved unverified issues to the Project owner through the existing School Application business process.",
+  },
+  commercialPreparation: {
+    title: "School Application administrative requests",
+    notice:
+      "This is a limited administrative request and reply channel between you and the specifically assigned domestic support worker. Your replies are customer-provided and unverified; they are not evidence, professional approval, or an application-completion state. This does not share files, Project Facts, private Chats, Student 500 material, or package contents; it does not change the application or send anything to a school.",
+    loading: "Loading authorized administrative records…",
+    retry: "Refresh",
+    unavailable:
+      "Administrative requests for this School Application are unavailable; records are not shown as empty.",
+    noAssignment:
+      "There is no available named domestic support worker for this School Application.",
+    assignmentUnavailable:
+      "The assigned worker or target revision is no longer current. History is retained, but requests and replies cannot continue on this target.",
+    assignedWorker: "Assigned worker account",
+    targetRevision: "Application revision",
+    consentStatus: {
+      not_granted: "Not authorized",
+      active: "Authorization active",
+      withdrawn: "Authorization withdrawn or target no longer current",
+    },
+    grantConsent:
+      "Allow this worker to send administrative requests and read my replies",
+    withdrawConsent: "Withdraw authorization",
+    aiContextConsent:
+      "Separately allow limited status categories for AI-assisted administrative drafts",
+    aiContextExplanation:
+      "Only if you check this and the feature is approved and enabled, recorded application-status categories, source-provenance status categories, missing-information categories, and request/response status categories may go to the configured AI service. Names, email addresses, identifiers, school or course names, request/reply text and file contents are excluded. A deterministic template is used when this is unchecked.",
+    requestHistory: "Request and reply history",
+    noRequests: "There are no administrative requests yet.",
+    historyTruncated:
+      "Older records remain stored; only the latest 50 are shown here.",
+    requestOpen: "Waiting for your reply",
+    requestAuthorizationEnded:
+      "This request belongs to an earlier authorization. It is retained for history but cannot be answered now.",
+    responseReceived: "Replied",
+    requestCategories: {
+      intake_clarification: "Intake information",
+      application_information: "Administrative application information",
+      business_owner_review: "Business-owner review",
+    },
+    responseLabel: "Your reply",
+    responsePlaceholder:
+      "Enter only information you want the assigned worker to see while helping with this application. Do not upload files or enter passwords.",
+    submitResponse: "Submit reply",
+    submitting: "Saving…",
+    responseUnverified:
+      "Your reply is labeled customer-provided and unverified.",
+    responseSaved:
+      "Reply saved. The assigned worker can read it while authorization remains active.",
+    saved: "Authorization updated.",
+  },
   identity: {
     title: "AI Workspace",
     subtitle: "Consultation and matter context",

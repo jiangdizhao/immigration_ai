@@ -7677,6 +7677,175 @@ export const schoolCommercialAssignmentEvent = pgTable(
   })
 );
 
+/** Customer authorization for one assigned worker to use this exact School target. */
+export const schoolCommercialPreparationConsent = pgTable(
+  "SchoolCommercialPreparationConsent",
+  {
+    id: uuid("id").primaryKey().notNull().defaultRandom(),
+    projectId: uuid("projectId").notNull(),
+    schoolApplicationId: uuid("schoolApplicationId").notNull(),
+    assignmentId: uuid("assignmentId").notNull(),
+    ownerUserId: uuid("ownerUserId")
+      .notNull()
+      .references(() => user.id, { onDelete: "restrict" }),
+    workerUserId: uuid("workerUserId")
+      .notNull()
+      .references(() => user.id, { onDelete: "restrict" }),
+    targetRevision: integer("targetRevision").notNull(),
+    assignmentRevision: integer("assignmentRevision").notNull(),
+    aiContextAllowed: boolean("aiContextAllowed").notNull().default(false),
+    noticeVersion: varchar("noticeVersion", { length: 32 }).notNull(),
+    noticeSha256: varchar("noticeSha256", { length: 64 }).notNull(),
+    status: varchar("status", { length: 16 }).notNull(),
+    revision: integer("revision").notNull(),
+    lastActorUserId: uuid("lastActorUserId")
+      .notNull()
+      .references(() => user.id, { onDelete: "restrict" }),
+    lastOperationKey: uuid("lastOperationKey").notNull(),
+    lastRequestSha256: varchar("lastRequestSha256", { length: 64 }).notNull(),
+    createdAt: timestamp("createdAt").notNull().defaultNow(),
+    updatedAt: timestamp("updatedAt").notNull().defaultNow(),
+  },
+  (table) => ({
+    assignmentForeignKey: foreignKey({
+      columns: [table.assignmentId, table.projectId],
+      foreignColumns: [
+        schoolCommercialAssignment.id,
+        schoolCommercialAssignment.projectId,
+      ],
+      name: "SCPConsent_assignment_fk",
+    }).onDelete("restrict"),
+    schoolForeignKey: foreignKey({
+      columns: [table.projectId, table.schoolApplicationId],
+      foreignColumns: [schoolApplication.projectId, schoolApplication.id],
+      name: "SCPConsent_school_fk",
+    }).onDelete("restrict"),
+    identityUnique: uniqueIndex("SCPConsent_id_project_school_unique").on(
+      table.id,
+      table.projectId,
+      table.schoolApplicationId
+    ),
+    activeAssignmentUnique: uniqueIndex("SCPConsent_active_assignment_unique")
+      .on(table.assignmentId)
+      .where(sql`${table.status} = 'active'`),
+    operationUnique: uniqueIndex("SCPConsent_operation_unique").on(
+      table.lastOperationKey
+    ),
+    shapeCheck: check(
+      "SCPConsent_shape_check",
+      sql`${table.targetRevision} > 0 and ${table.assignmentRevision} > 0 and ${table.status} in ('active','withdrawn') and ${table.revision} > 0 and ${table.noticeSha256} ~ '^[0-9a-f]{64}$' and ${table.lastRequestSha256} ~ '^[0-9a-f]{64}$' and ${table.updatedAt} >= ${table.createdAt}`
+    ),
+  })
+);
+
+/** Append-only grant and withdrawal history for the scoped preparation consent. */
+export const schoolCommercialPreparationConsentEvent = pgTable(
+  "SchoolCommercialPreparationConsentEvent",
+  {
+    id: uuid("id").primaryKey().notNull().defaultRandom(),
+    consentId: uuid("consentId").notNull(),
+    projectId: uuid("projectId").notNull(),
+    schoolApplicationId: uuid("schoolApplicationId").notNull(),
+    revision: integer("revision").notNull(),
+    eventType: varchar("eventType", { length: 16 }).notNull(),
+    actorUserId: uuid("actorUserId")
+      .notNull()
+      .references(() => user.id, { onDelete: "restrict" }),
+    operationKey: uuid("operationKey").notNull(),
+    requestSha256: varchar("requestSha256", { length: 64 }).notNull(),
+    createdAt: timestamp("createdAt").notNull().defaultNow(),
+  },
+  (table) => ({
+    consentForeignKey: foreignKey({
+      columns: [table.consentId, table.projectId, table.schoolApplicationId],
+      foreignColumns: [
+        schoolCommercialPreparationConsent.id,
+        schoolCommercialPreparationConsent.projectId,
+        schoolCommercialPreparationConsent.schoolApplicationId,
+      ],
+      name: "SCPConsentEvent_consent_fk",
+    }).onDelete("restrict"),
+    revisionUnique: uniqueIndex("SCPConsentEvent_revision_unique").on(
+      table.consentId,
+      table.revision
+    ),
+    operationUnique: uniqueIndex("SCPConsentEvent_operation_unique").on(
+      table.operationKey
+    ),
+    shapeCheck: check(
+      "SCPConsentEvent_shape_check",
+      sql`${table.eventType} in ('granted','withdrawn') and ${table.revision} > 0 and ${table.requestSha256} ~ '^[0-9a-f]{64}$'`
+    ),
+  })
+);
+
+/** A one-way customer response may be added to an immutable administrative request. */
+export const schoolCommercialPreparationRequest = pgTable(
+  "SchoolCommercialPreparationRequest",
+  {
+    id: uuid("id").primaryKey().notNull().defaultRandom(),
+    consentId: uuid("consentId").notNull(),
+    assignmentId: uuid("assignmentId").notNull(),
+    projectId: uuid("projectId").notNull(),
+    schoolApplicationId: uuid("schoolApplicationId").notNull(),
+    targetRevision: integer("targetRevision").notNull(),
+    requesterUserId: uuid("requesterUserId")
+      .notNull()
+      .references(() => user.id, { onDelete: "restrict" }),
+    category: varchar("category", { length: 32 }).notNull(),
+    requestText: text("requestText").notNull(),
+    status: varchar("status", { length: 24 }).notNull(),
+    operationKey: uuid("operationKey").notNull(),
+    requestSha256: varchar("requestSha256", { length: 64 }).notNull(),
+    responseText: text("responseText"),
+    responseOperationKey: uuid("responseOperationKey"),
+    responseSha256: varchar("responseSha256", { length: 64 }),
+    respondedByUserId: uuid("respondedByUserId").references(() => user.id, {
+      onDelete: "restrict",
+    }),
+    createdAt: timestamp("createdAt").notNull().defaultNow(),
+    respondedAt: timestamp("respondedAt"),
+  },
+  (table) => ({
+    consentForeignKey: foreignKey({
+      columns: [table.consentId, table.projectId, table.schoolApplicationId],
+      foreignColumns: [
+        schoolCommercialPreparationConsent.id,
+        schoolCommercialPreparationConsent.projectId,
+        schoolCommercialPreparationConsent.schoolApplicationId,
+      ],
+      name: "SCPRequest_consent_fk",
+    }).onDelete("restrict"),
+    assignmentForeignKey: foreignKey({
+      columns: [table.assignmentId, table.projectId],
+      foreignColumns: [
+        schoolCommercialAssignment.id,
+        schoolCommercialAssignment.projectId,
+      ],
+      name: "SCPRequest_assignment_fk",
+    }).onDelete("restrict"),
+    schoolForeignKey: foreignKey({
+      columns: [table.projectId, table.schoolApplicationId],
+      foreignColumns: [schoolApplication.projectId, schoolApplication.id],
+      name: "SCPRequest_school_fk",
+    }).onDelete("restrict"),
+    operationUnique: uniqueIndex("SCPRequest_operation_unique").on(
+      table.operationKey
+    ),
+    responseOperationUnique: uniqueIndex(
+      "SCPRequest_response_operation_unique"
+    ).on(table.responseOperationKey),
+    assignmentCreatedIndex: index("SCPRequest_assignment_created_idx").on(
+      table.assignmentId,
+      table.createdAt
+    ),
+    shapeCheck: check(
+      "SCPRequest_shape_check",
+      sql`${table.targetRevision} > 0 and ${table.category} in ('intake_clarification','application_information','business_owner_review') and char_length(${table.requestText}) between 1 and 1600 and ${table.status} in ('open','response_received') and ${table.requestSha256} ~ '^[0-9a-f]{64}$' and ((${table.status} = 'open' and ${table.responseText} is null and ${table.responseOperationKey} is null and ${table.responseSha256} is null and ${table.respondedByUserId} is null and ${table.respondedAt} is null) or (${table.status} = 'response_received' and ${table.responseText} is not null and char_length(${table.responseText}) between 1 and 2000 and ${table.responseOperationKey} is not null and ${table.responseSha256} ~ '^[0-9a-f]{64}$' and ${table.respondedByUserId} is not null and ${table.respondedAt} is not null))`
+    ),
+  })
+);
+
 /** One-to-one immutable extension of an M8 authorization, not a second ledger. */
 export const schoolSubmissionAuthorizationBinding = pgTable(
   "SchoolSubmissionAuthorizationBinding",

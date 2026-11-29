@@ -1,3 +1,5 @@
+import { cookies } from "next/headers";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { auth } from "@/app/(auth)/auth";
 import { PremiumAnswerModeWorkspace } from "@/components/premium-answer-mode-workspace";
@@ -20,8 +22,11 @@ import {
 } from "@/lib/projects/personal-project-capability";
 import { schoolAdmissionsEnabled } from "@/lib/school-admissions/contracts";
 import { schoolApplicationsEnabled } from "@/lib/school-applications/contracts";
+import { normalizeSiteLocale, SITE_LOCALE_COOKIE } from "@/lib/site-locale";
+import { hasCurrentStaffCopilotAssignment } from "@/lib/staff-copilot/runtime";
 import { student500ApplicationsEnabled } from "@/lib/student-500/contracts";
 import { submissionPackagesEnabled } from "@/lib/submission-packages/contracts";
+import { getWorkspaceCopy } from "@/lib/workspace-copy";
 
 export default async function AIWorkspacePage({
   searchParams,
@@ -52,6 +57,16 @@ export default async function AIWorkspacePage({
       `/api/auth/guest?${new URLSearchParams({ redirectUrl }).toString()}`
     );
   }
+
+  const showStaffCopilot =
+    session.user.type === "regular" &&
+    session.user.role === "user" &&
+    (await hasCurrentStaffCopilotAssignment(session.user.id));
+  const staffCopilotCopy = showStaffCopilot
+    ? getWorkspaceCopy(
+        normalizeSiteLocale((await cookies()).get(SITE_LOCALE_COOKIE)?.value)
+      ).staffCopilot
+    : null;
 
   /**
    * Phase 13 P1: personal Project availability is decided from the
@@ -117,6 +132,16 @@ export default async function AIWorkspacePage({
     <WorkspaceViewportFrame>
       <SiteHeader />
       <main className="flex min-h-0 flex-1 flex-col overflow-y-auto xl:overflow-hidden">
+        {staffCopilotCopy ? (
+          <div className="mx-auto mt-3 w-full max-w-7xl px-4 sm:px-6 lg:px-8">
+            <Link
+              className="inline-flex rounded-xl border border-sky-200 bg-sky-50 px-4 py-2 text-sm font-semibold text-sky-950 hover:bg-sky-100"
+              href="/staff/copilot"
+            >
+              {staffCopilotCopy.launchLink}
+            </Link>
+          </div>
+        ) : null}
         <PremiumAnswerModeWorkspace
           initialChatId={validChatId}
           policyLaunch={policyLaunchRequested}

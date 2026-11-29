@@ -300,3 +300,25 @@ export async function schoolCommercialAssignmentSchemaAvailable(): Promise<boole
       rows[0].triggers === 3
   );
 }
+
+export async function schoolCommercialPreparationSchemaAvailable(): Promise<boolean> {
+  if (!(await schoolCommercialAssignmentSchemaAvailable()) || !catalogClient) {
+    return false;
+  }
+  const rows = await catalogClient<
+    { tables: number; indexes: number; checks: number; triggers: number }[]
+  >`
+    select
+      (select count(*)::int from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='public' and c.relkind='r' and c.relname in ('SchoolCommercialPreparationConsent','SchoolCommercialPreparationConsentEvent','SchoolCommercialPreparationRequest')) as tables,
+      (select count(*)::int from pg_indexes where schemaname='public' and indexname in ('SCPConsent_id_project_school_unique','SCPConsent_active_assignment_unique','SCPConsent_operation_unique','SCPConsentEvent_revision_unique','SCPConsentEvent_operation_unique','SCPRequest_operation_unique','SCPRequest_response_operation_unique','SCPRequest_assignment_created_idx')) as indexes,
+      (select count(*)::int from pg_constraint where connamespace='public'::regnamespace and conname in ('SCPConsent_shape_check','SCPConsentEvent_shape_check','SCPRequest_shape_check')) as checks,
+      (select count(*)::int from pg_trigger where not tgisinternal and tgname in ('SCPConsent_guard','SCPConsentEvent_guard','SCPConsent_operation_complete','SCPRequest_guard')) as triggers
+  `;
+  return Boolean(
+    rows[0] &&
+      rows[0].tables === 3 &&
+      rows[0].indexes === 8 &&
+      rows[0].checks === 3 &&
+      rows[0].triggers === 4
+  );
+}

@@ -85,3 +85,26 @@ test("workspace context and human-service actions have localized copy", () => {
     /separate services/
   );
 });
+
+test("Domestic Staff Copilot disclosures and actions are localized", () => {
+  const zh = getWorkspaceCopy("zh-CN").staffCopilot;
+  const en = getWorkspaceCopy("en").staffCopilot;
+  assert.equal(zh.title, "国内团队工作台");
+  assert.equal(en.title, "Domestic Staff Workspace");
+  assert.match(zh.notice, /不会发送或修改业务记录/u);
+  assert.match(en.notice, /not sent and does not change business records/iu);
+  assert.match(zh.packageUnavailable, /尚未批准/u);
+  assert.match(en.packageUnavailable, /has not been approved/iu);
+  assert.equal(zh.laneLabels.needs_verification, "需要核实");
+  assert.equal(en.laneLabels.needs_verification, "Needs verification");
+  assert.equal(zh.languageOptions.bilingual, "中英双语");
+  assert.equal(en.languageOptions.bilingual, "Bilingual");
+  assert.match(
+    zh.sourceStatuses.unverified_customer_declared,
+    /客户声明.*未独立核实/u
+  );
+  assert.match(
+    en.sourceStatuses.synthetic_catalog_match,
+    /Synthetic catalog data/u
+  );
+});

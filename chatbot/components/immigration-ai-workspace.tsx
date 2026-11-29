@@ -3977,6 +3977,7 @@ export function ImmigrationAIWorkspace({
                   chatId={
                     isActiveSelectedProjectConversation ? conversationId : null
                   }
+                  commercialPreparationCopy={copy.commercialPreparation}
                   courseResearchDiagnostics={
                     isActiveSelectedProjectConversation
                       ? ([...messages]

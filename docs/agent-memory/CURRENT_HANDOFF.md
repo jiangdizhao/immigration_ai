@@ -1,3 +1,52 @@
+<!-- BEGIN PHASE15_FINAL_OWNER_CLOSEOUT_2026_11_30 -->
+## Current handoff — Phase 15 closed with limitations (2026-11-30)
+
+**Status:** `PHASE15_CLOSED_WITH_LIMITATIONS / PHASE15_M1_ENGINEERING_ACCEPTED_WITH_LIMITATIONS / PHASE15_M2_OWNER_ACCEPTED_WITH_LIMITATIONS / PHASE15_M3_OWNER_ACCEPTED_WITH_LIMITATIONS / PHASE15_M4_OWNER_ACCEPTED_WITH_REDUCED_SCOPE_AND_LIMITATIONS / PHASE15_M5_OWNER_ACCEPTED_WITH_LIMITATIONS / LIVE_PRODUCTION_NO_GO`. Branch `phase15-guided-project-workflows`; M5 baseline `448693940d2c45d557542740bb844aeb530c14a5`.
+
+The owner accepts M5 within its implemented bounded scope and documented limitations. This closes Phase 15 engineering with limitations; it does not approve production traffic, enablement, or deployment. Historical acceptance boundaries remain separate: M1 engineering is accepted with limitations; M2 and M3 are owner accepted with limitations; M4 is owner accepted only under reduced scope. M4 extended T4, T7, and T2/T6 remain unaccepted.
+
+**M5 evidence:** the bounded synthetic PostgreSQL staff/customer lifecycle passed in the dedicated M5 lab only. Migration ledger entries through 0058 (59 entries) were verified there; no other database is covered by this evidence. The service-backed scenario verified exact assignment, consent grant/withdrawal/re-grant, request isolation across consent generations, denial of response to the withdrawn-consent request, current request/response persistence as customer-reported and unverified, authorization isolation, and fresh-process readback. The old request remains open but inaccessible. Both School Applications remain draft at revision 1; no package was created and School B was unchanged.
+
+Migrations 0057 and 0058 contain the reviewed FK-order and trigger-alias corrections. The outstanding request check is scoped to the current consent generation. The production Build attempt was blocked by unavailable Google Fonts network access. TypeScript still reports 44 historical baseline diagnostics. Authenticated browser, real-provider/model, and actual human staff evaluation were NOT RUN. Original full M5 product acceptance is not established.
+
+M5 remains restricted: assigned staff do not gain document, Project Fact, Student 500, private-package, messaging, professional approval, package-readiness, or external-receipt capabilities. Both existing M4 and M5 feature gates remain required; no production flag was activated. `LIVE_PRODUCTION_NO_GO` is unchanged. Phase 16 has not started.
+
+The pre-closeout owner-reviewed cumulative implementation patch was 41 paths and SHA-256 `e15802008e65e518b4ce759fad9f3fb547c1d9e19555f0921bad09ae065388d4`. This closeout updates the four project-record contents within that same 41-path commit inventory. The exact commit path set is recorded in `$HOME/phase15_m5_commit_inventory.txt` and `$HOME/phase15_m5_commit_paths.nul`; the latter is NUL-delimited for safe Git pathspec use. Detailed M5 evidence and limitations are recorded in the preceding M5 engineering checkpoint entries.
+<!-- END PHASE15_FINAL_OWNER_CLOSEOUT_2026_11_30 -->
+
+<!-- BEGIN PHASE15_M5_FINAL_ACCEPTANCE_PREPARATION_2026_11_30 -->
+## Historical checkpoint — M5 synthetic acceptance before owner closeout (2026-11-30)
+
+**Status:** `PHASE15_M5_IMPLEMENTED_PENDING_OWNER_ACCEPTANCE / PHASE15_M4_OWNER_ACCEPTED_WITH_REDUCED_SCOPE_AND_LIMITATIONS / EXTENDED_T4_NOT_ACCEPTED / T7_NOT_ACCEPTED / T2T6_NOT_ACCEPTED / LIVE_PRODUCTION_NO_GO`. Branch `phase15-guided-project-workflows`; source baseline `448693940d2c45d557542740bb844aeb530c14a5`.
+
+The M5 Domestic Staff Copilot remains limited to a named worker’s current exact-target assignment, bounded School Application metadata, existing M4 invitation acceptance, and ephemeral copy-only administrative drafts. It does not add customer-data access, student messaging, School Application writes, external transmission, package readiness, or school-receipt authority. Both `PHASE15_M4_COMMERCIAL_PREPARATION_ENABLED=true` and `PHASE15_M5_STAFF_COPILOT_ENABLED=true` are required; production-like environments remain gated off.
+
+**Corrections:** migration 0057 now creates its consent composite unique index before dependent foreign keys. The outstanding-request duplicate check includes the current consent generation. After the isolated PostgreSQL run exposed an ambiguous `old` alias in the migrated trigger, narrow migration 0058 replaces only that trigger function using `prior_request`; 0057’s installed ledger/history was preserved.
+
+**Synthetic PostgreSQL acceptance — PASS:** exact dedicated PostgreSQL 17.12 lab `immigration_ai_phase15_m5_acceptance_lab`, port `55461`, socket `/tmp/phase15-m5-acceptance-lab-20261130/socket`, system identifier `7713679437995618318`. Migration ledger contains 59 hash/timestamp-verified entries through 0058. The service-backed lifecycle verified exact active assignment, two consent generations, two requests, customer response persisted as unverified, withdrawn-consent denial, re-consent request handling, unrelated customer/Project/target and unassigned-worker denials, and fresh-process readback. The old-generation request remains open but inaccessible; the current response remains unverified. Readback confirms both School Applications remain draft at revision 1, no package was created, and School B is unchanged. Runner and Migrator retain restricted role attributes; the run used only synthetic fixtures and produced no external transmission.
+
+**Offline validation:** focused Node regressions passed in 6/6 files with 0 skips; the separate mounted workbench component test passed 1/1. Changed-file Biome passed (6 checked files), `pnpm db:check` passed, and `git diff --check` passed. TypeScript remains at 44 baseline diagnostics, with none in changed M5 paths. The single Build attempt failed because sandbox networking could not fetch Geist and Geist Mono from Google Fonts; Build is not accepted as PASS. Authenticated browser, real provider/model call, and human novice/staff evaluation are NOT RUN.
+
+**Disposition:** engineering implementation and the bounded synthetic PostgreSQL lifecycle are documented for independent review. `PHASE15_M5_IMPLEMENTED_PENDING_OWNER_ACCEPTANCE` remains in force; no owner acceptance, production readiness, deployment, or flag activation is claimed. See `phase15_m5_implementation_report.md` and cumulative `phase15_m5_review.patch`.
+<!-- END PHASE15_M5_FINAL_ACCEPTANCE_PREPARATION_2026_11_30 -->
+
+<!-- BEGIN PHASE15_M5_ENGINEERING_DELIVERY_2026_11_29 -->
+## Historical checkpoint — M5 Domestic Staff Copilot implementation delivered with limitations (2026-11-29)
+
+**Status:** `PHASE15_M5_IMPLEMENTED_PENDING_OWNER_ACCEPTANCE / PHASE15_M4_OWNER_ACCEPTED_WITH_REDUCED_SCOPE_AND_LIMITATIONS / EXTENDED_T4_NOT_ACCEPTED / T7_NOT_ACCEPTED / T2T6_NOT_ACCEPTED / LIVE_PRODUCTION_NO_GO`. Branch `phase15-guided-project-workflows`; implementation baseline `448693940d2c45d557542740bb844aeb530c14a5`.
+
+The M5 slice adds a bilingual `/staff/copilot` workspace and assigned-work queue using only the named worker's current, active `SchoolCommercialAssignment` for an active domestic-intake organization and its exact School Application revision. The join rechecks user role, verified non-guest account, organization status, Project/School ownership identity and target revision. Pending invitation acceptance calls the existing M4 assignment endpoint; no Project membership, lawyer role, School Application write, new schema or parallel business status was added. A conditional entry link appears in AI Workspace only when this account has an assignment and both existing non-production feature gates are enabled.
+
+Current assignment rows expose only bounded School target metadata. Customer documents, Project Facts, source locations, conflict comparison, student messages and private M8 package contents remain explicitly unavailable under existing M4/M8 permissions. The queue does not infer a student response, current package freshness, legal requirement or external receipt. Waiting-for-student and ready-for-team lanes report that no authorized authoritative status source is integrated. Stale or closed targets show a restricted escalation card without updated target details.
+
+The explicit AI draft endpoint generates bilingual administrative templates for five draft types using the existing configured model, with no tools/search, conversation history, customer fields or free text in the provider input. Drafts are ephemeral and copy-only; they are not sent, persisted, confirmed or used to update a School/Application task. Corrected business values still require the existing authorized customer/owner flow. This preserves lawyer-only Human Messages and the current denial of commercial staff content access.
+
+**Verified:** 20 focused offline Node tests PASS (10 service/projection, 4 HTTP, 6 localization); changed-file Biome PASS (14 files); TypeScript reports the existing 44 baseline diagnostics, with 0 diagnostics in changed M5 files. The single requested Build attempt failed because the sandbox could not fetch Geist and Geist Mono from Google Fonts; the pre-existing TypeScript build cache was preserved. No schema changed, so database schema check was not run. Python tests are not applicable. PostgreSQL, authenticated browser, real provider call and human staff evaluation are NOT RUN. No database was connected to or mutated.
+
+**Acceptance limits:** the three integrated M5 journeys were not re-executed; existing M1–M4 evidence is only reused for unchanged paths. No authorized document/fact reader, staff messaging/response capture, package-content reader, handoff readiness reader or external transmission exists for this role, so those capabilities remain unavailable rather than simulated. The new code is flag-gated and disabled unless `PHASE15_M4_COMMERCIAL_PREPARATION_ENABLED=true` and `PHASE15_M5_STAFF_COPILOT_ENABLED=true`; the existing M4 gate keeps the capability off in production-like environments. M5 owner acceptance, novice-worker comparison and release approval remain pending. See `phase15_m5_implementation_report.md`.
+
+<!-- END PHASE15_M5_ENGINEERING_DELIVERY_2026_11_29 -->
+
 <!-- BEGIN PHASE15_M4_OWNER_ACCEPTED_REDUCED_SCOPE_2026_11_29 -->
 ## Current handoff — M4 owner-accepted with reduced scope and limitations (2026-11-29)
 

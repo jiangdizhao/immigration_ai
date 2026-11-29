@@ -1,3 +1,43 @@
+<!-- BEGIN PHASE15_FINAL_OWNER_CLOSEOUT_2026_11_30 -->
+## Project state — Phase 15 owner closeout with limitations (2026-11-30)
+
+- **Overall status:** `PHASE15_CLOSED_WITH_LIMITATIONS / LIVE_PRODUCTION_NO_GO`.
+- **Milestone boundaries:** M1 `PHASE15_M1_ENGINEERING_ACCEPTED_WITH_LIMITATIONS`; M2 `PHASE15_M2_OWNER_ACCEPTED_WITH_LIMITATIONS`; M3 `PHASE15_M3_OWNER_ACCEPTED_WITH_LIMITATIONS`; M4 `PHASE15_M4_OWNER_ACCEPTED_WITH_REDUCED_SCOPE_AND_LIMITATIONS`; M5 `PHASE15_M5_OWNER_ACCEPTED_WITH_LIMITATIONS`.
+- **M4 limit:** reduced T4 lifecycle owner accepted; extended T4, T7, and T2/T6 remain unaccepted and are not PASS.
+- **M5 owner decision:** accepts the implemented Domestic Staff Copilot scope and its documented limits. Original full M5 product acceptance is not established.
+- **M5 PostgreSQL:** bounded synthetic lifecycle PASS in the dedicated lab only. Migrations through 0058 (59 ledger rows) were verified only in that lab. Consent generation withdrawal/re-grant, two request states, response persistence with `customer_submitted_unverified` provenance, isolation denials, and fresh-process readback passed. The withdrawn-generation request remains open but inaccessible; the current request has a persisted unverified customer response. Both School Applications remain draft at revision 1, no package was created, and School B was unchanged.
+- **M5 limits:** assigned staff still lack document, Project Fact, Student 500, private-package, staff messaging, professional approval, package-readiness, and external receipt capabilities. Both M4 and M5 feature gates remain required; no production activation occurred.
+- **Validation limits:** production Build blocked by Google Fonts network access; TypeScript retains 44 historical diagnostics. Authenticated browser, real-provider/model, and actual human staff evaluation are NOT RUN.
+- **Commit preparation:** the pre-closeout reviewed 41-path implementation patch SHA-256 is `e15802008e65e518b4ce759fad9f3fb547c1d9e19555f0921bad09ae065388d4`; this closeout updates the four project-record contents in the same path set. Human and NUL-delimited inventories are in the owner home directory. No files were staged or committed by this closeout.
+- **Release/next work:** `LIVE_PRODUCTION_NO_GO` remains unchanged. Phase 16 has not started.
+<!-- END PHASE15_FINAL_OWNER_CLOSEOUT_2026_11_30 -->
+
+<!-- BEGIN PHASE15_M5_FINAL_ACCEPTANCE_PREPARATION_2026_11_30 -->
+## Historical checkpoint — M5 synthetic acceptance evidence before owner closeout (2026-11-30)
+
+- **Status:** `PHASE15_M5_IMPLEMENTED_PENDING_OWNER_ACCEPTANCE / PHASE15_M4_OWNER_ACCEPTED_WITH_REDUCED_SCOPE_AND_LIMITATIONS / EXTENDED_T4_NOT_ACCEPTED / T7_NOT_ACCEPTED / T2T6_NOT_ACCEPTED / LIVE_PRODUCTION_NO_GO`.
+- **Baseline:** `448693940d2c45d557542740bb844aeb530c14a5`, branch `phase15-guided-project-workflows`.
+- **Scope:** assignment-scoped bilingual staff queue and exact target metadata; existing assignment acceptance; bounded ephemeral copy-only administrative drafts. No customer document/Fact/private M8 access, student messaging, School Application write or external transmission.
+- **Corrections:** 0057 consent index now precedes its referencing foreign keys; duplicate request checks include the current consent ID. Migration 0058 narrowly corrects the confirmed trigger alias defect while preserving 0057 history.
+- **PostgreSQL:** dedicated PG17.12 synthetic M5 lab, SID `7713679437995618318`, port `55461`; all 59 migration ledger entries through 0058 verified. The actual service lifecycle passed, including exact assignment, consent withdrawal/regrant, old-request denial, current customer response with unverified provenance, isolation negatives and fresh-process readback. Two requests remain: one open under withdrawn consent and one response_received under active consent. Both School Applications remain draft at revision 1; no package was created; School B is unchanged.
+- **Offline validation:** focused tests 6/6 Node files pass with 0 skips, plus 1/1 separate mounted component test; changed-file Biome 6 files PASS; `pnpm db:check` PASS; `git diff --check` PASS. TypeScript has 44 baseline diagnostics and none in changed M5 paths.
+- **Not verified:** Build (single attempt blocked by Google Fonts network fetch); authenticated browser; real provider/model call; human novice/staff evaluation. M5 owner acceptance remains pending.
+- **Feature/release:** both M4 and M5 flags remain required; production-like environments remain disabled. M4 extended T4/T7/T2-T6 remain unaccepted. `LIVE_PRODUCTION_NO_GO` remains.
+<!-- END PHASE15_M5_FINAL_ACCEPTANCE_PREPARATION_2026_11_30 -->
+
+<!-- BEGIN PHASE15_M5_ENGINEERING_DELIVERY_2026_11_29 -->
+## Historical checkpoint — M5 staff copilot implementation delivered (2026-11-29)
+
+- **Status:** `PHASE15_M5_IMPLEMENTED_PENDING_OWNER_ACCEPTANCE / PHASE15_M4_OWNER_ACCEPTED_WITH_REDUCED_SCOPE_AND_LIMITATIONS / EXTENDED_T4_NOT_ACCEPTED / T7_NOT_ACCEPTED / T2T6_NOT_ACCEPTED / LIVE_PRODUCTION_NO_GO`.
+- **Baseline:** `448693940d2c45d557542740bb844aeb530c14a5`, branch `phase15-guided-project-workflows`.
+- **Implemented:** bilingual `/staff/copilot`; current assignment-scoped domestic-intake queue; target revision and owner identity checks; existing M4 assignment acceptance route; five explicit bilingual draft types, no tools/search/customer context, ephemeral and copy-only.
+- **Boundaries:** no broad Project membership, lawyer privilege, document/Fact/M8 private content, Human Message extension, student response capture, School Application write or external transmission. Waiting-for-student and ready-for-team states are unavailable because no authorized source is integrated. No migration or database write.
+- **Validation:** 20 focused offline tests PASS; Biome 14 changed files PASS; TypeScript 44 baseline / 0 changed-file diagnostics. One Build attempt failed fetching Google Fonts. PostgreSQL, browser, real model and novice-worker evaluation are NOT RUN.
+- **Feature status:** both `PHASE15_M4_COMMERCIAL_PREPARATION_ENABLED=true` and `PHASE15_M5_STAFF_COPILOT_ENABLED=true` are required; the M4 capability gate disables this path in production-like environments.
+- **Next acceptance:** owner/business reviewer to run the anonymized novice scenario and complete the manual comparison sheet, inspect exact assignment/privacy boundaries, and separately decide any future staff content or communication authority. M5 is not owner accepted; M4 limitations and `LIVE_PRODUCTION_NO_GO` remain unchanged.
+
+<!-- END PHASE15_M5_ENGINEERING_DELIVERY_2026_11_29 -->
+
 <!-- BEGIN PHASE15_M4_OWNER_ACCEPTED_REDUCED_SCOPE_2026_11_29 -->
 ## Project state — M4 owner-accepted with reduced scope and limitations (2026-11-29)
 
