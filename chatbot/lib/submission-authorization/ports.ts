@@ -1,5 +1,6 @@
 import type { ManagedHandoffResult } from "@/lib/managed-handoff/policy";
 import type { ManagedTargetKind } from "@/lib/managed-target/policy";
+import type { SchoolChannelBinding } from "@/lib/school-commercial/binding";
 import type {
   ExternalEvidenceProvenance,
   ExternalEvidenceVerification,
@@ -106,6 +107,11 @@ export type SubmissionHandoffEventRecord = {
 };
 
 export type SubmissionExternalRecord = {
+  readonly schoolStage?: import("./contracts").SchoolExternalStage | null;
+  readonly schoolRecipientKind?: "first_tier" | "institution" | null;
+  readonly schoolRecipientId?: string | null;
+  readonly schoolBindingSha256?: string | null;
+  readonly schoolOutcomeId?: string | null;
   readonly id: string;
   readonly projectId: string;
   readonly targetKind: ManagedTargetKind;
@@ -142,6 +148,11 @@ export type AuthorizationWriteGuard = {
   readonly requireActiveProject: boolean;
   /** When true the guard accepts an assigned staff actor instead of a member. */
   readonly allowAssignedStaff: boolean;
+  readonly schoolAssignment?: {
+    readonly assignmentId: string;
+    readonly revision: number;
+    readonly targetId: string;
+  };
 };
 
 export type AuthorizationWriteResult<T> = {
@@ -150,6 +161,7 @@ export type AuthorizationWriteResult<T> = {
 };
 
 export type NewSubmissionAuthorizationValues = {
+  readonly schoolBinding?: SchoolChannelBinding;
   readonly id: string;
   readonly targetKind: ManagedTargetKind;
   readonly targetId: string;
@@ -175,6 +187,11 @@ export type NewSubmissionHandoffValues = {
 };
 
 export type NewSubmissionExternalRecordValues = {
+  readonly schoolStage?: import("./contracts").SchoolExternalStage | null;
+  readonly schoolRecipientKind?: "first_tier" | "institution" | null;
+  readonly schoolRecipientId?: string | null;
+  readonly schoolBindingSha256?: string | null;
+  readonly schoolOutcomeId?: string | null;
   readonly id: string;
   readonly targetKind: ManagedTargetKind;
   readonly targetId: string;
@@ -300,7 +317,50 @@ export type ManagedReadinessReader = (input: {
   readonly targetId: string;
   readonly targetVersion: number;
   readonly targetSha256: string;
+  readonly packageVersionId: string;
+  readonly packageVersion: number;
 }) => Promise<ManagedHandoffResult | "unavailable">;
+
+/** Server-owned school binding source. Missing approval is unavailable, never implicit consent. */
+export type SchoolChannelBindingReader = (input: {
+  actorUserId: string;
+  projectId: string;
+  targetId: string;
+  targetVersion: number;
+  packageVersionId: string;
+  packageVersion: number;
+  manifestSha256: string;
+}) => Promise<SchoolChannelBinding | "unavailable">;
+
+/** Redacted, target-scoped staff observation; never carries package contents. */
+export type SchoolStaffObservationReader = (input: {
+  actorUserId: string;
+  projectId: string;
+  targetId: string;
+  handoffId: string;
+  authorizationId: string;
+  packageVersionId: string;
+  manifestSha256: string;
+  action: "accept" | "decline" | "record_external_evidence";
+  schoolOutcomeId?: string | null;
+}) => Promise<
+  | "unavailable"
+  | "not_current"
+  | {
+      status: "current";
+      projectId: string;
+      targetId: string;
+      handoffId: string;
+      authorizationId: string;
+      packageVersionId: string;
+      manifestSha256: string;
+      actorUserId: string;
+      assignmentId: string;
+      assignmentRevision: number;
+      binding?: SchoolChannelBinding;
+      schoolOutcomeId?: string | null;
+    }
+>;
 
 /**
  * Staff-side authority for handoff actions.

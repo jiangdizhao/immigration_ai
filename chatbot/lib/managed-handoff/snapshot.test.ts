@@ -3,6 +3,7 @@ import { test } from "node:test";
 import type { ProfessionalReviewValidity } from "@/lib/professional-review/policy";
 import { createSyntheticManagedTargetProvider } from "@/lib/professional-review/synthetic-authorities";
 import { unavailableManagedTargetProvider } from "@/lib/professional-review/target-provider";
+import { syntheticSchoolBinding } from "@/lib/school-commercial/synthetic-binding.test-helper";
 import { evaluateManagedHandoffReadiness } from "./evaluator";
 import {
   denyAllManagedHandoffPorts,
@@ -91,6 +92,9 @@ function snapshot(
       scopeCodes: ["school_admissions"],
       serviceMode: "managed",
       status: "current",
+      targetReservationId: "90000000-0000-4000-8000-000000000014",
+      targetReservationRevision: 1,
+      targetReservationStatus: "reserved",
     },
     engagementRevisionAfter: 4,
     loadedAt: "2026-10-30T00:00:00.000Z",
@@ -121,6 +125,11 @@ function payload(): ManagedHandoffPayload {
     messagingConsentPresent: false,
     projectId: PROJECT,
     target: { targetId: TARGET_ID, targetKind: "managed_school_application" },
+    schoolPackage: {
+      packageVersionId: "90000000-0000-4000-8000-000000000012",
+      packageVersion: 1,
+      manifestSha256: HASH,
+    },
     vipEntitlementActive: false,
   };
 }
@@ -134,6 +143,23 @@ function evaluate(
     managedHandoffPortsFromSnapshot(source, {
       policy,
       targetProvider: IDENTITY_PROVIDER,
+      schoolChannel: {
+        load: ({ actorUserId: _actorUserId, ...identity }) => ({
+          status: "ready",
+          binding: {
+            ...syntheticSchoolBinding(identity),
+            engagementId: "88888888-8888-4888-8888-888888888888",
+            engagementRevision: 4,
+            agreementVersionId: "55555555-5555-4555-8555-555555555555",
+            disclosureId: "77777777-7777-4777-8777-777777777777",
+            paymentConditionId: "99999999-9999-4999-8999-999999999999",
+            signatureEvidenceId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          },
+          policyCode: "synthetic-school-channel",
+          professionalReview: "required",
+          provenance: "synthetic_test",
+        }),
+      },
     })
   );
 }

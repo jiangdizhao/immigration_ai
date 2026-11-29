@@ -1,4 +1,9 @@
-import { ArrowRight, BriefcaseBusiness, ClipboardCheck, Newspaper } from "lucide-react";
+import {
+  ArrowRight,
+  BriefcaseBusiness,
+  ClipboardCheck,
+  Newspaper,
+} from "lucide-react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
@@ -77,13 +82,49 @@ async function AdminPortalPageContent() {
               href="/admin/policy-intelligence"
             >
               <Newspaper className="size-7 text-emerald-700" />
-              <h2 className="mt-5 text-xl font-semibold">Policy Intelligence</h2>
+              <h2 className="mt-5 text-xl font-semibold">
+                Policy Intelligence
+              </h2>
               <p className="mt-2 min-h-12 text-sm leading-6 text-slate-600">
                 Archive or restore durable public policy items.
               </p>
               <span className="mt-6 inline-flex items-center gap-2 text-sm font-semibold text-emerald-800">
                 Manage policies
                 <ArrowRight className="size-4 transition group-hover:translate-x-1" />
+              </span>
+            </Link>
+            <Link
+              className="group rounded-3xl border border-slate-200 bg-slate-50 p-6 transition hover:-translate-y-0.5 hover:border-amber-300 hover:bg-amber-50"
+              href="/admin-portal/commercial-registry"
+            >
+              <BriefcaseBusiness className="size-7 text-amber-700" />
+              <h2 className="mt-5 text-xl font-semibold">
+                Commercial registry
+              </h2>
+              <p className="mt-2 min-h-12 text-sm leading-6 text-slate-600">
+                Inspect approved registry availability and exact M4 authority
+                state.
+              </p>
+              <span className="mt-6 inline-flex items-center gap-2 text-sm font-semibold text-amber-800">
+                View M4 status
+                <ArrowRight className="size-4 transition group-hover:translate-x-1" />
+              </span>
+            </Link>
+            <Link
+              className="group rounded-3xl border border-slate-200 bg-slate-50 p-6 transition hover:-translate-y-0.5 hover:border-indigo-300 hover:bg-indigo-50"
+              href="/admin-portal/commercial-handoffs"
+            >
+              <ClipboardCheck className="size-7 text-indigo-700" />
+              <h2 className="mt-5 text-xl font-semibold">
+                Commercial handoffs
+              </h2>
+              <p className="mt-2 min-h-12 text-sm leading-6 text-slate-600">
+                Record only server-authorized internal handoff and
+                human-reported external observations.
+              </p>
+              <span className="mt-6 inline-flex items-center gap-2 text-sm font-semibold text-indigo-800">
+                Open handoff records
+                <ArrowRight className="size-4" />
               </span>
             </Link>
             <ConsultationStaffNavigation actorRole="admin" variant="card" />

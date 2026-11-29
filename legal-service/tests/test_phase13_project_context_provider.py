@@ -132,6 +132,22 @@ def test_all_modes_render_the_refreshed_provider_packet_after_permission_change(
 
 
 def _assistant_packet():
+    def commercial(**overrides):
+        packet = {
+            "sourceState": "available",
+            "reasonCode": None,
+            "intent": {"state": "recorded", "value": "self_service", "source": "target_intent", "revision": 1},
+            "engagement": {"state": "not_recorded", "lifecycle": None, "agreement": None, "targetReservation": None, "targetReservationRevision": None, "revision": None, "historyCount": 0},
+            "route": {"state": "not_recorded", "mode": None, "revision": None, "reasonCode": None},
+            "form": {"applicability": "unknown", "availability": "unknown", "version": None},
+            "assignment": {"state": "not_recorded", "purpose": None, "revision": None},
+            "handoff": {"authorization": "not_recorded", "lifecycle": None, "nextAction": "build_package", "nextParty": "customer", "targetVersion": None, "packageVersion": None, "reasonCodes": []},
+            "externalRecords": [],
+            "blockers": [],
+        }
+        packet.update(overrides)
+        return packet
+
     return {
         "schemaVersion": "phase15.project-assistant-context.v1",
         "contextOrigin": "project_chat",
@@ -144,8 +160,8 @@ def _assistant_packet():
         "factContext": {"state": "unknown", "omitted": None},
         "indexes": {
             "schoolApplications": [
-                {"applicationId": "school-a", "projectOrdinal": 1, "institutionName": "Northbridge", "courseTitle": "", "status": "draft", "progress": "needs_information", "sourceStatus": "customer_reported", "package": None, "linkedAdmissionsCaseId": None, "relatedStudent500ApplicationIds": [], "provenanceRevision": 1},
-                {"applicationId": "school-b", "projectOrdinal": 2, "institutionName": "Harbour", "courseTitle": "", "status": "draft", "progress": "needs_information", "sourceStatus": "customer_reported", "package": None, "linkedAdmissionsCaseId": None, "relatedStudent500ApplicationIds": [], "provenanceRevision": 1},
+            {"applicationId": "school-a", "projectOrdinal": 1, "institutionName": "Northbridge", "courseTitle": "", "status": "draft", "progress": "needs_information", "sourceStatus": "customer_reported", "package": None, "linkedAdmissionsCaseId": None, "relatedStudent500ApplicationIds": [], "provenanceRevision": 1, "commercial": commercial()},
+                {"applicationId": "school-b", "projectOrdinal": 2, "institutionName": "Harbour", "courseTitle": "", "status": "draft", "progress": "needs_information", "sourceStatus": "customer_reported", "package": None, "linkedAdmissionsCaseId": None, "relatedStudent500ApplicationIds": [], "provenanceRevision": 1, "commercial": commercial(intent={"state": "recorded", "value": "managed_requested", "source": "target_intent", "revision": 2}, engagement={"state": "current", "lifecycle": "active", "agreement": "accepted", "targetReservation": "reserved", "targetReservationRevision": 1, "revision": 4, "historyCount": 1}, route={"state": "current", "mode": "managed_first_tier", "revision": 3, "reasonCode": None}, handoff={"authorization": "ineffective", "lifecycle": "requested", "nextAction": "await_handoff", "nextParty": "professional", "targetVersion": 2, "packageVersion": 1, "reasonCodes": ["professional_authority_denied"]}, externalRecords=[{"kind": "external_submission", "stage": "first_tier_acknowledgement", "recipient": "first_tier", "provenance": "customer_reported", "verification": "unverified", "occurredAt": "2026-11-28T00:00:00Z", "recordedAt": "2026-11-28T00:01:00Z", "packageVersion": 1}])},
             ],
             "linkedAdmissions": [],
             "standaloneAdmissions": [
@@ -153,7 +169,7 @@ def _assistant_packet():
             ],
             "unresolvedLinkedAdmissions": [],
             "student500Applications": [
-                {"applicationId": "visa-d", "projectOrdinal": 1, "status": "in_progress", "progress": "in_progress", "applicationPlace": "unknown", "coeStatus": "unknown", "schoolDependency": {"state": "unknown", "reasonCode": "not_recorded"}, "sourceVerification": "declared_pending_verification", "preparationState": "not_recorded", "latestDraftVersion": None, "latestSnapshotVersion": None, "sourceAvailability": "available", "provenanceRevision": 1}
+                {"applicationId": "visa-d", "projectOrdinal": 1, "status": "in_progress", "progress": "in_progress", "applicationPlace": "unknown", "coeStatus": "unknown", "schoolDependency": {"state": "unknown", "reasonCode": "not_recorded"}, "sourceVerification": "declared_pending_verification", "preparationState": "not_recorded", "latestDraftVersion": None, "latestSnapshotVersion": None, "sourceAvailability": "available", "provenanceRevision": 1, "commercial": commercial(intent={"state": "recorded", "value": "managed_requested", "source": "target_intent", "revision": 1}, route={"state": "not_applicable", "mode": None, "revision": None, "reasonCode": None}, form={"applicability": "not_applicable", "availability": "not_applicable", "version": None})}
             ],
         },
         "matters": {
@@ -193,6 +209,7 @@ def _student500_only_assistant_packet(application_place):
             "latestSnapshotVersion": None,
             "sourceAvailability": "available",
             "provenanceRevision": 2,
+            "commercial": packet["indexes"]["student500Applications"][0]["commercial"],
         }
     ]
     packet["matters"]["student500Applications"] = [
@@ -238,6 +255,20 @@ def test_m2_context_reaches_fast_default_and_premium_model_inputs_without_replac
         assert "customer_reported" in text and "existing_coe" in text
         assert "unavailable" in text and "untrusted data" in text
         assert "study.start_date" in text
+        assert "managed_requested" in text
+        assert "managed_first_tier" in text
+        assert "first_tier_acknowledgement" in text
+        assert "ineffective" in text
+        assert "school acknowledgement" in text
+        for protected in (
+            "termsPayload",
+            "termsSha256",
+            "signatureEvidence",
+            "staffUserId",
+            "recipientOrganizationId",
+            "formVersionId",
+        ):
+            assert protected not in text
 
 
 def test_student500_application_place_reaches_fast_default_and_premium_inputs():

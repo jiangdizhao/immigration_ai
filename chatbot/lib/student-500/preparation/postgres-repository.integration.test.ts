@@ -291,7 +291,7 @@ if (skipReason) {
   test("a revoked reference can be selected again and history is preserved", async () => {
     const application = await seedApplication(PROJECT, "reselect");
     const factId = "55555555-5555-4555-8555-5555555555f1";
-    const first = await withClient(async (sql) => {
+    const _first = await withClient(async (sql) => {
       // Seed one authorized fact reference directly, then revoke it through the
       // service so the partial unique index is exercised against real SQL.
       const [user] = await sql<

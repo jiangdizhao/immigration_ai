@@ -64,6 +64,7 @@ import {
   studyJourneyProject,
   user,
 } from "./schema";
+import { compatibleServiceEngagementColumns } from "./service-engagement-columns";
 
 /** Canonical hash of any M4-005 observation/structure (domain-separated input). */
 function hashServicePaymentOperation(value: unknown) {
@@ -185,7 +186,7 @@ async function lockEngagement(
   engagementId: string
 ) {
   const [engagement] = await tx
-    .select()
+    .select(compatibleServiceEngagementColumns)
     .from(serviceEngagement)
     .where(
       and(
@@ -819,7 +820,7 @@ function runLoadServicePaymentStatus(
         account.role === "user" &&
         account.id === project.ownerUserId;
       const [engagement] = await tx
-        .select()
+        .select(compatibleServiceEngagementColumns)
         .from(serviceEngagement)
         .where(
           and(

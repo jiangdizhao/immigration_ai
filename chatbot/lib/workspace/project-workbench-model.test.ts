@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { activeStepSelectionForTask } from "./active-step-context";
 import type { ProjectJourney, ProjectJourneyNode } from "./project-journey";
 import {
   linkedAdmissionsNodeIds,
@@ -12,7 +13,6 @@ import {
   reconcileProjectWorkbenchTarget,
   recordedRoutesForTarget,
 } from "./project-workbench-model";
-import { activeStepSelectionForTask } from "./active-step-context";
 import {
   PROJECT_WORKFLOW_DEFINITION_VERSION,
   type WorkflowTaskProjectionV1,

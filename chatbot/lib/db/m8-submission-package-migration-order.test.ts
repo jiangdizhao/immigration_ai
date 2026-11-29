@@ -93,16 +93,16 @@ statements.forEach((statement, index) => {
   }
 });
 
-test("the migration head advanced from 0051 to 0052 in order", () => {
+test("0052 follows 0051 before later additive migrations", () => {
   const journal = JSON.parse(readFileSync(JOURNAL, "utf8")) as {
     entries: { tag: string }[];
   };
   const tags = journal.entries.map((entry) => entry.tag);
-  const head = tags.at(-1) ?? "";
-  // M8.2 adds exactly one additive migration after the M8.1 head; the M8.1 order
-  // contract above still applies to 0051 itself.
-  assert.equal(head, "0052_phase13_m8_2_submission_authorization");
-  assert.equal(tags.at(-2) ?? "", "0051_phase13_m8_submission_packages");
+  assert.equal(tags[51], "0051_phase13_m8_submission_packages");
+  assert.equal(tags[52], "0052_phase13_m8_2_submission_authorization");
+  assert.equal(tags[53], "0053_phase13_m9_a_project_conversation_stage");
+  assert.equal(tags[54], "0054_phase14_project_display_name");
+  assert.equal(tags[55], "0055_phase15_m4_exact_engagement");
   assert.equal(new Set(tags).size, tags.length, "migration tags are unique");
 });
 

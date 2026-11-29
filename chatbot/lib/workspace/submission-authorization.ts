@@ -50,6 +50,8 @@ export type HandoffView = {
 
 export type ExternalRecordView = {
   readonly recordId: string;
+  readonly schoolStage?: string | null;
+  readonly schoolRecipientKind?: "first_tier" | "institution" | null;
   readonly kind: string;
   readonly channel: string | null;
   readonly outcomeCode: string | null;
@@ -100,6 +102,10 @@ export type SubmissionAuthorizationWorkspaceView = {
     readonly reasonCodes: readonly string[];
   };
   readonly externalRecords: readonly ExternalRecordView[];
+  readonly staffCapabilities?: {
+    readonly canAcceptHandoff: boolean;
+    readonly canRecordExternalEvidence: boolean;
+  };
   readonly submissionState: string;
   readonly nextAction: string;
   readonly limits: {
@@ -147,6 +153,17 @@ export function parseSubmissionAuthorizationView(
     !Array.isArray(view.externalRecords) ||
     typeof view.nextAction !== "string" ||
     typeof view.submissionState !== "string"
+  ) {
+    return null;
+  }
+  if (
+    "staffCapabilities" in view &&
+    (typeof view.staffCapabilities !== "object" ||
+      view.staffCapabilities === null ||
+      typeof (view.staffCapabilities as Record<string, unknown>)
+        .canAcceptHandoff !== "boolean" ||
+      typeof (view.staffCapabilities as Record<string, unknown>)
+        .canRecordExternalEvidence !== "boolean")
   ) {
     return null;
   }

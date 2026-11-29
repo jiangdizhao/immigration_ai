@@ -16,10 +16,12 @@ import type { ProjectJourneyClientLoad } from "@/lib/workspace/project-journey-c
 import type {
   ProjectState,
   ProjectStateAdmission,
+  ProjectStateCommercialTarget,
   ProjectStateProvenance,
   ProjectStateSchoolApplication,
   ProjectStateStudent500,
 } from "@/lib/workspace/project-state";
+import { unavailableCommercialTarget } from "@/lib/workspace/project-state";
 import { getProjectWorkflowCopy } from "@/lib/workspace/project-workflow-copy";
 import { PROJECT_WORKFLOW_DEFINITION_VERSION } from "@/lib/workspace/project-workflows";
 import { getWorkspaceCopy } from "@/lib/workspace-copy";
@@ -53,6 +55,7 @@ const schoolRecord: ProjectStateSchoolApplication = {
   source: { independentlyVerified: false, status: "customer_reported" },
   missingInformationCodes: [],
   package: null,
+  commercial: unavailableCommercialTarget(),
   linkedAdmissionsCase: null,
   responsibleActor: "unknown",
   provenance: provenance("school_application", "school-a"),
@@ -83,6 +86,7 @@ const admissionRecord: ProjectStateAdmission = {
 const studentRecord: ProjectStateStudent500 = {
   applicationId: "student-a",
   applicationPlace: "unknown",
+  commercial: unavailableCommercialTarget(),
   stage: "student500",
   status: "in_progress",
   progress: "in_progress",
@@ -262,6 +266,57 @@ function buildJourney(status: "active" | "closed" = "active"): ProjectJourney {
   } as ProjectJourney;
 }
 
+const commercialStatus: ProjectStateCommercialTarget = {
+  sourceState: "available",
+  reasonCode: null,
+  sourceRevision: 3,
+  intent: {
+    state: "recorded",
+    value: "managed_requested",
+    source: "target_intent",
+    revision: 2,
+  },
+  engagement: {
+    state: "current",
+    lifecycle: "active",
+    agreement: "accepted",
+    targetReservation: "reserved",
+    targetReservationRevision: 1,
+    revision: 4,
+    historyCount: 1,
+  },
+  route: {
+    state: "current",
+    mode: "managed_first_tier",
+    revision: 2,
+    reasonCode: null,
+  },
+  form: { applicability: "unknown", availability: "unknown", version: null },
+  assignment: { state: "not_recorded", purpose: null, revision: null },
+  handoff: {
+    authorization: "ineffective",
+    lifecycle: "requested",
+    nextAction: "await_handoff",
+    nextParty: "professional",
+    targetVersion: 3,
+    packageVersion: 1,
+    reasonCodes: ["professional_authority_denied"],
+  },
+  externalRecords: [
+    {
+      kind: "external_submission",
+      stage: "first_tier_acknowledgement",
+      recipient: "first_tier",
+      provenance: "customer_reported",
+      verification: "unverified",
+      occurredAt: updatedAt,
+      recordedAt: updatedAt,
+      packageVersion: 1,
+    },
+  ],
+  blockers: ["professional_authority_denied"],
+};
+
 function readyLoad(journey: ProjectJourney): ProjectJourneyClientLoad {
   return {
     journey,
@@ -304,6 +359,49 @@ test("the target rail groups linked Admissions under its school and keeps source
   assert.match(markup, /Student 500 preparation/u);
   assert.match(markup, /No records are currently available in readable areas/u);
   assert.doesNotMatch(markup, /projectFacts[\s\S]*?No records are available/u);
+});
+
+test("the task panel shows per-target commercial status without implying a school receipt", () => {
+  const journey = buildJourney();
+  const schoolNode = journey.nodes.find(
+    (item) => item.kind === "school_application"
+  );
+  assert.ok(schoolNode);
+  const selectedSchool = {
+    ...schoolNode,
+    record: { ...schoolRecord, commercial: commercialStatus },
+  } as ProjectJourneyNode;
+  const withCommercial = {
+    ...journey,
+    nodes: journey.nodes.map((item) =>
+      item.id === selectedSchool.id ? selectedSchool : item
+    ),
+  };
+  const copy = getWorkspaceCopy("en").projectEntry;
+  const markup = renderToStaticMarkup(
+    React.createElement(ProjectTaskWorkspacePanel, {
+      journeyLoad: readyLoad(withCommercial),
+      onOpenWorkspace: () => undefined,
+      onRefresh: () => undefined,
+      onReturnToTarget: () => undefined,
+      projectId,
+      selectedNodeId: selectedSchool.id,
+      selectedWorkflowTaskId: null,
+      workbenchCopy: copy.projectWorkbench,
+      journeyCopy: copy.projectJourney,
+      projectView: "home",
+      locale: "en",
+      navigationBusy: false,
+    })
+  );
+  assert.match(markup, /data-testid="project-commercial-status"/u);
+  assert.match(markup, /Managed service requested/u);
+  assert.match(markup, /First-tier agent acknowledgement/u);
+  assert.match(markup, /Customer reported/u);
+  assert.match(markup, /Unverified/u);
+  assert.match(markup, /it is not a school receipt/u);
+  assert.doesNotMatch(markup, /professional_authority_denied/u);
+  assert.doesNotMatch(markup, /termsPayload|recipientOrganizationId/u);
 });
 
 test("the consolidated workflow navigation keeps matters separate and exposes compact grounded task state", () => {

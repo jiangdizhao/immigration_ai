@@ -865,7 +865,9 @@ test("F: the browser lifecycle keeps the database alive and cleans up in order",
   const seedIdx = script.indexOf("phase13-m6-3-seed-synthetic.ts");
   const pgIdx = script.indexOf("test:phase13:m6-3:db:integration");
   const devIdx = script.indexOf("next dev --hostname 127.0.0.1");
-  const browserIdx = script.indexOf("--config=playwright.phase13-m6-3.config.ts");
+  const browserIdx = script.indexOf(
+    "--config=playwright.phase13-m6-3.config.ts"
+  );
   assert.ok(
     seedIdx > 0 && pgIdx > seedIdx && devIdx > pgIdx && browserIdx > devIdx
   );

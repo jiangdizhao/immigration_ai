@@ -1,3 +1,4 @@
+// biome-ignore-all lint/suspicious/noMisplacedAssertion: assertions validate parsed schema contracts through this helper.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -100,13 +101,31 @@ test("migration 0054 is additive and never rewrites history", async () => {
   assert.match(displayNameCheck, /!~ '\[\[:cntrl:\]\]'/u);
 });
 
-test("the enum CHECK value sets match the committed schema exactly", async () => {
+test("the 0054 enum CHECK values match schema state before additive 0055", async () => {
   const schema = await readFile(
     new URL("./schema.ts", import.meta.url),
     "utf8"
   );
-  const operations = schemaArray(schema, "PROJECT_OPERATION_TYPES");
-  const events = schemaArray(schema, "PROJECT_EVENT_TYPES");
+  const post0054Operations = new Set([
+    "service_engagement_target_release",
+    "project_service_intent_set",
+    "school_commercial_route_set",
+    "school_commercial_assignment_propose",
+    "school_commercial_assignment_accept",
+    "school_commercial_assignment_revoke",
+  ]);
+  const post0054Events = new Set([
+    "service_engagement_target_released",
+    "project_service_intent_changed",
+    "school_commercial_route_changed",
+    "school_commercial_assignment_changed",
+  ]);
+  const operations = schemaArray(schema, "PROJECT_OPERATION_TYPES").filter(
+    (value) => !post0054Operations.has(value)
+  );
+  const events = schemaArray(schema, "PROJECT_EVENT_TYPES").filter(
+    (value) => !post0054Events.has(value)
+  );
   assert.ok(operations.includes("project_rename"));
   assert.ok(events.includes("project_renamed"));
 
@@ -196,15 +215,21 @@ test("the journal and snapshot chain follow the committed convention", async () 
       "utf8"
     )
   ) as { entries: Array<{ idx: number; tag: string }> };
-  assert.equal(journal.entries.length, 55);
-  journal.entries.forEach((entry, index) => assert.equal(entry.idx, index));
+  assert.equal(journal.entries.length, 56);
+  journal.entries.forEach((entry, index) => {
+    assert.equal(entry.idx, index);
+  });
   assert.equal(
-    journal.entries.at(-2)?.tag,
+    journal.entries.find((entry) => entry.idx === 53)?.tag,
     "0053_phase13_m9_a_project_conversation_stage"
   );
   assert.equal(
-    journal.entries.at(-1)?.tag,
+    journal.entries.find((entry) => entry.idx === 54)?.tag,
     "0054_phase14_project_display_name"
+  );
+  assert.equal(
+    journal.entries.find((entry) => entry.idx === 55)?.tag,
+    "0055_phase15_m4_exact_engagement"
   );
 
   const snapshot = JSON.parse(

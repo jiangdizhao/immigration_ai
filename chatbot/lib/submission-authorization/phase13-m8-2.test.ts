@@ -14,11 +14,19 @@
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { evaluateManagedHandoffReadiness } from "@/lib/managed-handoff/evaluator";
 import type { ManagedHandoffResult } from "@/lib/managed-handoff/policy";
+import {
+  createSyntheticManagedHandoffPorts,
+  type SyntheticManagedHandoffFixture,
+} from "@/lib/managed-handoff/synthetic-adapters";
+import { schoolChannelAuthorizationDigest } from "@/lib/school-commercial/binding";
+import { syntheticSchoolBinding } from "@/lib/school-commercial/synthetic-binding.test-helper";
 import {
   SubmissionAuthorizationError,
   submissionAuthorizationEnabled,
 } from "./contracts";
+import { createSubmissionAuthorizationHandlers } from "./http";
 import {
   type AuthorizationTestHooks,
   type AuthorizationTestProject,
@@ -38,6 +46,8 @@ import type {
   HandoffAuthorityDecision,
   HandoffAuthorityPort,
   HandoffAuthorityRequest,
+  SchoolChannelBindingReader,
+  SchoolStaffObservationReader,
 } from "./ports";
 import {
   unavailableExternalVerifier,
@@ -47,6 +57,10 @@ import {
   createSubmissionAuthorizationService,
   type SubmissionAuthorizationService,
 } from "./service";
+import {
+  createPrefetchedTargetProvider,
+  observeM8PackageTarget,
+} from "./targets";
 
 const PROJECT = "11111111-1111-4111-8111-111111111111";
 const OTHER_PROJECT = "22222222-2222-4222-8222-222222222222";
@@ -172,6 +186,7 @@ type Fixture = {
   readonly service: SubmissionAuthorizationService;
   readonly hooks: AuthorizationTestHooks;
   readonly readinessCalls: () => number;
+  readonly packageCalls: () => number;
   setPackages(state: ExactPackageState | null): void;
   setReadiness(result: ManagedHandoffResult | "unavailable"): void;
 };
@@ -188,6 +203,8 @@ function fixture(
     readonly packages?: ExactPackageState | null;
     readonly withStaffAssignment?: boolean;
     readonly verifier?: ExternalVerifier;
+    readonly readSchoolBinding?: SchoolChannelBindingReader;
+    readonly observeSchoolStaff?: SchoolStaffObservationReader;
   } = {}
 ): Fixture {
   const world = createAuthorizationTestWorld();
@@ -239,22 +256,29 @@ function fixture(
   let readiness: ManagedHandoffResult | "unavailable" =
     options.readiness ?? readyResult();
   let readinessCalls = 0;
+  let packageCalls = 0;
   const hooks = options.hooks ?? {};
 
   const service = createSubmissionAuthorizationService({
     externalVerifier: options.verifier ?? unavailableExternalVerifier,
     handoffAuthority: options.authority ?? syntheticAuthority(),
-    readExactPackage: () => Promise.resolve(packages),
+    readExactPackage: () => {
+      packageCalls += 1;
+      return Promise.resolve(packages);
+    },
     readManagedReadiness: () => {
       readinessCalls += 1;
       return Promise.resolve(readiness);
     },
+    readSchoolBinding: options.readSchoolBinding,
+    observeSchoolStaff: options.observeSchoolStaff,
     store: createInMemorySubmissionAuthorizationStore(world, hooks),
   });
 
   return {
     hooks,
     readinessCalls: () => readinessCalls,
+    packageCalls: () => packageCalls,
     service,
     setPackages(state: ExactPackageState | null) {
       packages = state;
@@ -737,6 +761,131 @@ describe("Group B - managed-service authorization and M4 reuse", () => {
     assert.equal(view.nextAction, "await_professional_submission");
   });
 
+  it("keeps School revision 2 distinct from M8 package version 1 through readiness and authorization", async () => {
+    const schoolKind = "managed_school_application" as const;
+    const packageEvidence = packageVersion({
+      manifestSha256: SHA_A,
+      packageVersionId: PACKAGE_V1,
+      targetVersion: 2,
+      version: 1,
+    });
+    const packageState: ExactPackageState = {
+      currentPackageVersionId: PACKAGE_V1,
+      packages: [packageEvidence],
+    };
+    const observation = observeM8PackageTarget({
+      currentPackageVersionId: packageState.currentPackageVersionId,
+      packages: packageState.packages,
+      projectId: PROJECT,
+      targetId: TARGET,
+      targetKind: schoolKind,
+    });
+    assert.equal(observation.status, "resolved");
+    if (observation.status !== "resolved") {
+      return;
+    }
+    assert.equal(observation.identity.targetVersion, 2);
+
+    const binding = {
+      ...syntheticSchoolBinding({
+        projectId: PROJECT,
+        targetId: TARGET,
+        targetVersion: 2,
+        targetSha256: SHA_A,
+        packageVersionId: PACKAGE_V1,
+        packageVersion: 1,
+        manifestSha256: SHA_A,
+      }),
+      senderUserId: STAFF,
+      recipientUserId: STAFF,
+      engagementId: "33333333-3333-4333-8333-333333333333",
+      agreementVersionId: "22222222-2222-4222-8222-222222222222",
+      disclosureId: "88888888-8888-4888-8888-888888888888",
+      paymentConditionId: "44444444-4444-4444-8444-444444444444",
+      professionalReview: "not_required" as const,
+    };
+    const syntheticFixture: SyntheticManagedHandoffFixture = {
+      actorUserId: CUSTOMER,
+      projectId: PROJECT,
+      targetId: TARGET,
+      targetKind: schoolKind,
+      targetSha256: SHA_A,
+      targetVersion: observation.identity.targetVersion,
+      assignment: "missing",
+      reviewMode: "missing",
+    };
+    const syntheticPorts = createSyntheticManagedHandoffPorts(syntheticFixture);
+    const readiness = await evaluateManagedHandoffReadiness(
+      {
+        actorUserId: CUSTOMER,
+        messagingConsentPresent: false,
+        projectId: PROJECT,
+        target: { targetId: TARGET, targetKind: schoolKind },
+        schoolPackage: {
+          packageVersionId: PACKAGE_V1,
+          packageVersion: 1,
+          manifestSha256: SHA_A,
+        },
+        vipEntitlementActive: false,
+      },
+      {
+        ...syntheticPorts,
+        targetProvider: createPrefetchedTargetProvider(observation),
+        schoolChannel: {
+          load: (input) =>
+            input.targetVersion === 2 && input.packageVersion === 1
+              ? {
+                  status: "ready" as const,
+                  binding,
+                  policyCode: binding.policyVersion,
+                  professionalReview: "not_required" as const,
+                  provenance: "synthetic_test" as const,
+                }
+              : { status: "not_ready" as const },
+        },
+      }
+    );
+    assert.equal(
+      readiness.status,
+      "READY",
+      JSON.stringify(readiness.reasonCodes)
+    );
+    assert.equal(readiness.target.targetVersion, 2);
+
+    let bindingObservation: {
+      targetVersion: number;
+      packageVersion: number;
+    } | null = null;
+    const f = fixture({
+      packages: packageState,
+      readiness,
+      readSchoolBinding: (input) => {
+        bindingObservation = {
+          packageVersion: input.packageVersion,
+          targetVersion: input.targetVersion,
+        };
+        return Promise.resolve(binding);
+      },
+    });
+    const authorized = await f.service.authorizeManagedService({
+      acknowledgedDisclosures: MANAGED_DISCLOSURES,
+      actorUserId: CUSTOMER,
+      operationId: "m8-target-version-contract",
+      packageVersionId: PACKAGE_V1,
+      projectId: PROJECT,
+      targetId: TARGET,
+      targetKind: schoolKind,
+    });
+
+    assert.deepEqual(bindingObservation, {
+      targetVersion: 2,
+      packageVersion: 1,
+    });
+    assert.equal(authorized.authorization.targetVersion, 2);
+    assert.equal(authorized.authorization.packageVersion, 1);
+    assert.equal(authorized.authorization.validity.status, "effective");
+  });
+
   it("treats a self-service authorization as insufficient for a handoff", async () => {
     const f = fixture();
     await f.service.authorizeSelfService({
@@ -1099,6 +1248,77 @@ describe("Group C2 - external evidence provenance", () => {
     });
     return { f, handoffId: requested.handoff.handoffId };
   }
+
+  it("keeps assigned-staff M8 views and actions away from Student 500 targets", async () => {
+    const f = fixture();
+    await f.service.authorizeManagedService({
+      acknowledgedDisclosures: MANAGED_DISCLOSURES,
+      actorUserId: CUSTOMER,
+      operationId: "op-staff-view-auth",
+      packageVersionId: PACKAGE_V1,
+      projectId: PROJECT,
+      targetId: TARGET,
+      targetKind: TARGET_KIND,
+    });
+    const requested = await f.service.requestHandoff({
+      actorUserId: CUSTOMER,
+      operationId: "op-staff-view-handoff",
+      packageVersionId: PACKAGE_V1,
+      projectId: PROJECT,
+      recipientUserId: STAFF,
+      targetId: TARGET,
+      targetKind: TARGET_KIND,
+    });
+    assert.equal(requested.handoff.status, "requested");
+    await expectCode(
+      () =>
+        f.service.getForAssignedStaff({
+          actorUserId: STAFF,
+          projectId: PROJECT,
+          targetId: TARGET,
+          targetKind: TARGET_KIND,
+        }),
+      "actor_not_eligible"
+    );
+    await expectCode(
+      () =>
+        f.service.getForAssignedStaff({
+          actorUserId: UNAUTHORIZED_STAFF,
+          projectId: PROJECT,
+          targetId: TARGET,
+          targetKind: TARGET_KIND,
+        }),
+      "actor_not_eligible"
+    );
+
+    const handlers = createSubmissionAuthorizationHandlers({
+      authenticate: async () => ({ userId: STAFF, type: "regular" }),
+      enabled: () => true,
+      schemaAvailable: async () => true,
+      service: f.service,
+    });
+    const staffRead = await handlers.get(
+      new Request(
+        `https://example.test/api/projects/${PROJECT}/submission-authorization?targetId=${TARGET}&targetKind=${TARGET_KIND}&view=staff`
+      ),
+      PROJECT
+    );
+    assert.equal(staffRead.status, 404);
+
+    const customerHandlers = createSubmissionAuthorizationHandlers({
+      authenticate: async () => ({ userId: CUSTOMER, type: "regular" }),
+      enabled: () => true,
+      schemaAvailable: async () => true,
+      service: f.service,
+    });
+    const customerStaffRead = await customerHandlers.get(
+      new Request(
+        `https://example.test/api/projects/${PROJECT}/submission-authorization?targetId=${TARGET}&targetKind=${TARGET_KIND}&view=staff`
+      ),
+      PROJECT
+    );
+    assert.equal(customerStaffRead.status, 404);
+  });
 
   it("refuses a provenance the actor cannot legitimately claim", async () => {
     const { f, handoffId } = await managedWithAcceptedHandoff();
@@ -1667,4 +1887,487 @@ describe("Group D - security, persistence and integration boundaries", () => {
     // The newest effective managed decision is the one the customer sees.
     assert.equal(view.authorization?.mode, "managed_service");
   });
+});
+
+describe("Phase 15 school channel binding", () => {
+  it("requires a target-matched channel observation and invalidates its changed digest", async () => {
+    const schoolKind = "managed_school_application" as const;
+    const schoolBinding = syntheticSchoolBinding(
+      {
+        projectId: PROJECT,
+        targetId: TARGET,
+        targetVersion: 3,
+        targetSha256: SHA_A,
+        packageVersionId: PACKAGE_V1,
+        packageVersion: 1,
+        manifestSha256: SHA_A,
+      },
+      { policyCode: "synthetic-policy" }
+    );
+    let currentSchoolBinding = schoolBinding;
+    const f = fixture({ readSchoolBinding: async () => currentSchoolBinding });
+    const input = {
+      acknowledgedDisclosures: MANAGED_DISCLOSURES,
+      actorUserId: CUSTOMER,
+      operationId: "school-binding",
+      packageVersionId: PACKAGE_V1,
+      projectId: PROJECT,
+      targetId: TARGET,
+      targetKind: schoolKind,
+    };
+    await expectCode(
+      () => f.service.authorizeManagedService(input),
+      "readiness_unknown"
+    );
+    const baseline = readyResult();
+    const schoolReady = (binding: string) =>
+      readyResult({
+        target: {
+          targetId: TARGET,
+          targetKind: schoolKind,
+          targetVersion: 3,
+          targetSha256: SHA_A,
+        },
+        checkedRevisions: {
+          ...baseline.checkedRevisions,
+          schoolChannel: binding,
+        },
+      });
+    const observedBinding = `synthetic-policy:${schoolChannelAuthorizationDigest(schoolBinding)}`;
+    f.setReadiness(schoolReady(observedBinding));
+    const authorized = await f.service.authorizeManagedService(input);
+    assert.equal(authorized.authorization.validity.status, "effective");
+    let view = await f.service.get({
+      actorUserId: CUSTOMER,
+      projectId: PROJECT,
+      targetId: TARGET,
+      targetKind: schoolKind,
+    });
+    assert.equal(view.submissionState, "not_submitted");
+    currentSchoolBinding = { ...schoolBinding, engagementRevision: 5 };
+    f.setReadiness(
+      schoolReady(
+        `synthetic-policy:${schoolChannelAuthorizationDigest(currentSchoolBinding)}`
+      )
+    );
+    view = await f.service.get({
+      actorUserId: CUSTOMER,
+      projectId: PROJECT,
+      targetId: TARGET,
+      targetKind: schoolKind,
+    });
+    assert.equal(
+      view.authorization?.validity.status,
+      "effective",
+      "a sibling target release advances the audit revision without revoking this target"
+    );
+    f.setReadiness(schoolReady(`synthetic-policy:${"b".repeat(64)}`));
+    view = await f.service.get({
+      actorUserId: CUSTOMER,
+      projectId: PROJECT,
+      targetId: TARGET,
+      targetKind: schoolKind,
+    });
+    assert.equal(view.authorization?.validity.status, "ineffective");
+    assert.ok(
+      view.authorization?.validity.reasonCodes.includes(
+        "school_channel_binding_changed"
+      )
+    );
+    f.setReadiness(
+      readyResult({
+        projectId: OTHER_PROJECT,
+        target: {
+          targetId: TARGET,
+          targetKind: schoolKind,
+          targetVersion: 3,
+          targetSha256: SHA_A,
+        },
+        checkedRevisions: {
+          ...baseline.checkedRevisions,
+          schoolChannel: observedBinding,
+        },
+      })
+    );
+    await expectCode(
+      () =>
+        f.service.authorizeManagedService({
+          ...input,
+          operationId: "wrong-project",
+        }),
+      "readiness_unknown"
+    );
+  });
+
+  for (const routeMode of ["managed_direct", "managed_first_tier"] as const) {
+    it(`uses a scoped, non-lawyer synthetic handoff for ${routeMode}`, async () => {
+      const binding = {
+        ...syntheticSchoolBinding(
+          {
+            projectId: PROJECT,
+            targetId: TARGET,
+            targetVersion: 3,
+            targetSha256: SHA_A,
+            packageVersionId: PACKAGE_V1,
+            packageVersion: 1,
+            manifestSha256: SHA_A,
+          },
+          { policyCode: "synthetic-school", routeMode }
+        ),
+        senderUserId: STAFF,
+        recipientUserId: STAFF,
+        engagementId: "33333333-3333-4333-8333-333333333333",
+        engagementRevision: 4,
+        agreementVersionId: "22222222-2222-4222-8222-222222222222",
+        disclosureId: "88888888-8888-4888-8888-888888888888",
+        paymentConditionId: "44444444-4444-4444-8444-444444444444",
+        professionalReview: "not_required" as const,
+      };
+      const outcomeId = "a0000000-0000-4000-8000-000000000001";
+      const f = fixture({
+        readSchoolBinding: async () => binding,
+        observeSchoolStaff: async (input) => ({
+          status: "current",
+          ...input,
+          assignmentId: binding.assignmentId,
+          assignmentRevision: binding.assignmentRevision,
+          binding,
+          schoolOutcomeId:
+            input.schoolOutcomeId === outcomeId ? outcomeId : undefined,
+        }),
+      });
+      f.world.accounts.set(STAFF, {
+        registeredCustomer: true,
+        staff: false,
+        staffRole: "user",
+      });
+      f.world.projects.get(PROJECT)?.assignments.set(STAFF, {
+        id: binding.assignmentId,
+        status: "active",
+      });
+      const syntheticPorts = createSyntheticManagedHandoffPorts({
+        actorUserId: CUSTOMER,
+        projectId: PROJECT,
+        targetId: TARGET,
+        targetKind: "managed_school_application",
+        targetVersion: 3,
+        targetSha256: SHA_A,
+        assignment: "missing",
+        reviewMode: "missing",
+      });
+      const evaluated = await evaluateManagedHandoffReadiness(
+        {
+          actorUserId: CUSTOMER,
+          projectId: PROJECT,
+          target: {
+            targetId: TARGET,
+            targetKind: "managed_school_application",
+          },
+          schoolPackage: {
+            packageVersionId: PACKAGE_V1,
+            packageVersion: 1,
+            manifestSha256: SHA_A,
+          },
+          messagingConsentPresent: false,
+          vipEntitlementActive: false,
+        },
+        {
+          ...syntheticPorts,
+          schoolChannel: {
+            load: () => ({
+              status: "ready",
+              binding,
+              policyCode: binding.policyVersion,
+              professionalReview: "not_required",
+              provenance: "synthetic_test",
+            }),
+          },
+        }
+      );
+      assert.equal(
+        evaluated.status,
+        "READY",
+        JSON.stringify(evaluated.reasonCodes)
+      );
+      assert.equal(evaluated.evidenceProvenance, "synthetic_test");
+      f.setReadiness(evaluated);
+      const school = {
+        projectId: PROJECT,
+        targetId: TARGET,
+        targetKind: "managed_school_application" as const,
+      };
+      await f.service.authorizeManagedService({
+        ...school,
+        actorUserId: CUSTOMER,
+        packageVersionId: PACKAGE_V1,
+        acknowledgedDisclosures: MANAGED_DISCLOSURES,
+        operationId: `${routeMode}-auth`,
+      });
+      await expectCode(
+        () =>
+          f.service.requestHandoff({
+            ...school,
+            actorUserId: CUSTOMER,
+            packageVersionId: PACKAGE_V1,
+            recipientUserId: UNAUTHORIZED_STAFF,
+            operationId: `${routeMode}-wrong-recipient`,
+          }),
+        "handoff_not_current"
+      );
+      let httpActor = CUSTOMER;
+      const staffHandlers = createSubmissionAuthorizationHandlers({
+        authenticate: async () => ({ userId: httpActor, type: "regular" }),
+        enabled: () => true,
+        schemaAvailable: async () => true,
+        service: f.service,
+      });
+      const postStaffAction = (body: unknown) =>
+        staffHandlers.act(
+          new Request(
+            `https://example.test/api/projects/${PROJECT}/submission-authorization`,
+            {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify(body),
+            }
+          ),
+          PROJECT
+        );
+      const requestResponse = await postStaffAction({
+        action: "request_handoff",
+        operationId: `${routeMode}-request`,
+        packageVersionId: PACKAGE_V1,
+        targetId: TARGET,
+        targetKind: "managed_school_application",
+      });
+      assert.equal(requestResponse.status, 201);
+      const request = (await requestResponse.json()) as {
+        handoff: { handoffId: string; recipientUserId: string };
+      };
+      assert.equal(
+        request.handoff.recipientUserId,
+        STAFF,
+        "the server resolves the recipient from the exact approved binding"
+      );
+      httpActor = STAFF;
+      const acceptedResponse = await postStaffAction({
+        action: "respond_to_handoff",
+        decision: "accept",
+        expectedRevision: 1,
+        handoffId: request.handoff.handoffId,
+        operationId: `${routeMode}-accept`,
+        targetId: TARGET,
+        targetKind: "managed_school_application",
+      });
+      assert.equal(acceptedResponse.status, 201);
+      const accepted = (await acceptedResponse.json()) as {
+        handoff: { status: string };
+      };
+      assert.equal(accepted.handoff.status, "accepted");
+      const beforeStaffRead = f.packageCalls();
+      const staffView = await f.service.getForAssignedStaff({
+        ...school,
+        actorUserId: STAFF,
+      });
+      assert.deepEqual(staffView.staffCapabilities, {
+        canAcceptHandoff: false,
+        canRecordExternalEvidence: true,
+      });
+      const staffHttpView = await staffHandlers.get(
+        new Request(
+          `https://example.test/api/projects/${PROJECT}/submission-authorization?targetId=${TARGET}&targetKind=managed_school_application&view=staff`
+        ),
+        PROJECT
+      );
+      assert.equal(staffHttpView.status, 200);
+      assert.equal(
+        f.packageCalls(),
+        beforeStaffRead,
+        "school staff observation must not impersonate the customer package reader"
+      );
+      assert.equal(
+        (await f.service.get({ ...school, actorUserId: CUSTOMER }))
+          .submissionState,
+        "not_submitted"
+      );
+      const external = {
+        ...school,
+        actorUserId: STAFF,
+        packageVersionId: PACKAGE_V1,
+        handoffId: request.handoff.handoffId,
+        provenance: "staff_attested" as const,
+        occurredAt: "2026-11-28T00:00:00.000Z",
+      };
+      const recordThroughHttp = (input: {
+        operationId: string;
+        kind: "external_submission" | "external_outcome";
+        channel?: "email" | "school_portal";
+        outcomeCode?: "acknowledgement_received" | "receipt_received";
+        schoolStage:
+          | "first_tier_dispatch"
+          | "first_tier_acknowledgement"
+          | "school_dispatch"
+          | "school_acknowledgement";
+      }) =>
+        postStaffAction({
+          action: "record_external_record",
+          ...input,
+          handoffId: request.handoff.handoffId,
+          packageVersionId: PACKAGE_V1,
+          provenance: "staff_attested",
+          occurredAt: "2026-11-28T00:00:00.000Z",
+          targetId: TARGET,
+          targetKind: "managed_school_application",
+        });
+      if (routeMode === "managed_first_tier") {
+        const dispatchResponse = await recordThroughHttp({
+          operationId: "agent-dispatch",
+          kind: "external_submission",
+          channel: "email",
+          schoolStage: "first_tier_dispatch",
+        });
+        assert.equal(dispatchResponse.status, 201);
+        const dispatched = (await dispatchResponse.json()) as {
+          record: { schoolRecipientKind: string; schoolRecipientId: string };
+        };
+        assert.equal(dispatched.record.schoolRecipientKind, "first_tier");
+        assert.equal(
+          dispatched.record.schoolRecipientId,
+          binding.recipientOrganizationId
+        );
+        const acknowledgementResponse = await recordThroughHttp({
+          operationId: "agent-ack",
+          kind: "external_outcome",
+          outcomeCode: "acknowledgement_received",
+          schoolStage: "first_tier_acknowledgement",
+        });
+        assert.equal(acknowledgementResponse.status, 201);
+        const acknowledgement = (await acknowledgementResponse.json()) as {
+          record: { schoolStage: string };
+        };
+        assert.equal(
+          acknowledgement.record.schoolStage,
+          "first_tier_acknowledgement"
+        );
+        assert.equal(
+          (await f.service.get({ ...school, actorUserId: CUSTOMER }))
+            .submissionState,
+          "not_submitted",
+          "agent dispatch and acknowledgement are not school submission or receipt"
+        );
+      } else {
+        await expectCode(
+          () =>
+            f.service.recordExternalRecord({
+              ...external,
+              kind: "external_submission",
+              channel: "email",
+              schoolStage: "first_tier_dispatch",
+              operationId: "wrong-agent",
+            }),
+          "handoff_not_current"
+        );
+      }
+      const sentResponse = await recordThroughHttp({
+        operationId: `${routeMode}-school-dispatch`,
+        kind: "external_submission",
+        channel: "school_portal",
+        schoolStage: "school_dispatch",
+      });
+      assert.equal(sentResponse.status, 201);
+      const sent = (await sentResponse.json()) as {
+        record: { schoolRecipientKind: string; schoolRecipientId: string };
+      };
+      assert.equal(sent.record.schoolRecipientKind, "institution");
+      assert.equal(sent.record.schoolRecipientId, binding.institutionId);
+      assert.equal(
+        (await f.service.get({ ...school, actorUserId: CUSTOMER }))
+          .submissionState,
+        "reported_unverified"
+      );
+      const replayResponse = await recordThroughHttp({
+        operationId: `${routeMode}-school-dispatch`,
+        kind: "external_submission",
+        channel: "school_portal",
+        schoolStage: "school_dispatch",
+      });
+      assert.equal(replayResponse.status, 200);
+      const replayed = (await replayResponse.json()) as {
+        replayed: boolean;
+      };
+      assert.equal(replayed.replayed, true);
+      const receiptResponse = await recordThroughHttp({
+        operationId: `${routeMode}-school-receipt`,
+        kind: "external_outcome",
+        outcomeCode: "receipt_received",
+        schoolStage: "school_acknowledgement",
+      });
+      assert.equal(receiptResponse.status, 201);
+      const receipt = (await receiptResponse.json()) as {
+        record: { schoolStage: string; verification: string };
+      };
+      assert.equal(receipt.record.schoolStage, "school_acknowledgement");
+      assert.equal(receipt.record.verification, "unverified");
+      const outcome = await f.service.recordExternalRecord({
+        ...external,
+        kind: "external_outcome",
+        outcomeCode: "decision_received",
+        schoolStage: "school_outcome",
+        schoolOutcomeId: outcomeId,
+        operationId: `${routeMode}-school-outcome`,
+      });
+      assert.equal(outcome.record.schoolOutcomeId, outcomeId);
+      await expectCode(
+        () =>
+          f.service.recordExternalRecord({
+            ...external,
+            kind: "external_outcome",
+            outcomeCode: "decision_received",
+            schoolStage: "school_outcome",
+            schoolOutcomeId: "a0000000-0000-4000-8000-000000000002",
+            operationId: `${routeMode}-foreign-outcome`,
+          }),
+        "handoff_not_current"
+      );
+      await expectCode(
+        () =>
+          f.service.recordExternalRecord({
+            ...external,
+            targetId: "a0000000-0000-4000-8000-000000000003",
+            kind: "external_submission",
+            channel: "school_portal",
+            schoolStage: "school_dispatch",
+            operationId: `${routeMode}-other-target`,
+          }),
+        "handoff_not_found"
+      );
+      f.world.projects.get(PROJECT)?.assignments.set(STAFF, {
+        id: binding.assignmentId,
+        status: "revoked",
+      });
+      await expectCode(
+        () =>
+          f.service.recordExternalRecord({
+            ...external,
+            kind: "external_submission",
+            channel: "school_portal",
+            schoolStage: "school_dispatch",
+            operationId: `${routeMode}-revoked`,
+          }),
+        "handoff_actor_not_authorized"
+      );
+      await expectCode(
+        () =>
+          f.service.recordExternalRecord({
+            ...external,
+            kind: "external_outcome",
+            outcomeCode: "decision_received",
+            schoolStage: "school_outcome",
+            operationId: `${routeMode}-missing-outcome`,
+          }),
+        "invalid_request"
+      );
+      assert.equal(f.world.accounts.get(STAFF)?.staffRole, "user");
+    });
+  }
 });

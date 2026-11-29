@@ -867,6 +867,12 @@ export const PROJECT_OPERATION_TYPES = [
   "service_engagement_suspend",
   "service_engagement_resume",
   "service_engagement_terminate",
+  "service_engagement_target_release",
+  "project_service_intent_set",
+  "school_commercial_route_set",
+  "school_commercial_assignment_propose",
+  "school_commercial_assignment_accept",
+  "school_commercial_assignment_revoke",
   "project_resource_disclosure_grant_create",
   "project_resource_disclosure_grant_revoke",
   "service_payment_condition_record",
@@ -891,6 +897,9 @@ export const PROJECT_OPERATION_RESULT_KINDS = [
   "project_thread_participation_consent",
   "project_human_message",
   "service_engagement",
+  "project_service_intent",
+  "school_commercial_route",
+  "school_commercial_assignment",
   "service_agreement_version",
   "service_agreement_acceptance",
   "service_signature_evidence",
@@ -935,6 +944,10 @@ export const PROJECT_EVENT_TYPES = [
   "service_engagement_suspended",
   "service_engagement_resumed",
   "service_engagement_terminated",
+  "service_engagement_target_released",
+  "project_service_intent_changed",
+  "school_commercial_route_changed",
+  "school_commercial_assignment_changed",
   "project_resource_disclosure_granted",
   "project_resource_disclosure_revoked",
   "service_payment_condition_recorded",
@@ -959,6 +972,9 @@ export const PROJECT_EVENT_SUBJECT_KINDS = [
   "project_staff_assignment",
   "project_thread_participation_consent",
   "service_engagement",
+  "project_service_intent",
+  "school_commercial_route",
+  "school_commercial_assignment",
   "service_agreement_version",
   "service_agreement_acceptance",
   "service_signature_evidence",
@@ -1019,12 +1035,12 @@ export const projectOperation = pgTable(
     operationTypeAllowed: check(
       "ProjectOperation_type_check",
       sql`${table.operationType} in ('project_create', 'project_close', 'membership_invite', 'membership_accept', 'membership_revoke', 'project_chat_create', 'project_document_upload_intent', 'project_document_import_intent', 'project_document_storage_finalize', 'project_document_storage_fail', 'project_document_scan_finalize', 'project_document_grant_create', 'project_document_grant_revoke', 'project_document_withdraw', 'project_requirement_state_change', 'project_evidence_extract', 'project_fact_mutation', 'project_staff_assignment_propose', 'project_staff_assignment_owner_approve', 'project_staff_assignment_owner_decline', 'project_staff_assignment_lawyer_accept', 'project_staff_assignment_lawyer_decline', 'project_staff_assignment_owner_revoke', 'project_staff_assignment_lawyer_resign', 'project_staff_assignment_admin_withdraw', 'project_staff_assignment_admin_revoke', 'project_thread_participation_consent_create', 'project_thread_participation_consent_withdraw', 'project_human_message_send', 'service_engagement_create', 'service_engagement_agreement_draft', 'service_engagement_agreement_issue', 'service_engagement_agreement_accept', 'service_engagement_signature_submit', 'service_engagement_signature_verify', 'service_engagement_activate', 'service_engagement_suspend', 'service_engagement_resume', 'service_engagement_terminate', 'project_resource_disclosure_grant_create', 'project_resource_disclosure_grant_revoke',
-      'service_payment_condition_record', 'service_payment_evidence_submit', 'service_payment_evidence_verify', 'service_payment_resolution_record', 'project_rename')`
+      'service_payment_condition_record', 'service_payment_evidence_submit', 'service_payment_evidence_verify', 'service_payment_resolution_record', 'project_rename', 'service_engagement_target_release', 'project_service_intent_set', 'school_commercial_route_set', 'school_commercial_assignment_propose', 'school_commercial_assignment_accept', 'school_commercial_assignment_revoke')`
     ),
     resultKindAllowed: check(
       "ProjectOperation_result_kind_check",
       sql`${table.resultKind} in ('project', 'membership', 'chat', 'document_asset', 'document_version', 'document_scan_run', 'document_grant', 'project_requirement_state', 'document_extraction_run', 'project_fact_assertion', 'project_staff_assignment', 'project_thread_participation_consent', 'project_human_message', 'service_engagement', 'service_agreement_version', 'service_agreement_acceptance', 'service_signature_evidence', 'project_resource_disclosure_grant',
-      'service_payment_condition', 'service_payment_evidence', 'service_payment_resolution')`
+      'service_payment_condition', 'service_payment_evidence', 'service_payment_resolution', 'project_service_intent', 'school_commercial_route', 'school_commercial_assignment')`
     ),
     actorShapeValid: check(
       "ProjectOperation_actor_shape_check",
@@ -1032,7 +1048,7 @@ export const projectOperation = pgTable(
     ),
     actorTypeValid: check(
       "ProjectOperation_actor_type_check",
-      sql`(${table.operationType} in ('project_create', 'project_close', 'membership_invite', 'membership_accept', 'membership_revoke', 'project_chat_create', 'project_document_upload_intent', 'project_document_import_intent', 'project_document_grant_create', 'project_document_grant_revoke', 'project_document_withdraw', 'project_requirement_state_change', 'project_evidence_extract', 'project_fact_mutation', 'project_staff_assignment_propose', 'project_staff_assignment_owner_approve', 'project_staff_assignment_owner_decline', 'project_staff_assignment_lawyer_accept', 'project_staff_assignment_lawyer_decline', 'project_staff_assignment_owner_revoke', 'project_staff_assignment_lawyer_resign', 'project_staff_assignment_admin_withdraw', 'project_staff_assignment_admin_revoke', 'project_thread_participation_consent_create', 'project_thread_participation_consent_withdraw', 'project_human_message_send', 'service_engagement_create', 'service_engagement_agreement_draft', 'service_engagement_agreement_issue', 'service_engagement_agreement_accept', 'service_engagement_signature_submit', 'service_engagement_signature_verify', 'service_engagement_activate', 'service_engagement_suspend', 'service_engagement_resume', 'service_engagement_terminate', 'project_resource_disclosure_grant_create', 'project_resource_disclosure_grant_revoke', 'service_payment_condition_record', 'service_payment_evidence_submit', 'service_payment_evidence_verify', 'service_payment_resolution_record', 'project_rename') and ${table.actorKind} = 'user') or (${table.operationType} in ('project_document_storage_finalize', 'project_document_storage_fail') and ${table.actorKind} = 'service' and ${table.servicePrincipalCode} = 'project_document_storage_worker' and ${table.operationId} ~ '^[0-9a-f]{64}$') or (${table.operationType} = 'project_document_scan_finalize' and ${table.actorKind} = 'service' and ${table.servicePrincipalCode} = 'project_document_scan_worker' and ${table.operationId} ~ '^[0-9a-f]{64}$')`
+      sql`(${table.operationType} in ('project_create', 'project_close', 'membership_invite', 'membership_accept', 'membership_revoke', 'project_chat_create', 'project_document_upload_intent', 'project_document_import_intent', 'project_document_grant_create', 'project_document_grant_revoke', 'project_document_withdraw', 'project_requirement_state_change', 'project_evidence_extract', 'project_fact_mutation', 'project_staff_assignment_propose', 'project_staff_assignment_owner_approve', 'project_staff_assignment_owner_decline', 'project_staff_assignment_lawyer_accept', 'project_staff_assignment_lawyer_decline', 'project_staff_assignment_owner_revoke', 'project_staff_assignment_lawyer_resign', 'project_staff_assignment_admin_withdraw', 'project_staff_assignment_admin_revoke', 'project_thread_participation_consent_create', 'project_thread_participation_consent_withdraw', 'project_human_message_send', 'service_engagement_create', 'service_engagement_agreement_draft', 'service_engagement_agreement_issue', 'service_engagement_agreement_accept', 'service_engagement_signature_submit', 'service_engagement_signature_verify', 'service_engagement_activate', 'service_engagement_suspend', 'service_engagement_resume', 'service_engagement_terminate', 'project_resource_disclosure_grant_create', 'project_resource_disclosure_grant_revoke', 'service_payment_condition_record', 'service_payment_evidence_submit', 'service_payment_evidence_verify', 'service_payment_resolution_record', 'project_rename', 'service_engagement_target_release', 'project_service_intent_set') and ${table.actorKind} = 'user') or (${table.operationType} in ('project_document_storage_finalize', 'project_document_storage_fail') and ${table.actorKind} = 'service' and ${table.servicePrincipalCode} = 'project_document_storage_worker' and ${table.operationId} ~ '^[0-9a-f]{64}$') or (${table.operationType} = 'project_document_scan_finalize' and ${table.actorKind} = 'service' and ${table.servicePrincipalCode} = 'project_document_scan_worker' and ${table.operationId} ~ '^[0-9a-f]{64}$')`
     ),
   })
 );
@@ -1081,11 +1097,11 @@ export const projectEvent = pgTable(
     eventTypeAllowed: check(
       "ProjectEvent_type_check",
       sql`${table.eventType} in ('project_created', 'membership_state_changed', 'project_chat_created', 'project_closed', 'project_document_intent_created', 'project_document_storage_changed', 'project_document_security_changed', 'project_document_grant_changed', 'project_document_withdrawn', 'project_requirement_state_changed', 'project_evidence_extraction_completed', 'project_fact_changed', 'project_staff_assignment_proposed', 'project_staff_assignment_owner_approved', 'project_staff_assignment_owner_declined', 'project_staff_assignment_lawyer_accepted', 'project_staff_assignment_lawyer_declined', 'project_staff_assignment_owner_revoked', 'project_staff_assignment_lawyer_resigned', 'project_staff_assignment_admin_withdrawn', 'project_staff_assignment_admin_revoked', 'project_thread_participation_consent_created', 'project_thread_participation_consent_withdrawn', 'service_engagement_created', 'service_engagement_agreement_version_drafted', 'service_engagement_agreement_version_issued', 'service_engagement_agreement_accepted', 'service_engagement_signature_evidence_recorded', 'service_engagement_signature_evidence_verified', 'service_engagement_signature_evidence_rejected', 'service_engagement_activated', 'service_engagement_suspended', 'service_engagement_resumed', 'service_engagement_terminated', 'project_resource_disclosure_granted', 'project_resource_disclosure_revoked',
-      'service_payment_condition_recorded', 'service_payment_evidence_recorded', 'service_payment_evidence_verified', 'service_payment_evidence_rejected', 'service_payment_resolution_recorded', 'project_renamed')`
+      'service_payment_condition_recorded', 'service_payment_evidence_recorded', 'service_payment_evidence_verified', 'service_payment_evidence_rejected', 'service_payment_resolution_recorded', 'project_renamed', 'service_engagement_target_released', 'project_service_intent_changed', 'school_commercial_route_changed', 'school_commercial_assignment_changed')`
     ),
     subjectConsistent: check(
       "ProjectEvent_subject_check",
-      sql`(${table.subjectKind} is null and ${table.subjectId} is null) or (${table.subjectKind} is not null and ${table.subjectKind} in ('project', 'membership', 'chat', 'document_asset', 'document_version', 'document_scan_run', 'document_grant', 'requirement_state', 'document_extraction_run', 'project_fact_assertion', 'project_staff_assignment', 'project_thread_participation_consent', 'service_engagement', 'service_agreement_version', 'service_agreement_acceptance', 'service_signature_evidence', 'project_resource_disclosure_grant', 'service_payment_condition', 'service_payment_evidence', 'service_payment_resolution') and ${table.subjectId} is not null)`
+      sql`(${table.subjectKind} is null and ${table.subjectId} is null) or (${table.subjectKind} is not null and ${table.subjectKind} in ('project', 'membership', 'chat', 'document_asset', 'document_version', 'document_scan_run', 'document_grant', 'requirement_state', 'document_extraction_run', 'project_fact_assertion', 'project_staff_assignment', 'project_thread_participation_consent', 'service_engagement', 'service_agreement_version', 'service_agreement_acceptance', 'service_signature_evidence', 'project_resource_disclosure_grant', 'service_payment_condition', 'service_payment_evidence', 'service_payment_resolution', 'project_service_intent', 'school_commercial_route', 'school_commercial_assignment') and ${table.subjectId} is not null)`
     ),
     actorShapeValid: check(
       "ProjectEvent_actor_shape_check",
@@ -1102,6 +1118,22 @@ export const projectEvent = pgTable(
     serviceEngagementEventSubjectValid: check(
       "ProjectEvent_service_engagement_subject_check",
       sql`${table.eventType} not in ('service_engagement_created', 'service_engagement_agreement_version_drafted', 'service_engagement_agreement_version_issued', 'service_engagement_agreement_accepted', 'service_engagement_signature_evidence_recorded', 'service_engagement_signature_evidence_verified', 'service_engagement_signature_evidence_rejected', 'service_engagement_activated', 'service_engagement_suspended', 'service_engagement_resumed', 'service_engagement_terminated', 'project_resource_disclosure_granted', 'project_resource_disclosure_revoked') or (${table.eventType} in ('service_engagement_created', 'service_engagement_activated', 'service_engagement_suspended', 'service_engagement_resumed', 'service_engagement_terminated') and ${table.subjectKind} = 'service_engagement') or (${table.eventType} in ('service_engagement_agreement_version_drafted', 'service_engagement_agreement_version_issued') and ${table.subjectKind} = 'service_agreement_version') or (${table.eventType} = 'service_engagement_agreement_accepted' and ${table.subjectKind} = 'service_agreement_acceptance') or (${table.eventType} in ('service_engagement_signature_evidence_recorded', 'service_engagement_signature_evidence_verified', 'service_engagement_signature_evidence_rejected') and ${table.subjectKind} = 'service_signature_evidence') or (${table.eventType} in ('project_resource_disclosure_granted', 'project_resource_disclosure_revoked') and ${table.subjectKind} = 'project_resource_disclosure_grant')`
+    ),
+    serviceEngagementTargetReleaseSubjectValid: check(
+      "ProjectEvent_service_engagement_target_release_subject_check",
+      sql`${table.eventType} <> 'service_engagement_target_released' or (${table.subjectKind} is not null and ${table.subjectKind} = 'service_engagement')`
+    ),
+    schoolCommercialAssignmentSubjectValid: check(
+      "ProjectEvent_school_commercial_assignment_subject_check",
+      sql`${table.eventType} <> 'school_commercial_assignment_changed' or (${table.subjectKind} is not null and ${table.subjectKind} = 'school_commercial_assignment')`
+    ),
+    schoolCommercialRouteSubjectValid: check(
+      "ProjectEvent_school_commercial_route_subject_check",
+      sql`${table.eventType} <> 'school_commercial_route_changed' or (${table.subjectKind} is not null and ${table.subjectKind} = 'school_commercial_route')`
+    ),
+    projectServiceIntentSubjectValid: check(
+      "ProjectEvent_project_service_intent_subject_check",
+      sql`${table.eventType} <> 'project_service_intent_changed' or (${table.subjectKind} is not null and ${table.subjectKind} = 'project_service_intent')`
     ),
   })
 );
@@ -4246,6 +4278,11 @@ export const serviceEngagement = pgTable(
     id: uuid("id").primaryKey().notNull().defaultRandom(),
     projectId: uuid("projectId").notNull(),
     customerOwnerUserId: uuid("customerOwnerUserId").notNull(),
+    scopeModel: varchar("scopeModel", { length: 32 })
+      .notNull()
+      .default("legacy_project_v1"),
+    /** Immutable original v2 target set, including targets later released. */
+    initialTargets: jsonb("initialTargets").$type<unknown>(),
     serviceMode: varchar("serviceMode", { length: 32 }).notNull(),
     scopeCodes: text("scopeCodes").array().notNull(),
     status: varchar("status", { length: 32 }).notNull().default("draft"),
@@ -4282,7 +4319,9 @@ export const serviceEngagement = pgTable(
     ).on(table.id, table.projectId, table.customerOwnerUserId),
     projectLiveUnique: uniqueIndex("ServiceEngagement_project_live_unique")
       .on(table.projectId)
-      .where(sql`${table.status} <> 'terminated'`),
+      .where(
+        sql`${table.status} <> 'terminated' and ${table.scopeModel} = 'legacy_project_v1'`
+      ),
     projectStatusIndex: index("ServiceEngagement_project_status_idx").on(
       table.projectId,
       table.status,
@@ -4296,6 +4335,10 @@ export const serviceEngagement = pgTable(
     modeAllowed: check(
       "ServiceEngagement_mode_check",
       sql`${table.serviceMode} in ('self_service', 'managed')`
+    ),
+    scopeModelAllowed: check(
+      "ServiceEngagement_scope_model_check",
+      sql`(${table.scopeModel} = 'legacy_project_v1' and ${table.initialTargets} is null) or (${table.scopeModel} = 'exact_targets_v2' and ${table.serviceMode} = 'managed' and case when jsonb_typeof(${table.initialTargets}) = 'array' then jsonb_array_length(${table.initialTargets}) between 1 and 13 else false end)`
     ),
     scopeAllowed: check(
       "ServiceEngagement_scope_check",
@@ -6631,6 +6674,203 @@ export type Student500ApplicationRow = InferSelectModel<
   typeof student500Application
 >;
 
+/** Pre-case School and independent visa service intent, never engagement authority. */
+export const projectServiceIntent = pgTable(
+  "ProjectServiceIntent",
+  {
+    id: uuid("id").primaryKey().notNull().defaultRandom(),
+    projectId: uuid("projectId").notNull(),
+    ownerUserId: uuid("ownerUserId").notNull(),
+    targetKind: varchar("targetKind", { length: 48 }).notNull(),
+    schoolApplicationId: uuid("schoolApplicationId"),
+    student500ApplicationId: uuid("student500ApplicationId"),
+    intent: varchar("intent", { length: 32 }).notNull(),
+    revision: integer("revision").notNull().default(1),
+    createdProjectRevision: integer("createdProjectRevision").notNull(),
+    lastProjectRevision: integer("lastProjectRevision").notNull(),
+    createdOperationRecordId: uuid("createdOperationRecordId").notNull(),
+    lastOperationRecordId: uuid("lastOperationRecordId").notNull(),
+    createdAt: timestamp("createdAt").notNull().defaultNow(),
+    updatedAt: timestamp("updatedAt").notNull().defaultNow(),
+  },
+  (table) => ({
+    createdOperationForeignKey: foreignKey({
+      columns: [table.createdOperationRecordId],
+      foreignColumns: [projectOperation.id],
+      name: "SET_created_op_fk",
+    }).onDelete("restrict"),
+    lastOperationForeignKey: foreignKey({
+      columns: [table.lastOperationRecordId],
+      foreignColumns: [projectOperation.id],
+      name: "SET_last_op_fk",
+    }).onDelete("restrict"),
+    projectOwnerForeignKey: foreignKey({
+      columns: [table.projectId, table.ownerUserId],
+      foreignColumns: [studyJourneyProject.id, studyJourneyProject.ownerUserId],
+      name: "ProjectServiceIntent_project_owner_fk",
+    }).onDelete("restrict"),
+    schoolForeignKey: foreignKey({
+      columns: [table.projectId, table.schoolApplicationId],
+      foreignColumns: [schoolApplication.projectId, schoolApplication.id],
+      name: "ProjectServiceIntent_school_fk",
+    }).onDelete("restrict"),
+    studentForeignKey: foreignKey({
+      columns: [table.projectId, table.student500ApplicationId],
+      foreignColumns: [
+        student500Application.projectId,
+        student500Application.id,
+      ],
+      name: "ProjectServiceIntent_student_fk",
+    }).onDelete("restrict"),
+    idProjectUnique: uniqueIndex("ProjectServiceIntent_id_project_unique").on(
+      table.id,
+      table.projectId
+    ),
+    schoolUnique: uniqueIndex("ProjectServiceIntent_school_unique")
+      .on(table.projectId, table.schoolApplicationId)
+      .where(sql`${table.schoolApplicationId} is not null`),
+    studentUnique: uniqueIndex("ProjectServiceIntent_student_unique")
+      .on(table.projectId, table.student500ApplicationId)
+      .where(sql`${table.student500ApplicationId} is not null`),
+    targetShape: check(
+      "ProjectServiceIntent_target_check",
+      sql`(${table.targetKind} = 'managed_school_application' and ${table.schoolApplicationId} is not null and ${table.student500ApplicationId} is null) or (${table.targetKind} = 'student_500_visa_application' and ${table.student500ApplicationId} is not null and ${table.schoolApplicationId} is null)`
+    ),
+    intentShape: check(
+      "ProjectServiceIntent_intent_check",
+      sql`${table.intent} in ('self_service', 'managed_requested') and ${table.revision} > 0 and ${table.createdProjectRevision} > 0 and ${table.lastProjectRevision} >= ${table.createdProjectRevision} and ${table.updatedAt} >= ${table.createdAt}`
+    ),
+  })
+);
+
+/** Immutable values for each explicit target intent operation. */
+export const projectServiceIntentEvent = pgTable(
+  "ProjectServiceIntentEvent",
+  {
+    id: uuid("id").primaryKey().notNull().defaultRandom(),
+    projectId: uuid("projectId").notNull(),
+    intentId: uuid("intentId").notNull(),
+    revision: integer("revision").notNull(),
+    intent: varchar("intent", {
+      enum: ["self_service", "managed_requested"],
+    }).notNull(),
+    actorUserId: uuid("actorUserId")
+      .notNull()
+      .references(() => user.id, { onDelete: "restrict" }),
+    operationRecordId: uuid("operationRecordId").notNull(),
+    createdAt: timestamp("createdAt").notNull().defaultNow(),
+  },
+  (table) => ({
+    operationForeignKey: foreignKey({
+      columns: [table.operationRecordId],
+      foreignColumns: [projectOperation.id],
+      name: "SET_event_op_fk",
+    }).onDelete("restrict"),
+    intentProjectForeignKey: foreignKey({
+      columns: [table.intentId, table.projectId],
+      foreignColumns: [projectServiceIntent.id, projectServiceIntent.projectId],
+      name: "ProjectServiceIntentEvent_intent_project_fk",
+    }).onDelete("restrict"),
+    intentRevisionUnique: uniqueIndex(
+      "ProjectServiceIntentEvent_intent_revision_unique"
+    ).on(table.intentId, table.revision),
+    operationUnique: uniqueIndex(
+      "ProjectServiceIntentEvent_operation_unique"
+    ).on(table.operationRecordId),
+    eventShape: check(
+      "ProjectServiceIntentEvent_shape_check",
+      sql`${table.revision} > 0 and ${table.intent} in ('self_service', 'managed_requested')`
+    ),
+  })
+);
+
+/** Original target associations remain as history after release. */
+export const serviceEngagementTarget = pgTable(
+  "ServiceEngagementTarget",
+  {
+    id: uuid("id").primaryKey().notNull().defaultRandom(),
+    projectId: uuid("projectId").notNull(),
+    engagementId: uuid("engagementId").notNull(),
+    targetKind: varchar("targetKind", { length: 48 }).notNull(),
+    schoolApplicationId: uuid("schoolApplicationId"),
+    student500ApplicationId: uuid("student500ApplicationId"),
+    scopeCode: varchar("scopeCode", { length: 32 }).notNull(),
+    status: varchar("status", { length: 16 }).notNull().default("reserved"),
+    revision: integer("revision").notNull().default(1),
+    createdOperationRecordId: uuid("createdOperationRecordId").notNull(),
+    releasedOperationRecordId: uuid("releasedOperationRecordId"),
+    releaseKind: varchar("releaseKind", { length: 16 }),
+    releasedProjectRevision: integer("releasedProjectRevision"),
+    createdAt: timestamp("createdAt").notNull().defaultNow(),
+    releasedAt: timestamp("releasedAt"),
+  },
+  (table) => ({
+    createdOperationForeignKey: foreignKey({
+      columns: [table.createdOperationRecordId],
+      foreignColumns: [projectOperation.id],
+      name: "SGT_created_op_fk",
+    }).onDelete("restrict"),
+    releasedOperationForeignKey: foreignKey({
+      columns: [table.releasedOperationRecordId],
+      foreignColumns: [projectOperation.id],
+      name: "SGT_released_op_fk",
+    }).onDelete("restrict"),
+    engagementForeignKey: foreignKey({
+      columns: [table.engagementId, table.projectId],
+      foreignColumns: [serviceEngagement.id, serviceEngagement.projectId],
+      name: "ServiceEngagementTarget_engagement_fk",
+    }).onDelete("restrict"),
+    schoolForeignKey: foreignKey({
+      columns: [table.projectId, table.schoolApplicationId],
+      foreignColumns: [schoolApplication.projectId, schoolApplication.id],
+      name: "ServiceEngagementTarget_school_fk",
+    }).onDelete("restrict"),
+    studentForeignKey: foreignKey({
+      columns: [table.projectId, table.student500ApplicationId],
+      foreignColumns: [
+        student500Application.projectId,
+        student500Application.id,
+      ],
+      name: "ServiceEngagementTarget_student_fk",
+    }).onDelete("restrict"),
+    schoolReservation: uniqueIndex("ServiceEngagementTarget_school_live_unique")
+      .on(table.projectId, table.schoolApplicationId)
+      .where(
+        sql`${table.status} = 'reserved' and ${table.schoolApplicationId} is not null`
+      ),
+    studentReservation: uniqueIndex(
+      "ServiceEngagementTarget_student_live_unique"
+    )
+      .on(table.projectId, table.student500ApplicationId)
+      .where(
+        sql`${table.status} = 'reserved' and ${table.student500ApplicationId} is not null`
+      ),
+    schoolHistoryUnique: uniqueIndex(
+      "ServiceEngagementTarget_school_history_unique"
+    )
+      .on(table.engagementId, table.schoolApplicationId)
+      .where(sql`${table.schoolApplicationId} is not null`),
+    studentHistoryUnique: uniqueIndex(
+      "ServiceEngagementTarget_student_history_unique"
+    )
+      .on(table.engagementId, table.student500ApplicationId)
+      .where(sql`${table.student500ApplicationId} is not null`),
+    individualReleaseUnique: uniqueIndex(
+      "ServiceEngagementTarget_individual_release_unique"
+    )
+      .on(table.releasedOperationRecordId)
+      .where(sql`${table.releaseKind} = 'individual'`),
+    targetShape: check(
+      "ServiceEngagementTarget_target_check",
+      sql`(${table.targetKind} = 'managed_school_application' and ${table.scopeCode} = 'school_admissions' and ${table.schoolApplicationId} is not null and ${table.student500ApplicationId} is null) or (${table.targetKind} = 'student_500_visa_application' and ${table.scopeCode} = 'student_500_visa' and ${table.student500ApplicationId} is not null and ${table.schoolApplicationId} is null)`
+    ),
+    lifecycle: check(
+      "ServiceEngagementTarget_lifecycle_check",
+      sql`(${table.status} = 'reserved' and ${table.revision} = 1 and ${table.releasedAt} is null and ${table.releasedOperationRecordId} is null and ${table.releasedProjectRevision} is null and ${table.releaseKind} is null) or (${table.status} = 'released' and ${table.revision} = 2 and ${table.releasedAt} is not null and ${table.releasedAt} >= ${table.createdAt} and ${table.releasedOperationRecordId} is not null and ${table.releasedProjectRevision} is not null and ${table.releasedProjectRevision} > 0 and ${table.releaseKind} is not null and ${table.releaseKind} in ('individual', 'termination'))`
+    ),
+  })
+);
+
 export const student500ApplicationOperation = pgTable(
   "Student500ApplicationOperation",
   {
@@ -7045,3 +7285,420 @@ export const student500PreparationSnapshot = pgTable(
 export type Student500PreparationSnapshotRow = InferSelectModel<
   typeof student500PreparationSnapshot
 >;
+
+/* Phase 15 M4: reviewed school-channel identities. These records do not confer
+ * representation, private-data access, signature or external-action authority. */
+export const commercialPartnerOrganization = pgTable(
+  "CommercialPartnerOrganization",
+  {
+    id: uuid("id").primaryKey().notNull().defaultRandom(),
+    kind: varchar("kind", { length: 32 }).notNull(),
+    displayName: varchar("displayName", { length: 200 }).notNull(),
+    legalName: varchar("legalName", { length: 200 }),
+    status: varchar("status", { length: 16 }).notNull(),
+    revision: integer("revision").notNull(),
+    createdByUserId: uuid("createdByUserId")
+      .notNull()
+      .references(() => user.id, { onDelete: "restrict" }),
+    lastOperationId: uuid("lastOperationId").notNull(),
+    createdAt: timestamp("createdAt").notNull(),
+    updatedAt: timestamp("updatedAt").notNull(),
+  },
+  (table) => ({
+    kindCheck: check(
+      "CommercialPartnerOrganization_kind_check",
+      sql`${table.kind} in ('own_organization', 'australian_first_tier', 'domestic_intake')`
+    ),
+    stateCheck: check(
+      "CommercialPartnerOrganization_state_check",
+      sql`${table.status} in ('active', 'inactive') and ${table.revision} > 0 and length(trim(${table.displayName})) between 1 and 200 and ${table.updatedAt} >= ${table.createdAt}`
+    ),
+  })
+);
+
+/** An explicit operator-reviewed identity mapping; a catalog row alone is not authority. */
+export const commercialInstitutionIdentity = pgTable(
+  "CommercialInstitutionIdentity",
+  {
+    id: uuid("id").primaryKey().notNull().defaultRandom(),
+    sourceInstitutionId: varchar("sourceInstitutionId", {
+      length: 128,
+    }).notNull(),
+    displayName: varchar("displayName", { length: 200 }).notNull(),
+    status: varchar("status", { length: 16 }).notNull(),
+    revision: integer("revision").notNull(),
+    evidenceReference: varchar("evidenceReference", { length: 256 }).notNull(),
+    authorityCode: varchar("authorityCode", { length: 128 }).notNull(),
+    createdByUserId: uuid("createdByUserId")
+      .notNull()
+      .references(() => user.id, { onDelete: "restrict" }),
+    lastOperationId: uuid("lastOperationId").notNull(),
+    createdAt: timestamp("createdAt").notNull(),
+    updatedAt: timestamp("updatedAt").notNull(),
+  },
+  (table) => ({
+    sourceUnique: uniqueIndex("CommercialInstitutionIdentity_source_unique")
+      .on(table.sourceInstitutionId)
+      .where(sql`${table.status} = 'active'`),
+    stateCheck: check(
+      "CommercialInstitutionIdentity_state_check",
+      sql`${table.status} in ('active', 'revoked') and ${table.revision} > 0 and length(trim(${table.sourceInstitutionId})) between 1 and 128 and length(trim(${table.evidenceReference})) between 1 and 256 and length(trim(${table.authorityCode})) between 1 and 128 and ${table.updatedAt} >= ${table.createdAt}`
+    ),
+  })
+);
+
+export const commercialSchoolRepresentation = pgTable(
+  "CommercialSchoolRepresentation",
+  {
+    id: uuid("id").primaryKey().notNull().defaultRandom(),
+    institutionId: uuid("institutionId").notNull(),
+    organizationId: uuid("organizationId").notNull(),
+    channel: varchar("channel", { length: 24 }).notNull(),
+    status: varchar("status", { length: 16 }).notNull(),
+    verification: varchar("verification", { length: 32 }).notNull(),
+    validFrom: timestamp("validFrom"),
+    validUntil: timestamp("validUntil"),
+    evidenceReference: varchar("evidenceReference", { length: 256 }).notNull(),
+    authorityCode: varchar("authorityCode", { length: 128 }),
+    revision: integer("revision").notNull(),
+    createdByUserId: uuid("createdByUserId")
+      .notNull()
+      .references(() => user.id, { onDelete: "restrict" }),
+    lastOperationId: uuid("lastOperationId").notNull(),
+    createdAt: timestamp("createdAt").notNull(),
+    updatedAt: timestamp("updatedAt").notNull(),
+  },
+  (table) => ({
+    institutionForeignKey: foreignKey({
+      columns: [table.institutionId],
+      foreignColumns: [commercialInstitutionIdentity.id],
+      name: "CSR_inst_fk",
+    }).onDelete("restrict"),
+    organizationForeignKey: foreignKey({
+      columns: [table.organizationId],
+      foreignColumns: [commercialPartnerOrganization.id],
+      name: "CSR_org_fk",
+    }).onDelete("restrict"),
+    identityUnique: uniqueIndex(
+      "CommercialSchoolRepresentation_identity_unique"
+    )
+      .on(table.institutionId, table.organizationId, table.channel)
+      .where(sql`${table.status} = 'active'`),
+    stateCheck: check(
+      "CommercialSchoolRepresentation_state_check",
+      sql`${table.channel} in ('managed_direct', 'managed_first_tier') and ${table.status} in ('active', 'revoked') and ${table.verification} in ('operator_recorded', 'authority_verified') and ${table.revision} > 0 and (${table.validFrom} is null or ${table.validUntil} is null or ${table.validFrom} < ${table.validUntil}) and (${table.verification} <> 'authority_verified' or (${table.authorityCode} is not null and length(trim(${table.authorityCode})) > 0)) and ${table.updatedAt} >= ${table.createdAt}`
+    ),
+  })
+);
+
+/** Form metadata and bytes identity are immutable; absence of bytes is not availability. */
+export const commercialSchoolFormVersion = pgTable(
+  "CommercialSchoolFormVersion",
+  {
+    id: uuid("id").primaryKey().notNull().defaultRandom(),
+    institutionId: uuid("institutionId").notNull(),
+    representationId: uuid("representationId").notNull(),
+    version: integer("version").notNull(),
+    channel: varchar("channel", { length: 24 }).notNull(),
+    applicability: varchar("applicability", { length: 16 }).notNull(),
+    availability: varchar("availability", { length: 16 }).notNull(),
+    accessClass: varchar("accessClass", { length: 24 }).notNull(),
+    sourceReference: varchar("sourceReference", { length: 256 }).notNull(),
+    authorityCode: varchar("authorityCode", { length: 128 }),
+    contentSha256: varchar("contentSha256", { length: 64 }),
+    byteLength: integer("byteLength"),
+    validFrom: timestamp("validFrom"),
+    validUntil: timestamp("validUntil"),
+    createdByUserId: uuid("createdByUserId")
+      .notNull()
+      .references(() => user.id, { onDelete: "restrict" }),
+    operationId: uuid("operationId").notNull(),
+    createdAt: timestamp("createdAt").notNull(),
+  },
+  (table) => ({
+    institutionForeignKey: foreignKey({
+      columns: [table.institutionId],
+      foreignColumns: [commercialInstitutionIdentity.id],
+      name: "CSF_inst_fk",
+    }).onDelete("restrict"),
+    representationForeignKey: foreignKey({
+      columns: [table.representationId],
+      foreignColumns: [commercialSchoolRepresentation.id],
+      name: "CSF_rep_fk",
+    }).onDelete("restrict"),
+    versionUnique: uniqueIndex(
+      "CommercialSchoolFormVersion_representation_version_unique"
+    ).on(table.representationId, table.version),
+    stateCheck: check(
+      "CommercialSchoolFormVersion_state_check",
+      sql`${table.version} > 0 and ${table.channel} in ('managed_direct', 'managed_first_tier') and ${table.applicability} in ('required', 'not_required', 'unknown') and ${table.availability} in ('available', 'unavailable') and ${table.accessClass} in ('public', 'channel_restricted') and (${table.validFrom} is null or ${table.validUntil} is null or ${table.validFrom} < ${table.validUntil}) and ((${table.contentSha256} is null and ${table.byteLength} is null) or (${table.contentSha256} is not null and ${table.contentSha256} ~ '^[0-9a-f]{64}$' and ${table.byteLength} is not null and ${table.byteLength} > 0)) and (${table.applicability} <> 'required' or ${table.availability} <> 'available' or ${table.contentSha256} is not null) and (${table.applicability} <> 'not_required' or (${table.authorityCode} is not null and length(trim(${table.authorityCode})) > 0))`
+    ),
+  })
+);
+
+/** Immutable history for registry operations. A registry event is not access authority. */
+export const commercialRegistryOperation = pgTable(
+  "CommercialRegistryOperation",
+  {
+    id: uuid("id").primaryKey().notNull().defaultRandom(),
+    actorUserId: uuid("actorUserId")
+      .notNull()
+      .references(() => user.id, { onDelete: "restrict" }),
+    operationKey: varchar("operationKey", { length: 128 }).notNull(),
+    requestSha256: varchar("requestSha256", { length: 64 }).notNull(),
+    entityKind: varchar("entityKind", { length: 24 }).notNull(),
+    entityId: uuid("entityId").notNull(),
+    entityRevision: integer("entityRevision").notNull(),
+    authorityCode: varchar("authorityCode", { length: 128 }).notNull(),
+    snapshot: jsonb("snapshot").$type<Record<string, unknown>>().notNull(),
+    createdAt: timestamp("createdAt").notNull(),
+  },
+  (table) => ({
+    actorOperationUnique: uniqueIndex(
+      "CommercialRegistryOperation_actor_key_unique"
+    ).on(table.actorUserId, table.operationKey),
+    stateCheck: check(
+      "CommercialRegistryOperation_state_check",
+      sql`${table.entityKind} in ('partner', 'institution', 'representation', 'form') and ${table.entityRevision} > 0 and ${table.requestSha256} ~ '^[0-9a-f]{64}$' and length(trim(${table.operationKey})) between 1 and 128 and length(trim(${table.authorityCode})) between 1 and 128`
+    ),
+  })
+);
+
+/** Per-application route head; historical route versions are append-only. */
+export const schoolCommercialRoute = pgTable(
+  "SchoolCommercialRoute",
+  {
+    id: uuid("id").primaryKey().notNull().defaultRandom(),
+    projectId: uuid("projectId").notNull(),
+    schoolApplicationId: uuid("schoolApplicationId").notNull(),
+    revision: integer("revision").notNull(),
+    currentVersionId: uuid("currentVersionId").notNull(),
+    lastProjectRevision: integer("lastProjectRevision").notNull(),
+    lastOperationRecordId: uuid("lastOperationRecordId").notNull(),
+    createdAt: timestamp("createdAt").notNull(),
+    updatedAt: timestamp("updatedAt").notNull(),
+  },
+  (table) => ({
+    operationForeignKey: foreignKey({
+      columns: [table.lastOperationRecordId],
+      foreignColumns: [projectOperation.id],
+      name: "SCR_last_op_fk",
+    }).onDelete("restrict"),
+    targetUnique: uniqueIndex("SchoolCommercialRoute_target_unique").on(
+      table.projectId,
+      table.schoolApplicationId
+    ),
+    idProjectUnique: uniqueIndex("SchoolCommercialRoute_id_project_unique").on(
+      table.id,
+      table.projectId
+    ),
+    schoolForeignKey: foreignKey({
+      columns: [table.projectId, table.schoolApplicationId],
+      foreignColumns: [schoolApplication.projectId, schoolApplication.id],
+      name: "SchoolCommercialRoute_school_fk",
+    }).onDelete("restrict"),
+    revisionCheck: check(
+      "SchoolCommercialRoute_revision_check",
+      sql`${table.revision} > 0 and ${table.lastProjectRevision} > 0 and ${table.updatedAt} >= ${table.createdAt}`
+    ),
+  })
+);
+export const schoolCommercialRouteVersion = pgTable(
+  "SchoolCommercialRouteVersion",
+  {
+    id: uuid("id").primaryKey().notNull().defaultRandom(),
+    routeId: uuid("routeId").notNull(),
+    projectId: uuid("projectId").notNull(),
+    schoolApplicationId: uuid("schoolApplicationId").notNull(),
+    version: integer("version").notNull(),
+    targetRevision: integer("targetRevision").notNull(),
+    mode: varchar("mode", { length: 32 }).notNull(),
+    institutionId: uuid("institutionId"),
+    representationId: uuid("representationId"),
+    representationRevision: integer("representationRevision"),
+    domesticIntakeOrganizationId: uuid("domesticIntakeOrganizationId"),
+    formVersionId: uuid("formVersionId"),
+    recipientOrganizationId: uuid("recipientOrganizationId"),
+    operationRecordId: uuid("operationRecordId").notNull(),
+    actorUserId: uuid("actorUserId")
+      .notNull()
+      .references(() => user.id, { onDelete: "restrict" }),
+    createdAt: timestamp("createdAt").notNull(),
+  },
+  (table) => ({
+    institutionForeignKey: foreignKey({
+      columns: [table.institutionId],
+      foreignColumns: [commercialInstitutionIdentity.id],
+      name: "SCRV_inst_fk",
+    }).onDelete("restrict"),
+    representationForeignKey: foreignKey({
+      columns: [table.representationId],
+      foreignColumns: [commercialSchoolRepresentation.id],
+      name: "SCRV_rep_fk",
+    }).onDelete("restrict"),
+    domesticOrganizationForeignKey: foreignKey({
+      columns: [table.domesticIntakeOrganizationId],
+      foreignColumns: [commercialPartnerOrganization.id],
+      name: "SCRV_domestic_fk",
+    }).onDelete("restrict"),
+    formForeignKey: foreignKey({
+      columns: [table.formVersionId],
+      foreignColumns: [commercialSchoolFormVersion.id],
+      name: "SCRV_form_fk",
+    }).onDelete("restrict"),
+    recipientOrganizationForeignKey: foreignKey({
+      columns: [table.recipientOrganizationId],
+      foreignColumns: [commercialPartnerOrganization.id],
+      name: "SCRV_recipient_fk",
+    }).onDelete("restrict"),
+    operationForeignKey: foreignKey({
+      columns: [table.operationRecordId],
+      foreignColumns: [projectOperation.id],
+      name: "SCRV_operation_fk",
+    }).onDelete("restrict"),
+    routeForeignKey: foreignKey({
+      columns: [table.routeId, table.projectId],
+      foreignColumns: [
+        schoolCommercialRoute.id,
+        schoolCommercialRoute.projectId,
+      ],
+      name: "SchoolCommercialRouteVersion_route_fk",
+    }).onDelete("restrict"),
+    schoolForeignKey: foreignKey({
+      columns: [table.projectId, table.schoolApplicationId],
+      foreignColumns: [schoolApplication.projectId, schoolApplication.id],
+      name: "SchoolCommercialRouteVersion_school_fk",
+    }).onDelete("restrict"),
+    routeVersionUnique: uniqueIndex(
+      "SchoolCommercialRouteVersion_version_unique"
+    ).on(table.routeId, table.version),
+    operationUnique: uniqueIndex(
+      "SchoolCommercialRouteVersion_operation_unique"
+    ).on(table.operationRecordId),
+    shapeCheck: check(
+      "SchoolCommercialRouteVersion_shape_check",
+      sql`${table.version} > 0 and ${table.targetRevision} > 0 and ((${table.mode} in ('diy','managed_unselected') and ${table.institutionId} is null and ${table.representationId} is null and ${table.representationRevision} is null and ${table.domesticIntakeOrganizationId} is null and ${table.formVersionId} is null and ${table.recipientOrganizationId} is null) or (${table.mode} in ('managed_direct','managed_first_tier') and ${table.institutionId} is not null and ${table.representationId} is not null and ${table.representationRevision} is not null and ${table.representationRevision} > 0 and ${table.recipientOrganizationId} is not null))`
+    ),
+  })
+);
+
+/** Named-user School assignment, with no general Project or professional privilege. */
+export const schoolCommercialAssignment = pgTable(
+  "SchoolCommercialAssignment",
+  {
+    id: uuid("id").primaryKey().notNull().defaultRandom(),
+    projectId: uuid("projectId").notNull(),
+    schoolApplicationId: uuid("schoolApplicationId").notNull(),
+    targetRevision: integer("targetRevision").notNull(),
+    workerUserId: uuid("workerUserId")
+      .notNull()
+      .references(() => user.id, { onDelete: "restrict" }),
+    organizationId: uuid("organizationId").notNull(),
+    purpose: varchar("purpose", { length: 24 }).notNull(),
+    status: varchar("status", { length: 16 }).notNull(),
+    revision: integer("revision").notNull(),
+    lastProjectRevision: integer("lastProjectRevision").notNull(),
+    lastOperationRecordId: uuid("lastOperationRecordId").notNull(),
+    createdAt: timestamp("createdAt").notNull(),
+    updatedAt: timestamp("updatedAt").notNull(),
+  },
+  (table) => ({
+    organizationForeignKey: foreignKey({
+      columns: [table.organizationId],
+      foreignColumns: [commercialPartnerOrganization.id],
+      name: "SCA_org_fk",
+    }).onDelete("restrict"),
+    operationForeignKey: foreignKey({
+      columns: [table.lastOperationRecordId],
+      foreignColumns: [projectOperation.id],
+      name: "SCA_last_op_fk",
+    }).onDelete("restrict"),
+    schoolForeignKey: foreignKey({
+      columns: [table.projectId, table.schoolApplicationId],
+      foreignColumns: [schoolApplication.projectId, schoolApplication.id],
+      name: "SchoolCommercialAssignment_school_fk",
+    }).onDelete("restrict"),
+    idProjectUnique: uniqueIndex(
+      "SchoolCommercialAssignment_id_project_unique"
+    ).on(table.id, table.projectId),
+    currentUnique: uniqueIndex("SchoolCommercialAssignment_current_unique")
+      .on(
+        table.projectId,
+        table.schoolApplicationId,
+        table.workerUserId,
+        table.purpose
+      )
+      .where(sql`${table.status} <> 'revoked'`),
+    shapeCheck: check(
+      "SchoolCommercialAssignment_shape_check",
+      sql`${table.purpose} in ('school_preparation','school_handoff') and ${table.status} in ('pending','active','revoked') and ${table.targetRevision} > 0 and ${table.revision} > 0 and ${table.lastProjectRevision} > 0 and ${table.updatedAt} >= ${table.createdAt}`
+    ),
+  })
+);
+export const schoolCommercialAssignmentEvent = pgTable(
+  "SchoolCommercialAssignmentEvent",
+  {
+    id: uuid("id").primaryKey().notNull().defaultRandom(),
+    projectId: uuid("projectId").notNull(),
+    assignmentId: uuid("assignmentId").notNull(),
+    revision: integer("revision").notNull(),
+    eventType: varchar("eventType", { length: 16 }).notNull(),
+    actorUserId: uuid("actorUserId")
+      .notNull()
+      .references(() => user.id, { onDelete: "restrict" }),
+    operationRecordId: uuid("operationRecordId").notNull(),
+    projectRevision: integer("projectRevision").notNull(),
+    createdAt: timestamp("createdAt").notNull(),
+  },
+  (table) => ({
+    operationForeignKey: foreignKey({
+      columns: [table.operationRecordId],
+      foreignColumns: [projectOperation.id],
+      name: "SCAE_operation_fk",
+    }).onDelete("restrict"),
+    assignmentForeignKey: foreignKey({
+      columns: [table.assignmentId, table.projectId],
+      foreignColumns: [
+        schoolCommercialAssignment.id,
+        schoolCommercialAssignment.projectId,
+      ],
+      name: "SchoolCommercialAssignmentEvent_assignment_fk",
+    }).onDelete("restrict"),
+    revisionUnique: uniqueIndex(
+      "SchoolCommercialAssignmentEvent_revision_unique"
+    ).on(table.assignmentId, table.revision),
+    operationUnique: uniqueIndex(
+      "SchoolCommercialAssignmentEvent_operation_unique"
+    ).on(table.operationRecordId),
+    shapeCheck: check(
+      "SchoolCommercialAssignmentEvent_shape_check",
+      sql`${table.eventType} in ('proposed','accepted','revoked') and ${table.revision} > 0 and ${table.projectRevision} > 0`
+    ),
+  })
+);
+
+/** One-to-one immutable extension of an M8 authorization, not a second ledger. */
+export const schoolSubmissionAuthorizationBinding = pgTable(
+  "SchoolSubmissionAuthorizationBinding",
+  {
+    authorizationId: uuid("authorizationId").primaryKey().notNull(),
+    projectId: uuid("projectId").notNull(),
+    schoolApplicationId: uuid("schoolApplicationId").notNull(),
+    packageVersionId: uuid("packageVersionId").notNull(),
+    manifestSha256: varchar("manifestSha256", { length: 64 }).notNull(),
+    bindingPayload: text("bindingPayload").notNull(),
+    bindingSha256: varchar("bindingSha256", { length: 64 }).notNull(),
+    createdAt: timestamp("createdAt").notNull().defaultNow(),
+  },
+  (table) => ({
+    schoolForeignKey: foreignKey({
+      columns: [table.projectId, table.schoolApplicationId],
+      foreignColumns: [schoolApplication.projectId, schoolApplication.id],
+      name: "SchoolSubmissionAuthorizationBinding_school_fk",
+    }).onDelete("restrict"),
+    digestCheck: check(
+      "SchoolSubmissionAuthorizationBinding_digest_check",
+      sql`${table.manifestSha256} ~ '^[0-9a-f]{64}$' and ${table.bindingSha256} ~ '^[0-9a-f]{64}$'`
+    ),
+  })
+);

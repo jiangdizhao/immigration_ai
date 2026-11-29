@@ -224,6 +224,105 @@ class ActiveStepContextPacket(BaseSchema):
         return self
 
 
+class ProjectCommercialTargetPacket(BaseSchema):
+    """Display-safe M4/M8 status with no contract, staff, or form identifiers."""
+
+    model_config = {"from_attributes": True, "extra": "forbid"}
+    sourceState: Literal["available", "restricted", "unavailable", "disabled"]
+    reasonCode: str | None = Field(default=None, max_length=128)
+    intent: dict[str, Any] | None = None
+    engagement: dict[str, Any] | None = None
+    route: dict[str, Any] | None = None
+    form: dict[str, Any] | None = None
+    assignment: dict[str, Any] | None = None
+    handoff: dict[str, Any] | None = None
+    externalRecords: list[dict[str, Any]] = Field(default_factory=list, max_length=40)
+    blockers: list[str] = Field(default_factory=list, max_length=12)
+
+    @model_validator(mode="after")
+    def validate_status_contract(self):
+        from datetime import datetime
+
+        if self.sourceState != "available":
+            if set(self.model_fields_set) != {"sourceState", "reasonCode"}:
+                raise ValueError("Unavailable commercial state cannot expose partial metadata")
+            return self
+        if set(self.model_fields_set) != {
+            "sourceState", "reasonCode", "intent", "engagement", "route",
+            "form", "assignment", "handoff", "externalRecords", "blockers",
+        }:
+            raise ValueError("Invalid commercial target projection keys")
+        if any(
+            value is None
+            for value in (
+                self.intent, self.engagement, self.route, self.form,
+                self.assignment, self.handoff,
+            )
+        ):
+            raise ValueError("Available commercial state is incomplete")
+        contract = {
+            "intent": ("state", "value", "source", "revision"),
+            "engagement": (
+                "state", "lifecycle", "agreement", "targetReservation",
+                "targetReservationRevision", "revision", "historyCount",
+            ),
+            "route": ("state", "mode", "revision", "reasonCode"),
+            "form": ("applicability", "availability", "version"),
+            "assignment": ("state", "purpose", "revision"),
+            "handoff": (
+                "authorization", "lifecycle", "nextAction", "nextParty",
+                "targetVersion", "packageVersion", "reasonCodes",
+            ),
+        }
+        if any(set(getattr(self, key) or {}) != set(fields) for key, fields in contract.items()):
+            raise ValueError("Invalid commercial target contract")
+        assert self.intent is not None and self.engagement is not None
+        assert self.route is not None and self.form is not None
+        assert self.assignment is not None and self.handoff is not None
+        enum_values = (
+            (self.intent["state"], {"recorded", "not_recorded", "unavailable"}),
+            (self.intent["value"], {None, "self_service", "managed_requested"}),
+            (self.intent["source"], {None, "admission_case", "target_intent"}),
+            (self.engagement["state"], {"current", "historical", "not_recorded", "unavailable"}),
+            (self.engagement["agreement"], {None, "accepted", "issued_unaccepted", "not_issued", "unknown"}),
+            (self.engagement["targetReservation"], {None, "reserved", "released"}),
+            (self.route["state"], {"not_applicable", "not_recorded", "current", "stale", "unavailable"}),
+            (self.route["mode"], {None, "diy", "managed_unselected", "managed_direct", "managed_first_tier"}),
+            (self.form["applicability"], {"required", "not_required", "unknown", "unavailable", "not_applicable"}),
+            (self.form["availability"], {"available", "unavailable", "unknown", "not_applicable"}),
+            (self.assignment["state"], {"active", "pending", "revoked", "stale", "not_recorded", "unavailable"}),
+            (self.assignment["purpose"], {None, "school_preparation", "school_handoff"}),
+            (self.handoff["authorization"], {"effective", "ineffective", "unknown", "not_recorded", "unavailable"}),
+            (self.handoff["lifecycle"], {None, "requested", "accepted", "declined", "cancelled", "superseded"}),
+            (self.handoff["nextParty"], {"customer", "professional", "first_tier", "institution", "unknown"}),
+        )
+        if any(value not in allowed for value, allowed in enum_values):
+            raise ValueError("Invalid commercial target state")
+        for item in self.externalRecords:
+            expected = {"kind", "stage", "recipient", "provenance", "verification", "occurredAt", "recordedAt", "packageVersion"}
+            if set(item) != expected:
+                raise ValueError("Invalid external record projection")
+            if item["kind"] not in {"external_submission", "external_outcome"}:
+                raise ValueError("Invalid external record kind")
+            if item["stage"] not in {None, "first_tier_dispatch", "first_tier_acknowledgement", "school_dispatch", "school_acknowledgement", "school_outcome"}:
+                raise ValueError("Invalid external record stage")
+            if item["recipient"] not in {None, "first_tier", "institution"}:
+                raise ValueError("Invalid external record recipient")
+            if item["provenance"] not in {"customer_reported", "staff_attested", "document_backed_unverified", "provider_verified"}:
+                raise ValueError("Invalid external record provenance")
+            if item["verification"] not in {"unverified", "verified"}:
+                raise ValueError("Invalid external record verification")
+            for name in ("occurredAt", "recordedAt"):
+                if not isinstance(item[name], str) or not item[name] or len(item[name]) > 40:
+                    raise ValueError("Invalid external record timestamp")
+                datetime.fromisoformat(item[name].replace("Z", "+00:00"))
+            if not isinstance(item["packageVersion"], int) or isinstance(item["packageVersion"], bool) or item["packageVersion"] < 1:
+                raise ValueError("Invalid external package version")
+        if len(self.handoff["reasonCodes"]) > 12 or len(self.blockers) > 12:
+            raise ValueError("Commercial target reason list exceeds bound")
+        return self
+
+
 class ProjectAssistantContextPacket(BaseSchema):
     """Server-derived M1 business state; customer data, not legal evidence."""
 
@@ -344,6 +443,11 @@ class ProjectAssistantContextPacket(BaseSchema):
                         raise ValueError("Invalid Student 500 application place")
         if len(school_rows) > 12 or len(admissions_rows) > 16 or len(student_rows) > 6:
             raise ValueError("Project index exceeds M1 record limits")
+        for rows in (school_rows, student_rows):
+            for row in rows:
+                if "commercial" not in row:
+                    raise ValueError("Project target index missing commercial state")
+                ProjectCommercialTargetPacket.model_validate(row["commercial"])
         admission_ids = [row.get("caseId") for row in admissions_rows]
         if any(not isinstance(identity, str) or not identity for identity in admission_ids) or len(set(admission_ids)) != len(admission_ids):
             raise ValueError("Admissions index identities must be unique")

@@ -210,13 +210,16 @@ test("no M8.2 identifier exceeds the 63-byte PostgreSQL limit", () => {
   assert.deepEqual(tooLong, []);
 });
 
-test("0052 is the current migration head and follows 0051", () => {
+test("0052 follows 0051 before later additive migrations", () => {
   const journal = JSON.parse(readFileSync(JOURNAL, "utf8")) as {
     entries: { idx: number; tag: string }[];
   };
   const tags = journal.entries.map((entry) => entry.tag);
-  assert.equal(tags.at(-1), "0052_phase13_m8_2_submission_authorization");
-  assert.equal(tags.at(-2), "0051_phase13_m8_submission_packages");
+  assert.equal(tags[51], "0051_phase13_m8_submission_packages");
+  assert.equal(tags[52], "0052_phase13_m8_2_submission_authorization");
+  assert.equal(tags[53], "0053_phase13_m9_a_project_conversation_stage");
+  assert.equal(tags[54], "0054_phase14_project_display_name");
+  assert.equal(tags[55], "0055_phase15_m4_exact_engagement");
   const indexes = journal.entries.map((entry) => entry.idx);
   assert.deepEqual(
     indexes,

@@ -129,6 +129,16 @@ export const EXTERNAL_RECORD_KINDS = [
 ] as const;
 export type ExternalRecordKind = (typeof EXTERNAL_RECORD_KINDS)[number];
 
+/** Observations of distinct human actions; none causes a transmission. */
+export const SCHOOL_EXTERNAL_STAGES = [
+  "first_tier_dispatch",
+  "first_tier_acknowledgement",
+  "school_dispatch",
+  "school_acknowledgement",
+  "school_outcome",
+] as const;
+export type SchoolExternalStage = (typeof SCHOOL_EXTERNAL_STAGES)[number];
+
 /**
  * Outcome codes describe what the *reporter* said happened. They are deliberately
  * neutral: none of them asserts a favourable decision, and every one of them is
@@ -224,6 +234,7 @@ export const AUTHORIZATION_VALIDITY_REASONS = [
   "professional_authority_denied",
   "professional_credential_unverified",
   "authorization_superseded",
+  "school_channel_binding_changed",
 ] as const;
 export type AuthorizationValidityReason =
   (typeof AUTHORIZATION_VALIDITY_REASONS)[number];

@@ -18,6 +18,7 @@ import {
   courseResearchWorkspaceContextKey,
   projectActionProposalContextKey,
 } from "@/lib/workspace/action-proposal-context-key";
+import type { ActiveStepSelectionV1 } from "@/lib/workspace/active-step-context";
 import {
   type BoundAIActionSuggestionV1,
   boundSuggestionMatchesTask,
@@ -28,7 +29,6 @@ import {
   courseResearchDiagnosticsForTask,
   courseResearchResultMatchesTask,
 } from "@/lib/workspace/course-research";
-import type { ActiveStepSelectionV1 } from "@/lib/workspace/active-step-context";
 import type { ProjectEntryProject } from "@/lib/workspace/project-entry";
 import type {
   ProjectJourney,
@@ -36,6 +36,7 @@ import type {
   ProjectJourneyNode,
 } from "@/lib/workspace/project-journey";
 import type { ProjectJourneyClientLoad } from "@/lib/workspace/project-journey-client";
+import type { ProjectStateCommercialTarget } from "@/lib/workspace/project-state";
 import {
   linkedAdmissionsNodeIds,
   projectWorkbenchEffectiveTask,
@@ -621,16 +622,457 @@ function relationshipText(
   }
 }
 
+function commercialText(
+  labels: Readonly<Record<string, string>>,
+  value: string | null | undefined,
+  fallback: string
+) {
+  return value ? (labels[value] ?? fallback) : fallback;
+}
+
+function ProjectCommercialStatusPanel({
+  projectId,
+  projectRevision,
+  targetId,
+  targetKind,
+  targetRevision,
+  status,
+  closed,
+  locale,
+  copy,
+  journeyCopy,
+  onChanged,
+}: {
+  projectId: string;
+  projectRevision: number;
+  targetId: string;
+  targetKind: "managed_school_application" | "student_500_visa_application";
+  targetRevision: number;
+  status: ProjectStateCommercialTarget;
+  closed: boolean;
+  locale: string;
+  copy: ProjectWorkbenchCopy;
+  journeyCopy: ProjectJourneyCopy;
+  onChanged: () => void;
+}) {
+  const [intent, setIntent] = useState<
+    "" | "self_service" | "managed_requested"
+  >("");
+  const [route, setRoute] = useState<"" | "diy" | "managed_unselected">("");
+  const [busy, setBusy] = useState<"intent" | "route" | null>(null);
+  const [error, setError] = useState<"intent" | "route" | null>(null);
+  const [saved, setSaved] = useState<"intent" | "route" | null>(null);
+  const unavailable = status.sourceState !== "available";
+  const canWrite = !closed && !unavailable;
+
+  async function saveIntent() {
+    if (!intent || !canWrite || status.intent.source === "admission_case") {
+      return;
+    }
+    setBusy("intent");
+    setError(null);
+    setSaved(null);
+    try {
+      const response = await fetch(
+        `/api/projects/${encodeURIComponent(projectId)}/engagements/intent`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          },
+          body: JSON.stringify({
+            targetKind,
+            targetId,
+            intent,
+            expectedProjectRevision: projectRevision,
+            expectedIntentRevision: status.intent.revision ?? 0,
+            operationId: crypto.randomUUID(),
+          }),
+        }
+      );
+      if (!response.ok) {
+        throw new Error("intent_update_failed");
+      }
+      setSaved("intent");
+      setIntent("");
+      onChanged();
+    } catch {
+      setError("intent");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function saveRoute() {
+    if (!route || !canWrite || targetKind !== "managed_school_application") {
+      return;
+    }
+    setBusy("route");
+    setError(null);
+    setSaved(null);
+    try {
+      const response = await fetch(
+        `/api/projects/${encodeURIComponent(projectId)}/schools/${encodeURIComponent(targetId)}/commercial-route`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          },
+          body: JSON.stringify({
+            projectId,
+            schoolApplicationId: targetId,
+            expectedProjectRevision: projectRevision,
+            expectedTargetRevision: targetRevision,
+            expectedRouteRevision: status.route.revision ?? 0,
+            operationKey: crypto.randomUUID(),
+            mode: route,
+          }),
+        }
+      );
+      if (!response.ok) {
+        throw new Error("route_update_failed");
+      }
+      setSaved("route");
+      setRoute("");
+      onChanged();
+    } catch {
+      setError("route");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <section
+      className="space-y-2 rounded-xl border border-slate-200 bg-white p-3"
+      data-testid="project-commercial-status"
+    >
+      <h4 className="text-xs font-semibold text-slate-800">
+        {copy.commercialTitle}
+      </h4>
+      <p className="text-xs leading-5 text-slate-600">
+        {commercialText(
+          copy.commercialSourceState,
+          status.sourceState,
+          copy.commercialUnavailable
+        )}
+      </p>
+      {unavailable ? (
+        <p className="text-xs leading-5 text-amber-900">
+          {copy.commercialUnavailable}
+        </p>
+      ) : (
+        <>
+          <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs leading-5">
+            <dt className="text-slate-500">{copy.commercialIntent}</dt>
+            <dd className="break-words text-right text-slate-800">
+              {commercialText(
+                copy.commercialIntentValue,
+                status.intent.value,
+                copy.commercialIntentValue.unknown
+              )}
+            </dd>
+            <dt className="text-slate-500">{copy.commercialEngagement}</dt>
+            <dd className="break-words text-right text-slate-800">
+              {commercialText(
+                copy.commercialEngagementState,
+                status.engagement.state,
+                copy.commercialEngagementState.unavailable
+              )}
+            </dd>
+            <dt className="text-slate-500">{copy.commercialAgreement}</dt>
+            <dd className="break-words text-right text-slate-800">
+              {commercialText(
+                copy.commercialAgreementState,
+                status.engagement.agreement,
+                copy.commercialAgreementState.unknown
+              )}
+            </dd>
+            {status.engagement.lifecycle ? (
+              <>
+                <dt className="text-slate-500">{copy.commercialLifecycle}</dt>
+                <dd className="break-words text-right text-slate-800">
+                  {commercialText(
+                    copy.commercialLifecycleState,
+                    status.engagement.lifecycle,
+                    copy.commercialLifecycleState.unknown
+                  )}
+                </dd>
+              </>
+            ) : null}
+            <dt className="text-slate-500">{copy.commercialRoute}</dt>
+            <dd className="break-words text-right text-slate-800">
+              {commercialText(
+                copy.commercialRouteState,
+                status.route.state,
+                copy.commercialRouteState.unavailable
+              )}
+              {" · "}
+              {commercialText(
+                copy.commercialRouteMode,
+                status.route.mode,
+                copy.commercialRouteMode.unknown
+              )}
+            </dd>
+            <dt className="text-slate-500">{copy.commercialForm}</dt>
+            <dd className="break-words text-right text-slate-800">
+              {commercialText(
+                copy.commercialFormApplicability,
+                status.form.applicability,
+                copy.commercialFormApplicability.unknown
+              )}
+              {" · "}
+              {commercialText(
+                copy.commercialFormAvailability,
+                status.form.availability,
+                copy.commercialFormAvailability.unknown
+              )}
+              {status.form.version === null ? "" : ` · v${status.form.version}`}
+            </dd>
+            <dt className="text-slate-500">{copy.commercialAssignment}</dt>
+            <dd className="break-words text-right text-slate-800">
+              {commercialText(
+                copy.commercialAssignmentState,
+                status.assignment.state,
+                copy.commercialAssignmentState.unavailable
+              )}
+            </dd>
+            <dt className="text-slate-500">{copy.commercialHandoff}</dt>
+            <dd className="break-words text-right text-slate-800">
+              {commercialText(
+                copy.commercialAuthorization,
+                status.handoff.authorization,
+                copy.commercialAuthorization.unknown
+              )}
+              {" · "}
+              {commercialText(
+                copy.commercialHandoffState,
+                status.handoff.lifecycle,
+                copy.commercialHandoffState.not_recorded
+              )}
+            </dd>
+            <dt className="text-slate-500">{copy.nextAction}</dt>
+            <dd className="break-words text-right text-slate-800">
+              {commercialText(
+                copy.commercialNextAction,
+                status.handoff.nextAction,
+                copy.commercialNextAction.unavailable
+              )}
+              {" · "}
+              {commercialText(
+                copy.commercialNextParty,
+                status.handoff.nextParty,
+                copy.commercialNextParty.unknown
+              )}
+            </dd>
+          </dl>
+
+          {status.intent.source === "admission_case" ? (
+            <p className="text-xs leading-5 text-slate-600">
+              {copy.intentManagedByAdmissions}
+            </p>
+          ) : canWrite ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <label
+                className="sr-only"
+                htmlFor={`commercial-intent-${targetId}`}
+              >
+                {copy.commercialIntent}
+              </label>
+              <select
+                className="min-h-9 rounded-lg border border-slate-300 bg-white px-2 text-xs text-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-800"
+                id={`commercial-intent-${targetId}`}
+                onChange={(event) =>
+                  setIntent(event.currentTarget.value as typeof intent)
+                }
+                value={intent}
+              >
+                <option value="">{copy.commercialIntentValue.unknown}</option>
+                <option value="self_service">
+                  {copy.commercialIntentValue.self_service}
+                </option>
+                <option value="managed_requested">
+                  {copy.commercialIntentValue.managed_requested}
+                </option>
+              </select>
+              <button
+                className="min-h-9 rounded-lg bg-blue-800 px-3 text-xs font-semibold text-white hover:bg-blue-900 disabled:opacity-50"
+                disabled={!intent || busy !== null}
+                onClick={saveIntent}
+                type="button"
+              >
+                {busy === "intent" ? journeyCopy.loading : copy.setIntent}
+              </button>
+            </div>
+          ) : null}
+          {saved === "intent" ? (
+            <output className="block text-xs text-emerald-800">
+              {copy.intentSaved}
+            </output>
+          ) : null}
+          {error === "intent" ? (
+            <p className="text-xs text-rose-800" role="alert">
+              {copy.intentError}
+            </p>
+          ) : null}
+
+          {targetKind === "managed_school_application" && canWrite ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <label
+                className="sr-only"
+                htmlFor={`commercial-route-${targetId}`}
+              >
+                {copy.commercialRoute}
+              </label>
+              <select
+                className="min-h-9 rounded-lg border border-slate-300 bg-white px-2 text-xs text-slate-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-800"
+                id={`commercial-route-${targetId}`}
+                onChange={(event) =>
+                  setRoute(event.currentTarget.value as typeof route)
+                }
+                value={route}
+              >
+                <option value="">{copy.commercialRouteMode.unknown}</option>
+                <option value="diy">{copy.commercialRouteMode.diy}</option>
+                <option value="managed_unselected">
+                  {copy.commercialRouteMode.managed_unselected}
+                </option>
+              </select>
+              <button
+                className="min-h-9 rounded-lg border border-slate-300 px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+                disabled={!route || busy !== null}
+                onClick={saveRoute}
+                type="button"
+              >
+                {busy === "route" ? journeyCopy.loading : copy.saveRoute}
+              </button>
+            </div>
+          ) : null}
+          {saved === "route" ? (
+            <output className="block text-xs text-emerald-800">
+              {copy.routeSaved}
+            </output>
+          ) : null}
+          {error === "route" ? (
+            <p className="text-xs text-rose-800" role="alert">
+              {copy.routeError}
+            </p>
+          ) : null}
+
+          {status.handoff.reasonCodes.length > 0 ||
+          status.blockers.length > 0 ? (
+            <div className="space-y-1 text-xs leading-5 text-amber-900">
+              <p className="font-semibold">{copy.commercialBlockers}</p>
+              <ul className="list-disc pl-5">
+                {Array.from(
+                  new Set([...status.handoff.reasonCodes, ...status.blockers])
+                )
+                  .slice(0, 12)
+                  .map((code) => (
+                    <li key={code}>
+                      {journeyCopy.reasonLabels[code] ??
+                        journeyCopy.genericReason}
+                    </li>
+                  ))}
+              </ul>
+            </div>
+          ) : null}
+
+          <div className="space-y-1" data-testid="project-commercial-timeline">
+            <p className="text-xs font-semibold text-slate-700">
+              {copy.commercialTimeline}
+            </p>
+            {status.externalRecords.length === 0 ? (
+              <p className="text-xs leading-5 text-slate-600">
+                {copy.noExternalRecords}
+              </p>
+            ) : (
+              <ol className="space-y-1.5">
+                {status.externalRecords.map((item, index) => (
+                  <li
+                    className="rounded-lg bg-slate-50 p-2 text-xs leading-5 text-slate-700"
+                    key={`${item.kind}-${item.stage}-${item.recordedAt}-${index}`}
+                  >
+                    <p className="font-semibold">
+                      {commercialText(
+                        copy.externalRecord,
+                        item.kind,
+                        copy.commercialUnavailable
+                      )}
+                      {" · "}
+                      {commercialText(
+                        copy.externalStage,
+                        item.stage,
+                        journeyCopy.genericReason
+                      )}
+                    </p>
+                    <p>
+                      {commercialText(
+                        copy.externalRecipient,
+                        item.recipient,
+                        copy.externalRecipient.unknown
+                      )}
+                      {" · "}
+                      {commercialText(
+                        copy.externalProvenance,
+                        item.provenance,
+                        copy.externalProvenance.customer_reported
+                      )}
+                      {" · "}
+                      {commercialText(
+                        copy.externalVerification,
+                        item.verification,
+                        copy.externalVerification.unverified
+                      )}
+                    </p>
+                    <p className="text-slate-500">
+                      {new Date(item.recordedAt).toLocaleString(locale, {
+                        timeZone: "UTC",
+                      })}{" "}
+                      UTC
+                      {item.packageVersion === null
+                        ? ""
+                        : ` · v${item.packageVersion}`}
+                    </p>
+                  </li>
+                ))}
+              </ol>
+            )}
+            {status.externalRecords.some(
+              (item) =>
+                item.recipient === "first_tier" ||
+                item.stage === "first_tier_dispatch" ||
+                item.stage === "first_tier_acknowledgement"
+            ) ? (
+              <p className="text-xs leading-5 text-slate-600">
+                {copy.externalRecordsAreNotSchoolReceipt}
+              </p>
+            ) : null}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
 function TargetRecordDetails({
   journey,
   node,
   workbenchCopy,
   journeyCopy,
+  locale,
+  projectId,
+  onMutation,
 }: {
   journey: ProjectJourney;
   node: ProjectJourneyNode;
   workbenchCopy: ProjectWorkbenchCopy;
   journeyCopy: ProjectJourneyCopy;
+  locale: string;
+  projectId: string;
+  onMutation: () => void;
 }) {
   const record = node.record;
   if (!record) {
@@ -691,6 +1133,20 @@ function TargetRecordDetails({
             {journeyCopy.sourceNotVerified}
           </p>
         )}
+        <ProjectCommercialStatusPanel
+          closed={journey.project.status === "closed"}
+          copy={workbenchCopy}
+          journeyCopy={journeyCopy}
+          key={`${projectId}:${record.applicationId}:${record.commercial.sourceRevision}`}
+          locale={locale}
+          onChanged={onMutation}
+          projectId={projectId}
+          projectRevision={journey.project.revision}
+          status={record.commercial}
+          targetId={record.applicationId}
+          targetKind="managed_school_application"
+          targetRevision={record.commercial.sourceRevision}
+        />
       </section>
     );
   }
@@ -802,6 +1258,20 @@ function TargetRecordDetails({
               : journeyCopy.genericReason}
           </p>
         ))}
+        <ProjectCommercialStatusPanel
+          closed={journey.project.status === "closed"}
+          copy={workbenchCopy}
+          journeyCopy={journeyCopy}
+          key={`${projectId}:${record.applicationId}:${record.commercial.sourceRevision}`}
+          locale={locale}
+          onChanged={onMutation}
+          projectId={projectId}
+          projectRevision={journey.project.revision}
+          status={record.commercial}
+          targetId={record.applicationId}
+          targetKind="student_500_visa_application"
+          targetRevision={record.commercial.sourceRevision}
+        />
       </section>
     );
   }
@@ -816,6 +1286,7 @@ function SelectedMatterDetails({
   workbenchCopy,
   journeyCopy,
   onOpenWorkspace,
+  onMutation,
   navigationBusy,
 }: {
   journey: ProjectJourney;
@@ -824,6 +1295,7 @@ function SelectedMatterDetails({
   workbenchCopy: ProjectWorkbenchCopy;
   journeyCopy: ProjectJourneyCopy;
   onOpenWorkspace: (view: ProjectWorkspaceView) => void;
+  onMutation?: () => void;
   navigationBusy: boolean;
 }) {
   if (!node) {
@@ -957,7 +1429,10 @@ function SelectedMatterDetails({
       <TargetRecordDetails
         journey={journey}
         journeyCopy={journeyCopy}
+        locale={locale}
         node={node}
+        onMutation={onMutation ?? (() => undefined)}
+        projectId={journey.project.id}
         workbenchCopy={workbenchCopy}
       />
 
@@ -1275,6 +1750,7 @@ export function ProjectTaskWorkspacePanel({
                 locale={locale}
                 navigationBusy={navigationBusy}
                 node={selectedNode}
+                onMutation={onMutation ?? onRefresh}
                 onOpenWorkspace={onOpenWorkspace}
                 workbenchCopy={workbenchCopy}
               />

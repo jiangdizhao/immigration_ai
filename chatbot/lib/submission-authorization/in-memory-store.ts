@@ -100,11 +100,23 @@ export function createInMemorySubmissionAuthorizationStore(
       throw new SubmissionAuthorizationError("project_not_found");
     }
     if (input.guard.allowAssignedStaff) {
-      if (!account || !account.staff) {
+      if (input.guard.schoolAssignment) {
+        const assignment = project.assignments.get(input.actorUserId);
+        if (
+          !account ||
+          !assignment ||
+          assignment.status !== "active" ||
+          assignment.id !== input.guard.schoolAssignment.assignmentId
+        ) {
+          throw new SubmissionAuthorizationError(
+            "handoff_actor_not_authorized"
+          );
+        }
+      } else if (!account || !account.staff) {
         throw new SubmissionAuthorizationError("actor_not_eligible");
-      }
-      const assignment = project.assignments.get(input.actorUserId);
-      if (!assignment || assignment.status !== "active") {
+      } else if (
+        project.assignments.get(input.actorUserId)?.status !== "active"
+      ) {
         throw new SubmissionAuthorizationError("handoff_actor_not_authorized");
       }
     } else {
@@ -413,6 +425,11 @@ export function createInMemorySubmissionAuthorizationStore(
       }
       const values: NewSubmissionExternalRecordValues = input.values;
       const record: SubmissionExternalRecord = {
+        schoolStage: values.schoolStage ?? null,
+        schoolRecipientKind: values.schoolRecipientKind ?? null,
+        schoolRecipientId: values.schoolRecipientId ?? null,
+        schoolBindingSha256: values.schoolBindingSha256 ?? null,
+        schoolOutcomeId: values.schoolOutcomeId ?? null,
         channel: values.channel,
         createdAt: new Date(),
         handoffId: values.handoffId,

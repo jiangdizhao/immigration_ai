@@ -1,0 +1,21 @@
+import { schoolCommercialAssignmentHandler } from "@/lib/school-commercial/assignment-runtime";
+
+type Context = {
+  params: Promise<{ projectId: string; schoolApplicationId: string }>;
+};
+export async function GET(request: Request, context: Context) {
+  const { projectId, schoolApplicationId } = await context.params;
+  return schoolCommercialAssignmentHandler(
+    request,
+    projectId,
+    schoolApplicationId
+  );
+}
+export async function POST(request: Request, context: Context) {
+  const { projectId, schoolApplicationId } = await context.params;
+  return schoolCommercialAssignmentHandler(
+    request,
+    projectId,
+    schoolApplicationId
+  );
+}

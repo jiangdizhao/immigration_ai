@@ -276,9 +276,7 @@ function runAcceptance(): void {
       names.includes("SubmissionPackageInvalidation_confirmation_identity_fk")
     );
     assert.ok(
-      names.includes(
-        "SubmissionPackageConfirmationFinalization_identity_fk"
-      ),
+      names.includes("SubmissionPackageConfirmationFinalization_identity_fk"),
       "the finalization record is bound to its confirmation identity"
     );
     const triggers = await withClient(

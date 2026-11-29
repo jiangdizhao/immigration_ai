@@ -188,3 +188,115 @@ export async function closeServiceEngagementSchemaClient() {
     await client.end({ timeout: 5 });
   }
 }
+
+/** M4 v2 must not run against a partially applied reservation schema. */
+export async function exactTargetEngagementSchemaAvailable(): Promise<boolean> {
+  const postgresUrl = process.env.POSTGRES_URL?.trim();
+  if (!postgresUrl) {
+    return false;
+  }
+  catalogClient ??= postgres(postgresUrl, {
+    max: 1,
+    idle_timeout: 20,
+    connection: { TimeZone: "UTC" },
+  });
+  const rows = await catalogClient<
+    {
+      columns: number;
+      indexes: number;
+      constraints: number;
+      triggers: number;
+    }[]
+  >`
+    SELECT
+      (SELECT count(*)::int FROM information_schema.columns WHERE table_schema = 'public' AND ((table_name = 'ServiceEngagement' AND column_name IN ('scopeModel', 'initialTargets')) OR (table_name = 'ServiceEngagementTarget' AND column_name IN ('id','projectId','engagementId','targetKind','schoolApplicationId','student500ApplicationId','scopeCode','status','revision','createdOperationRecordId','releasedOperationRecordId','releaseKind','releasedProjectRevision','createdAt','releasedAt')) OR (table_name = 'ProjectServiceIntent' AND column_name IN ('id','projectId','ownerUserId','targetKind','schoolApplicationId','student500ApplicationId','intent','revision','createdProjectRevision','lastProjectRevision','createdOperationRecordId','lastOperationRecordId','createdAt','updatedAt')) OR (table_name = 'ProjectServiceIntentEvent' AND column_name IN ('id','projectId','intentId','revision','intent','actorUserId','operationRecordId','createdAt')))) AS columns,
+      (SELECT count(*)::int FROM pg_indexes WHERE schemaname = 'public' AND ((tablename = 'ServiceEngagementTarget' AND indexname IN ('ServiceEngagementTarget_school_live_unique','ServiceEngagementTarget_student_live_unique','ServiceEngagementTarget_school_history_unique','ServiceEngagementTarget_student_history_unique','ServiceEngagementTarget_individual_release_unique')) OR (tablename = 'ProjectServiceIntent' AND indexname IN ('ProjectServiceIntent_school_unique','ProjectServiceIntent_student_unique','ProjectServiceIntent_id_project_unique')) OR (tablename = 'ProjectServiceIntentEvent' AND indexname IN ('ProjectServiceIntentEvent_intent_revision_unique','ProjectServiceIntentEvent_operation_unique')) OR (tablename = 'ServiceEngagement' AND indexname = 'ServiceEngagement_project_live_unique' AND indexdef LIKE '%legacy_project_v1%'))) AS indexes,
+      (SELECT count(*)::int FROM pg_constraint WHERE connamespace = 'public'::regnamespace AND ((conrelid = to_regclass('public."ServiceEngagement"') AND conname = 'ServiceEngagement_scope_model_check') OR (conrelid = to_regclass('public."ServiceEngagementTarget"') AND conname IN ('ServiceEngagementTarget_target_check','ServiceEngagementTarget_lifecycle_check','ServiceEngagementTarget_engagement_fk','ServiceEngagementTarget_school_fk','ServiceEngagementTarget_student_fk')) OR (conrelid = to_regclass('public."ProjectServiceIntent"') AND conname IN ('ProjectServiceIntent_target_check','ProjectServiceIntent_intent_check','ProjectServiceIntent_project_owner_fk','ProjectServiceIntent_school_fk','ProjectServiceIntent_student_fk')) OR (conrelid = to_regclass('public."ProjectServiceIntentEvent"') AND conname IN ('ProjectServiceIntentEvent_shape_check','ProjectServiceIntentEvent_intent_project_fk')) OR (conrelid = to_regclass('public."ProjectEvent"') AND conname IN ('ProjectEvent_service_engagement_target_release_subject_check','ProjectEvent_project_service_intent_subject_check')))) AS constraints,
+      (SELECT count(*)::int FROM pg_trigger WHERE NOT tgisinternal AND ((tgrelid = to_regclass('public."ServiceEngagement"') AND tgname IN ('ServiceEngagement_scope_immutable','ServiceEngagementTarget_complete','ServiceEngagementTarget_termination_complete')) OR (tgrelid = to_regclass('public."ServiceEngagementTarget"') AND tgname IN ('ServiceEngagementTarget_guard','ServiceEngagementTarget_release_row_complete')) OR (tgrelid = to_regclass('public."ServiceAgreementVersion"') AND tgname = 'ServiceAgreementVersion_exact_scope_guard') OR (tgrelid = to_regclass('public."ProjectServiceIntent"') AND tgname = 'ProjectServiceIntent_guard') OR (tgrelid = to_regclass('public."ProjectServiceIntentEvent"') AND tgname = 'ProjectServiceIntentEvent_guard') OR (tgrelid = to_regclass('public."SchoolAdmissionCase"') AND tgname = 'SchoolAdmissionCase_intent_reconcile') OR (tgrelid = to_regclass('public."ProjectOperation"') AND tgname IN ('ServiceEngagementTarget_release_complete','ProjectServiceIntent_operation_complete')))) AS triggers
+  `;
+  const row = rows[0];
+  return Boolean(
+    row &&
+      row.columns === 39 &&
+      row.indexes === 11 &&
+      row.constraints === 15 &&
+      row.triggers === 11
+  );
+}
+
+/** Registry operations are unavailable when its complete audited schema is absent. */
+export async function commercialRegistrySchemaAvailable(): Promise<boolean> {
+  const postgresUrl = process.env.POSTGRES_URL?.trim();
+  if (!postgresUrl) {
+    return false;
+  }
+  catalogClient ??= postgres(postgresUrl, {
+    max: 1,
+    idle_timeout: 20,
+    connection: { TimeZone: "UTC" },
+  });
+  const rows = await catalogClient<
+    { tables: number; checks: number; indexes: number; triggers: number }[]
+  >`
+    select
+      (select count(*)::int from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relkind = 'r' and c.relname in ('CommercialPartnerOrganization','CommercialInstitutionIdentity','CommercialSchoolRepresentation','CommercialSchoolFormVersion','CommercialRegistryOperation')) as tables,
+      (select count(*)::int from pg_constraint where connamespace = 'public'::regnamespace and conname in ('CommercialPartnerOrganization_kind_check','CommercialPartnerOrganization_state_check','CommercialInstitutionIdentity_state_check','CommercialSchoolRepresentation_state_check','CommercialSchoolFormVersion_state_check','CommercialRegistryOperation_state_check')) as checks,
+      (select count(*)::int from pg_indexes where schemaname = 'public' and indexname in ('CommercialInstitutionIdentity_source_unique','CommercialRegistryOperation_actor_key_unique','CommercialSchoolFormVersion_representation_version_unique','CommercialSchoolRepresentation_identity_unique')) as indexes,
+      (select count(*)::int from pg_trigger where not tgisinternal and tgname in ('CommercialRegistryOperation_immutable','CommercialRegistryOperation_complete','CommercialPartnerOrganization_guard','CommercialInstitutionIdentity_guard','CommercialSchoolRepresentation_guard','CommercialSchoolFormVersion_guard')) as triggers
+  `;
+  return Boolean(
+    rows[0] &&
+      rows[0].tables === 5 &&
+      rows[0].checks === 6 &&
+      rows[0].indexes === 4 &&
+      rows[0].triggers === 6
+  );
+}
+
+export async function schoolCommercialRouteSchemaAvailable(): Promise<boolean> {
+  if (
+    !(await exactTargetEngagementSchemaAvailable()) ||
+    !(await commercialRegistrySchemaAvailable()) ||
+    !catalogClient
+  ) {
+    return false;
+  }
+  const rows = await catalogClient<
+    { tables: number; indexes: number; checks: number; triggers: number }[]
+  >`
+    select
+      (select count(*)::int from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relkind = 'r' and c.relname in ('SchoolCommercialRoute','SchoolCommercialRouteVersion')) as tables,
+      (select count(*)::int from pg_indexes where schemaname = 'public' and indexname in ('SchoolCommercialRoute_target_unique','SchoolCommercialRoute_id_project_unique','SchoolCommercialRouteVersion_version_unique','SchoolCommercialRouteVersion_operation_unique')) as indexes,
+      (select count(*)::int from pg_constraint where connamespace = 'public'::regnamespace and conname in ('SchoolCommercialRoute_revision_check','SchoolCommercialRouteVersion_shape_check','SchoolCommercialRoute_school_fk','SchoolCommercialRouteVersion_route_fk','SchoolCommercialRouteVersion_school_fk','ProjectEvent_school_commercial_route_subject_check')) as checks,
+      (select count(*)::int from pg_trigger where not tgisinternal and tgname in ('SchoolCommercialRoute_head_guard','SchoolCommercialRouteVersion_guard','SchoolCommercialRoute_operation_complete')) as triggers
+  `;
+  return Boolean(
+    rows[0] &&
+      rows[0].tables === 2 &&
+      rows[0].indexes === 4 &&
+      rows[0].checks === 6 &&
+      rows[0].triggers === 3
+  );
+}
+
+export async function schoolCommercialAssignmentSchemaAvailable(): Promise<boolean> {
+  if (!(await schoolCommercialRouteSchemaAvailable()) || !catalogClient) {
+    return false;
+  }
+  const rows = await catalogClient<
+    { tables: number; indexes: number; checks: number; triggers: number }[]
+  >`
+    select
+      (select count(*)::int from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relkind = 'r' and c.relname in ('SchoolCommercialAssignment','SchoolCommercialAssignmentEvent')) as tables,
+      (select count(*)::int from pg_indexes where schemaname = 'public' and indexname in ('SchoolCommercialAssignment_id_project_unique','SchoolCommercialAssignment_current_unique','SchoolCommercialAssignmentEvent_revision_unique','SchoolCommercialAssignmentEvent_operation_unique')) as indexes,
+      (select count(*)::int from pg_constraint where connamespace = 'public'::regnamespace and conname in ('SchoolCommercialAssignment_shape_check','SchoolCommercialAssignmentEvent_shape_check','SchoolCommercialAssignment_school_fk','SchoolCommercialAssignmentEvent_assignment_fk','ProjectEvent_school_commercial_assignment_subject_check')) as checks,
+      (select count(*)::int from pg_trigger where not tgisinternal and tgname in ('SchoolCommercialAssignment_guard','SchoolCommercialAssignmentEvent_guard','SchoolCommercialAssignment_operation_complete')) as triggers
+  `;
+  return Boolean(
+    rows[0] &&
+      rows[0].tables === 2 &&
+      rows[0].indexes === 4 &&
+      rows[0].checks === 5 &&
+      rows[0].triggers === 3
+  );
+}

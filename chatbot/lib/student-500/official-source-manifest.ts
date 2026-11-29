@@ -81,7 +81,7 @@ const REGULATIONS_URL = "https://www.legislation.gov.au/Series/F1996B03551";
 const REGULATIONS_SERIES = "F1996B03551";
 const REGULATIONS_TITLE = "Migration Regulations 1994 (Cth)";
 
-const REGISTER_TEXT_NOTE =
+const _REGISTER_TEXT_NOTE =
   "Provision text retrieved from the Federal Register on 2026-11-04 and read directly (compilation C289 header, amending instrument commencement table, Schedule 1 item 1222 amendments, Schedule 2 clauses 500.311/500.315/500.411 and Schedule 13 Part 166 item 16601). " +
   "The stored digest is the SHA-256 of the exact retrieved excerpt recorded in this repository, not a digest of the whole compiled document.";
 

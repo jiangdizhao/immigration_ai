@@ -4,12 +4,16 @@ import { auth } from "@/app/(auth)/auth";
 import { projectFoundationSchemaAvailable } from "@/lib/db/project-foundation-schema-availability";
 import { projectStaffAssignmentSchemaAvailable } from "@/lib/db/project-staff-assignment-schema-availability";
 import { serviceEngagementRepository } from "@/lib/db/service-engagement-repository";
-import { serviceEngagementSchemaAvailable } from "@/lib/db/service-engagement-schema-availability";
+import {
+  exactTargetEngagementSchemaAvailable,
+  serviceEngagementSchemaAvailable,
+} from "@/lib/db/service-engagement-schema-availability";
 import { ChatbotError } from "@/lib/errors";
 import { checkIpRateLimitStrict } from "@/lib/ratelimit";
 import { denyAllServiceOperatorAuthority } from "./authority";
 import { unsupportedProjectResourceDisclosureResolver } from "./disclosure";
 import { createServiceEngagementHandlers } from "./http";
+import { exactTargetEngagementEnabled } from "./policy";
 import { denyAllServiceSignatureEvidenceVerifier } from "./signature";
 
 /**
@@ -35,6 +39,8 @@ import { denyAllServiceSignatureEvidenceVerifier } from "./signature";
  * Test-only synthetic ports are never imported here.
  */
 export const serviceEngagementHandlers = createServiceEngagementHandlers({
+  exactTargetsEnabled: exactTargetEngagementEnabled,
+  exactTargetsSchemaAvailable: exactTargetEngagementSchemaAvailable,
   async authenticate() {
     const session = await auth();
     if (!session?.user?.id) {

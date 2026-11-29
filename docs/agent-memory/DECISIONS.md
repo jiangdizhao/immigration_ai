@@ -1,3 +1,29 @@
+<!-- BEGIN D_P15_011_2026_11_29 -->
+## D-P15-011 — Accept M4 under reduced scope with limitations; hand off immediately to M5
+
+**Date:** 2026-11-29 (Australia/Sydney). **Owner decision:** accept Phase 15 M4 under the previously approved reduced scope. **Status:** `PHASE15_M4_OWNER_ACCEPTED_WITH_REDUCED_SCOPE_AND_LIMITATIONS / M5_NOT_STARTED / LIVE_PRODUCTION_NO_GO`.
+
+The independent reviewer accepts the reduced T4 lifecycle and fresh-process PostgreSQL readback. Retained synthetic Project, School A/B, M8 package and finalized confirmations were reused. The accepted evidence includes one managed authorization, one accepted internal handoff with two events, two first-tier observations, two separate School observations, expected essential authorization denials, School A/B isolation, School A route/authorization invalidation after representation revocation, and fresh-process readback. All four external observations are synthetic `staff_attested` / `unverified`; this does not establish actual transmission or receipt.
+
+This decision does not mark the extended T4 matrix, T7 or T2/T6 as PASS; they remain unaccepted. Cross-customer authorization coverage remains limited. The latest Build was not run, and TypeScript retains its 44 baseline diagnostics. The original 171-path cumulative review artifact was unavailable for direct comparison. A reconstruction matched the recorded SHA-256, but continuity with the original reviewer-held patch could not be independently established. The prepared owner commit inventory has 139 paths; it excludes the 32 formatting-only historical migration snapshots after structural comparison with committed HEAD and excludes unrelated, private and generated artifacts.
+
+M5 is **not deferred**. After M4 commit and remote verification, the next implementation is the Domestic Staff Copilot. It must reuse existing M1–M4 infrastructure and proceed as a consolidated, product-focused implementation and acceptance effort. This is a handoff only; M5 remains not started. No production enablement or release is authorized. `LIVE_PRODUCTION_NO_GO` remains unchanged.
+<!-- END D_P15_011_2026_11_29 -->
+
+<!-- BEGIN D_P15_010_2026_11_29 -->
+## D-P15-010 — Apply owner-approved reduced M4 scope; preserve stop-on-failure boundary
+
+**Date:** 2026-11-29 (Australia/Sydney). **Owner decision:** reduce the Phase 15 M4 acceptance scope to the retained synthetic first-tier/School lifecycle, essential authorization negatives and basic School A/B isolation, stopping the repeated expansion cycle. **Status:** `REDUCED_T4_PARTIAL_STOPPED / M4_NOT_ACCEPTED / M5_NOT_STARTED / LIVE_PRODUCTION_NO_GO`.
+
+Preserve the completed T3 freeze and B3/C2/C3/C4/C5 evidence with existing limitations. The original T7 and T2/T6 matrices are pending and cannot be marked PASS from this reduced run. M5 is **not deferred**; commission it immediately after M4 closeout, without starting its implementation in this decision.
+
+The owner approved one exact Runner row-lock/lifecycle ACL batch and a later exact read-only grant for `ProfessionalReviewRequest` on the isolated lab only. The latter was required because the existing managed-readiness snapshot reads the current professional-review row; the target had zero such rows. Catalog readback confirmed the grant added no mutation or trigger authority. The two permission changes did not mutate business rows.
+
+The reduced acceptance runner persisted its synthetic School B, independent commercial authorities/routes, School A assignment/disclosure and M8 package with two finalized confirmations. A wrong-Project negative was denied as `actor_not_eligible`; the runner initially expected `project_not_found` and stopped. A guarded read-only continuation check later passed with readiness `READY`, but the business continuation stopped before its Runner connection with `bootstrap_identity_or_isolation_mismatch`. Immediate read-only follow-up showed the pinned database identity and no competing sessions; the precise field that differed at the earlier invocation remains unknown. No retry was performed. No authorization, handoff or external record exists; no external transmission occurred.
+
+Therefore the reduced T4 lifecycle and remaining authorization negatives are NOT VERIFIED; M4 is not accepted and production remains NO-GO. Preserve the partial records and attempt marker. A new acceptance continuation requires a later owner dispatch. See the current handoff and `phase15_m4_owner_approved_reduced_scope_report.md`.
+<!-- END D_P15_010_2026_11_29 -->
+
 <!-- BEGIN D_P15_009_2026_11_28 -->
 ## D-P15-009 — Approve one integrated Phase 15 M4 implementation contract
 

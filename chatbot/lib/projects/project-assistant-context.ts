@@ -2,9 +2,11 @@ import type { ActiveStepContextV1 } from "@/lib/workspace/active-step-context";
 import type {
   ProjectState,
   ProjectStateAdmission,
+  ProjectStateCommercialTarget,
   ProjectStateProvenance,
   ProjectStateStudent500,
 } from "@/lib/workspace/project-state";
+import { unavailableCommercialTarget } from "@/lib/workspace/project-state";
 
 /** A separately versioned, bounded view of the actor-authorized M1 projection. */
 export const PROJECT_ASSISTANT_CONTEXT_MAX_BYTES = 23_800;
@@ -19,6 +21,13 @@ type DetailSection =
   | "student500Applications"
   | "unresolvedIssues"
   | "nextActions";
+
+type ProjectAssistantCommercialTarget =
+  | {
+      sourceState: "restricted" | "unavailable" | "disabled";
+      reasonCode: string | null;
+    }
+  | Omit<ProjectStateCommercialTarget, "sourceRevision">;
 
 type SchoolIndexEntry = {
   applicationId: string;
@@ -37,6 +46,7 @@ type SchoolIndexEntry = {
   linkedAdmissionsCaseId: string | null;
   relatedStudent500ApplicationIds: string[];
   provenanceRevision: number;
+  commercial: ProjectAssistantCommercialTarget;
 };
 
 type AdmissionIndexEntry = {
@@ -75,6 +85,7 @@ type Student500IndexEntry = {
   latestSnapshotVersion: number | null;
   sourceAvailability: "available";
   provenanceRevision: number;
+  commercial: ProjectAssistantCommercialTarget;
 };
 
 type ProjectAssistantIndexes = {
@@ -91,7 +102,14 @@ export type ProjectAssistantContext = {
   availability: "available" | "unavailable";
   reasonCode: string | null;
   consistency: "live_per_source_revision" | "unknown";
-  project: ProjectState["project"] | null;
+  project:
+    | (Omit<ProjectState["project"], "serviceScope"> & {
+        serviceScope: {
+          state: ProjectState["project"]["serviceScope"]["state"];
+          engagementCount: number | null;
+        };
+      })
+    | null;
   capabilities: ProjectState["capabilities"] | null;
   facts: ProjectState["facts"] | null;
   factContext: {
@@ -290,6 +308,39 @@ function compactAdmission(item: ProjectStateAdmission): AdmissionIndexEntry {
   };
 }
 
+function compactCommercial(
+  value: ProjectStateCommercialTarget | undefined
+): ProjectAssistantCommercialTarget {
+  const item = value ?? unavailableCommercialTarget();
+  if (item.sourceState !== "available") {
+    return { sourceState: item.sourceState, reasonCode: item.reasonCode };
+  }
+  return {
+    sourceState: item.sourceState,
+    reasonCode: item.reasonCode,
+    intent: { ...item.intent },
+    engagement: { ...item.engagement },
+    route: { ...item.route },
+    form: { ...item.form },
+    assignment: { ...item.assignment },
+    handoff: {
+      ...item.handoff,
+      reasonCodes: item.handoff.reasonCodes.slice(0, 12),
+    },
+    externalRecords: item.externalRecords.map((entry) => ({
+      kind: entry.kind,
+      stage: entry.stage,
+      recipient: entry.recipient,
+      provenance: entry.provenance,
+      verification: entry.verification,
+      occurredAt: entry.occurredAt,
+      recordedAt: entry.recordedAt,
+      packageVersion: entry.packageVersion,
+    })),
+    blockers: item.blockers.slice(0, 12),
+  };
+}
+
 function compactStudent500(
   item: ProjectStateStudent500,
   projectOrdinal: number
@@ -317,6 +368,7 @@ function compactStudent500(
       ) ?? null,
     sourceAvailability: "available",
     provenanceRevision: item.provenance.revision,
+    commercial: compactCommercial(item.commercial),
   };
 }
 
@@ -472,6 +524,7 @@ export function buildProjectAssistantContext(
           ...(student500BySchool.get(item.applicationId) ?? []),
         ],
         provenanceRevision: item.provenance.revision,
+        commercial: compactCommercial(item.commercial),
       }))
     : null;
   const standaloneAdmissionIndexes: AdmissionIndexEntry[] | null =
@@ -497,7 +550,13 @@ export function buildProjectAssistantContext(
     availability: "available",
     reasonCode: null,
     consistency: state.consistency,
-    project: state.project,
+    project: {
+      ...state.project,
+      serviceScope: {
+        state: state.project.serviceScope.state,
+        engagementCount: state.project.serviceScope.engagements?.length ?? null,
+      },
+    },
     capabilities: state.capabilities,
     facts: state.facts,
     factContext: { state: "unknown", omitted: null },
@@ -603,6 +662,7 @@ export function buildProjectAssistantContext(
     schoolApplications: prioritize(prioritizedSchools, schoolScore).map(
       (item) => ({
         ...item,
+        commercial: undefined,
         package: item.package
           ? {
               packageId: item.package.packageId,
@@ -628,6 +688,7 @@ export function buildProjectAssistantContext(
     student500Applications: prioritize(studentRows, studentScore).map(
       (item) => ({
         ...item,
+        commercial: undefined,
         preparation: {
           ...item.preparation,
           drafts: [...item.preparation.drafts]

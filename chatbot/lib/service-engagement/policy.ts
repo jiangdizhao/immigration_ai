@@ -5,6 +5,10 @@ import {
   canonicalProjectOperationRequest,
   hashProjectOperationRequest,
 } from "@/lib/db/project-foundation-utils";
+import {
+  parseCapabilityFlag,
+  resolveCapabilityEnvironment,
+} from "@/lib/platform/capability-environment";
 
 /**
  * Phase 13 M4-004 — service engagement, immutable agreement versions, signature
@@ -123,6 +127,16 @@ export function isServiceEngagementEnabled(
   value: string | undefined = process.env.PHASE13_SERVICE_ENGAGEMENT_ENABLED
 ) {
   return value?.trim().toLowerCase() === "true";
+}
+
+/** Preparation is separately enabled and cannot enable contractual authority. */
+export function exactTargetEngagementEnabled(
+  env: Record<string, string | undefined> = process.env
+): boolean {
+  return (
+    resolveCapabilityEnvironment(env) !== "production" &&
+    parseCapabilityFlag(env.PHASE15_M4_COMMERCIAL_PREPARATION_ENABLED) === true
+  );
 }
 
 export function isNonGuestServiceAccount(email: string) {
@@ -361,6 +375,8 @@ export type ServiceEngagementOperationAction =
   | "signature_submit"
   | "signature_verify"
   | "lifecycle"
+  | "target_release"
+  | "intent_set"
   | "disclosure_create"
   | "disclosure_revoke";
 
@@ -374,8 +390,18 @@ export type ServiceEngagementOperationRequestInput = {
   lifecycleAction?: ServiceEngagementLifecycleAction;
   expectedProjectRevision?: number;
   expectedEngagementRevision?: number;
+  affectedTargetsSha256?: string;
   serviceMode?: string;
   scopeCodes?: readonly string[];
+  targets?: readonly {
+    targetKind: string;
+    targetId: string;
+    scopeCode: string;
+  }[];
+  targetId?: string;
+  targetKind?: string;
+  serviceIntent?: string;
+  expectedIntentRevision?: number;
   termsSha256?: string;
   customerNoticeVersion?: string;
   termsPayload?: string;
@@ -432,7 +458,61 @@ export function buildServiceEngagementOperationRequest(
     serviceMode: input.serviceMode ?? null,
     termsPayload: input.termsPayload ?? null,
     termsSha256: input.termsSha256 ?? null,
+    ...(input.targets === undefined ? {} : { targets: input.targets }),
+    ...(input.targetId === undefined
+      ? {}
+      : { targetId: input.targetId, targetKind: input.targetKind ?? null }),
+    ...(input.affectedTargetsSha256 === undefined
+      ? {}
+      : { affectedTargetsSha256: input.affectedTargetsSha256 }),
+    ...(input.serviceIntent === undefined
+      ? {}
+      : {
+          serviceIntent: input.serviceIntent,
+          expectedIntentRevision: input.expectedIntentRevision ?? null,
+        }),
   };
+}
+
+/** Preview identity for a contract-level action; the write recomputes it under lock. */
+export function serviceEngagementImpactSha256(input: {
+  projectId: string;
+  engagementId: string;
+  engagementRevision: number;
+  action: "suspend" | "terminate";
+  targets: readonly {
+    targetKind: string;
+    targetId: string;
+    scopeCode: string;
+    status: string;
+    revision: number;
+  }[];
+}) {
+  const targets = [...input.targets].sort((left, right) => {
+    const a = `${left.targetKind}:${left.targetId}`;
+    const b = `${right.targetKind}:${right.targetId}`;
+    return a < b ? -1 : a > b ? 1 : 0;
+  });
+  return hashProjectOperationRequest({ ...input, targets });
+}
+
+/** Stable opaque row identity, scoped to one Project and actual target kind. */
+export function projectServiceIntentId(input: {
+  projectId: string;
+  targetKind: string;
+  targetId: string;
+}): string {
+  const bytes = createHash("sha256")
+    .update(
+      `phase15.service-intent.v1\0${input.projectId.toLowerCase()}\0${input.targetKind}\0${input.targetId.toLowerCase()}`,
+      "utf8"
+    )
+    .digest()
+    .subarray(0, 16);
+  bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x50;
+  bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
+  const value = bytes.toString("hex");
+  return `${value.slice(0, 8)}-${value.slice(8, 12)}-${value.slice(12, 16)}-${value.slice(16, 20)}-${value.slice(20)}`;
 }
 
 export function hashServiceEngagementOperationRequest(
@@ -646,6 +726,13 @@ export type ServiceOperatorAuthorityRequestInput = {
   operatorAssignmentId: string | null;
   operatorAssignmentStatus: ServiceOperatorAssignmentStatus | null;
   operatorEligible: boolean;
+  scopeModel?: "exact_targets_v2";
+  targetSet?: readonly {
+    targetKind: string;
+    targetId: string;
+    scopeCode: string;
+  }[];
+  termsSchemaVersion?: string | null;
 };
 
 export function buildServiceOperatorAuthorityRequest(
@@ -671,6 +758,13 @@ export function buildServiceOperatorAuthorityRequest(
     signerUserId: input.signerUserId,
     termsSha256: input.termsSha256,
     versionNumber: input.versionNumber,
+    ...(input.scopeModel === "exact_targets_v2"
+      ? {
+          scopeModel: input.scopeModel,
+          targetSet: input.targetSet ?? [],
+          termsSchemaVersion: input.termsSchemaVersion ?? null,
+        }
+      : {}),
   };
 }
 

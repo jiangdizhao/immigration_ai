@@ -1,6 +1,7 @@
 import type { ManagedTargetKind } from "@/lib/managed-target/policy";
 import type { ProfessionalReviewValidity } from "@/lib/professional-review/policy";
 import type { ManagedTargetProvider } from "@/lib/professional-review/target-provider";
+import type { SchoolChannelBinding } from "@/lib/school-commercial/binding";
 
 /**
  * M4-007 read-only state ports.
@@ -45,6 +46,9 @@ export type ManagedHandoffEngagementState =
       /** M4-004 `serviceMode`: only `managed` may carry a managed handoff. */
       serviceMode: string | null;
       revision: number;
+      targetReservationId: string | null;
+      targetReservationRevision: number | null;
+      targetReservationStatus: "reserved" | "released" | null;
     }
   | "unavailable";
 
@@ -61,6 +65,7 @@ export type ManagedHandoffSignatureState =
   | {
       status: "verified" | "unverified" | "missing";
       authorityCode: string;
+      signatureEvidenceId?: string | null;
       /** The signing/verification authority policy itself is trusted. */
       authorityTrusted: boolean;
     }
@@ -117,11 +122,42 @@ export type ManagedHandoffPayload = {
   messagingConsentPresent: boolean;
   projectId: string;
   target: { targetId: string; targetKind: ManagedTargetKind };
+  /** Server-resolved M8 package identity, never a caller's authority assertion. */
+  schoolPackage?: {
+    packageVersionId: string;
+    packageVersion: number;
+    manifestSha256: string;
+  };
   /** Active VIP subscription; context only, never readiness evidence. */
   vipEntitlementActive: boolean;
 };
 
+/** An approved, exact school-channel observation; never inferred from target kind. */
+export type ManagedSchoolChannelState =
+  | "unavailable"
+  | { status: "not_ready" }
+  | { status: "unknown" }
+  | {
+      status: "ready";
+      binding: SchoolChannelBinding;
+      policyCode: string;
+      professionalReview: "required" | "not_required";
+      provenance: "synthetic_test" | "production";
+    };
+
 export type ManagedHandoffPorts = {
+  schoolChannel?: {
+    load(input: {
+      actorUserId: string;
+      projectId: string;
+      targetId: string;
+      targetVersion: number;
+      targetSha256: string;
+      packageVersionId: string;
+      packageVersion: number;
+      manifestSha256: string;
+    }): ManagedSchoolChannelState;
+  };
   project: { load(input: { projectId: string }): ManagedHandoffProjectState };
   membership: {
     load(input: {
@@ -133,7 +169,11 @@ export type ManagedHandoffPorts = {
     load(input: { projectId: string }): ManagedHandoffAssignmentState;
   };
   engagement: {
-    load(input: { projectId: string }): ManagedHandoffEngagementState;
+    load(input: {
+      projectId: string;
+      targetId: string;
+      targetKind: ManagedTargetKind;
+    }): ManagedHandoffEngagementState;
   };
   agreement: {
     load(input: {

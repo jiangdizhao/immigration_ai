@@ -51,11 +51,11 @@ import { projectContextRequestPayload } from "@/lib/projects/project-context";
 import { preservePublicAnswer } from "@/lib/public-answer-preservation";
 import { checkIpRateLimit } from "@/lib/ratelimit";
 import { LEGAL_SERVICE_TIMEOUT_MS } from "@/lib/server-http-timeouts";
-import { bindProjectActionSuggestion } from "@/lib/workspace/ai-action-suggestions";
 import type {
   ActiveStepContextV1,
   ActiveStepSelectionV1,
 } from "@/lib/workspace/active-step-context";
+import { bindProjectActionSuggestion } from "@/lib/workspace/ai-action-suggestions";
 import { resolveWorkspaceContext } from "@/lib/workspace/context-resolver";
 import {
   bindCourseResearchResultWithDiagnostics,

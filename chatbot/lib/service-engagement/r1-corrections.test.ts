@@ -705,7 +705,11 @@ test("FIX-03: the agreements write boundary only accepts canonical terms", async
   // The repository consults the gate before any write.
   assert.match(
     repository,
-    /if \(\s*!serviceAgreementTermsWriteMatches\(\{\s*scopeCodes: input\.scopeCodes,/u
+    /const legacyTerms = serviceAgreementTermsWriteMatches\(\{\s*scopeCodes: input\.scopeCodes,/u
+  );
+  assert.match(
+    repository,
+    /await assertExactTermsBinding\(tx, engagement, input\)/u
   );
 });
 

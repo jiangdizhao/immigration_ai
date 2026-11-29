@@ -8,6 +8,10 @@ import {
 } from "./disclosure";
 import { ServiceEngagementError } from "./errors";
 import {
+  canonicalExactAgreementTargets,
+  parseExactTargetAgreementTerms,
+} from "./exact-target-terms";
+import {
   DISCLOSURE_GRANTABLE_RESOURCE_CATEGORIES,
   DISCLOSURE_PURPOSE_CODES,
   DISCLOSURE_REVOCATION_REASON_CODES,
@@ -31,6 +35,7 @@ import {
   SERVICE_ENGAGEMENT_PAGE_MAX,
   SERVICE_ENGAGEMENT_SCOPE_CODES,
   SERVICE_SIGNATURE_DECLARED_TIME_FUTURE_SKEW_MS,
+  serviceEngagementImpactSha256,
 } from "./policy";
 import type { ServiceSignatureEvidenceVerifier } from "./signature";
 
@@ -51,6 +56,7 @@ const createEngagementSchema = z
   .object({
     serviceMode: z.enum(SERVICE_ENGAGEMENT_MODES),
     scopeCodes: z.array(z.enum(SERVICE_ENGAGEMENT_SCOPE_CODES)).min(1).max(2),
+    targets: z.array(z.unknown()).min(1).max(13).optional(),
     expectedProjectRevision: Revision,
     operationId: OperationId,
   })
@@ -110,6 +116,35 @@ const lifecycleSchema = z
   .object({
     action: z.enum(SERVICE_ENGAGEMENT_LIFECYCLE_ACTIONS),
     expectedProjectRevision: Revision,
+    expectedEngagementRevision: Revision.optional(),
+    affectedTargetsSha256: Sha256.optional(),
+    operationId: OperationId,
+  })
+  .strict();
+
+const releaseTargetSchema = z
+  .object({
+    targetKind: z.enum([
+      "managed_school_application",
+      "student_500_visa_application",
+    ]),
+    targetId: UUID,
+    expectedProjectRevision: Revision,
+    expectedEngagementRevision: Revision,
+    operationId: OperationId,
+  })
+  .strict();
+
+const setIntentSchema = z
+  .object({
+    targetKind: z.enum([
+      "managed_school_application",
+      "student_500_visa_application",
+    ]),
+    targetId: UUID,
+    intent: z.enum(["self_service", "managed_requested"]),
+    expectedProjectRevision: Revision,
+    expectedIntentRevision: z.number().int().nonnegative().safe(),
     operationId: OperationId,
   })
   .strict();
@@ -160,11 +195,16 @@ type Dependencies = {
   authenticate: () => Promise<Session | null>;
   enabled?: () => boolean;
   schemaAvailable: () => Promise<boolean>;
+  exactTargetsEnabled?: () => boolean;
+  exactTargetsSchemaAvailable?: () => Promise<boolean>;
   repository: Pick<
     Repository,
     | "createEngagement"
     | "listEngagements"
     | "getEngagement"
+    | "getEngagementForTarget"
+    | "readProjectServiceIntent"
+    | "setProjectServiceIntent"
     | "createAgreementVersion"
     | "issueAgreementVersion"
     | "acceptAgreementVersion"
@@ -173,6 +213,7 @@ type Dependencies = {
     | "loadSignatureVerificationTarget"
     | "recordSignatureVerification"
     | "transitionEngagement"
+    | "releaseEngagementTarget"
     | "createDisclosureGrant"
     | "listDisclosureGrants"
     | "loadDisclosureAccessContext"
@@ -334,6 +375,17 @@ function mapRepositoryError(error: unknown) {
 export function createServiceEngagementHandlers(deps: Dependencies) {
   const now = deps.now ?? (() => new Date());
 
+  async function exactTargetAvailable() {
+    try {
+      return Boolean(
+        deps.exactTargetsEnabled?.() &&
+          (await deps.exactTargetsSchemaAvailable?.())
+      );
+    } catch {
+      return false;
+    }
+  }
+
   async function prepare(
     request: Request,
     action: RateLimitAction
@@ -416,12 +468,26 @@ export function createServiceEngagementHandlers(deps: Dependencies) {
     if (!parsed.ok) {
       return parsed.response;
     }
+    const targets =
+      parsed.value.targets === undefined
+        ? undefined
+        : canonicalExactAgreementTargets(parsed.value.targets);
+    if (parsed.value.targets !== undefined && !targets) {
+      return jsonResponse({ error: "Invalid engagement targets." }, 400);
+    }
+    if (targets && !(await exactTargetAvailable())) {
+      return jsonResponse(
+        { error: "Exact target engagement is unavailable." },
+        503
+      );
+    }
     try {
       const result = await deps.repository.createEngagement({
         actorUserId: prepared.session.userId,
         projectId,
         serviceMode: parsed.value.serviceMode,
         scopeCodes: parsed.value.scopeCodes,
+        ...(targets ? { targets } : {}),
         expectedProjectRevision: parsed.value.expectedProjectRevision,
         operationId: parsed.value.operationId,
         requestHash: hashServiceEngagementOperationRequest({
@@ -429,6 +495,7 @@ export function createServiceEngagementHandlers(deps: Dependencies) {
           projectId,
           serviceMode: parsed.value.serviceMode,
           scopeCodes: parsed.value.scopeCodes,
+          ...(targets ? { targets } : {}),
           expectedProjectRevision: parsed.value.expectedProjectRevision,
         }),
       });
@@ -524,7 +591,14 @@ export function createServiceEngagementHandlers(deps: Dependencies) {
     if (!parsed.ok) {
       return parsed.response;
     }
-    const terms = parseServiceAgreementTerms(parsed.value.terms);
+    const exactTerms = parseExactTargetAgreementTerms(parsed.value.terms);
+    if (exactTerms && !(await exactTargetAvailable())) {
+      return jsonResponse(
+        { error: "Exact target engagement is unavailable." },
+        503
+      );
+    }
+    const terms = parseServiceAgreementTerms(parsed.value.terms) ?? exactTerms;
     if (!terms) {
       return jsonResponse({ error: "Invalid agreement terms." }, 400);
     }
@@ -540,6 +614,7 @@ export function createServiceEngagementHandlers(deps: Dependencies) {
           scopeCodes: terms.scopeCodes,
           serviceMode: terms.serviceMode,
           termsSha256: terms.termsSha256,
+          termsSchemaVersion: terms.schemaVersion,
         },
         engagementId,
         projectId,
@@ -871,6 +946,8 @@ export function createServiceEngagementHandlers(deps: Dependencies) {
         engagementId,
         action: parsed.value.action,
         expectedProjectRevision: parsed.value.expectedProjectRevision,
+        expectedEngagementRevision: parsed.value.expectedEngagementRevision,
+        affectedTargetsSha256: parsed.value.affectedTargetsSha256,
         operationId: parsed.value.operationId,
         requestHash: hashServiceEngagementOperationRequest({
           action: "lifecycle",
@@ -878,9 +955,250 @@ export function createServiceEngagementHandlers(deps: Dependencies) {
           engagementId,
           lifecycleAction: parsed.value.action,
           expectedProjectRevision: parsed.value.expectedProjectRevision,
+          expectedEngagementRevision: parsed.value.expectedEngagementRevision,
+          affectedTargetsSha256: parsed.value.affectedTargetsSha256,
         }),
       });
       return jsonResponse(result);
+    } catch (error) {
+      return mapRepositoryError(error);
+    }
+  };
+
+  const previewLifecycle = async (
+    request: Request,
+    projectId: string,
+    engagementId: string
+  ) => {
+    const prepared = await prepare(request, "engagement_detail");
+    if (!prepared.ok) {
+      return prepared.response;
+    }
+    const action = new URL(request.url).searchParams.get("action");
+    if (
+      !(
+        UUID.safeParse(projectId).success &&
+        UUID.safeParse(engagementId).success
+      ) ||
+      (action !== "suspend" && action !== "terminate")
+    ) {
+      return jsonResponse({ error: "Service engagement not found." }, 404);
+    }
+    try {
+      const result = await deps.repository.getEngagement({
+        actorUserId: prepared.session.userId,
+        projectId,
+        engagementId,
+      });
+      const engagement = result.engagement;
+      if (engagement.scopeModel === "exact_targets_v2") {
+        if (!(await exactTargetAvailable()) || !engagement.targets) {
+          return jsonResponse(
+            { error: "Exact target engagement is unavailable." },
+            503
+          );
+        }
+        const affectedTargetsSha256 = serviceEngagementImpactSha256({
+          projectId,
+          engagementId,
+          engagementRevision: engagement.revision,
+          action,
+          targets: engagement.targets,
+        });
+        return jsonResponse({
+          action,
+          projectRevision: result.projectRevision,
+          engagementRevision: engagement.revision,
+          affectedTargets: engagement.targets.filter(
+            (target) => target.status === "reserved"
+          ),
+          affectedTargetsSha256,
+        });
+      }
+      return jsonResponse({
+        action,
+        projectRevision: result.projectRevision,
+        engagementRevision: engagement.revision,
+        affectedTargets: null,
+        scopeState: "legacy_target_scope_unestablished",
+      });
+    } catch (error) {
+      return mapRepositoryError(error);
+    }
+  };
+
+  const releaseTarget = async (
+    request: Request,
+    projectId: string,
+    engagementId: string
+  ) => {
+    const prepared = await prepare(request, "engagement_lifecycle");
+    if (!prepared.ok) {
+      return prepared.response;
+    }
+    if (
+      !(
+        UUID.safeParse(projectId).success &&
+        UUID.safeParse(engagementId).success
+      )
+    ) {
+      return jsonResponse({ error: "Service engagement not found." }, 404);
+    }
+    const parsed = await parseBody(request, releaseTargetSchema);
+    if (!parsed.ok) {
+      return parsed.response;
+    }
+    try {
+      if (!(await exactTargetAvailable())) {
+        return jsonResponse(
+          { error: "Exact target engagement is unavailable." },
+          503
+        );
+      }
+      const targetId = parsed.value.targetId.toLowerCase();
+      const result = await deps.repository.releaseEngagementTarget({
+        actorUserId: prepared.session.userId,
+        projectId,
+        engagementId,
+        targetId,
+        targetKind: parsed.value.targetKind,
+        expectedProjectRevision: parsed.value.expectedProjectRevision,
+        expectedEngagementRevision: parsed.value.expectedEngagementRevision,
+        operationId: parsed.value.operationId,
+        requestHash: hashServiceEngagementOperationRequest({
+          action: "target_release",
+          projectId,
+          engagementId,
+          targetId,
+          targetKind: parsed.value.targetKind,
+          expectedProjectRevision: parsed.value.expectedProjectRevision,
+          expectedEngagementRevision: parsed.value.expectedEngagementRevision,
+        }),
+      });
+      return jsonResponse(result);
+    } catch (error) {
+      return mapRepositoryError(error);
+    }
+  };
+
+  const engagementForTarget = async (request: Request, projectId: string) => {
+    const prepared = await prepare(request, "engagement_detail");
+    if (!prepared.ok) {
+      return prepared.response;
+    }
+    const url = new URL(request.url);
+    const parsed = z
+      .object({
+        targetKind: z.enum([
+          "managed_school_application",
+          "student_500_visa_application",
+        ]),
+        targetId: UUID,
+      })
+      .strict()
+      .safeParse({
+        targetKind: url.searchParams.get("targetKind"),
+        targetId: url.searchParams.get("targetId"),
+      });
+    if (!UUID.safeParse(projectId).success || !parsed.success) {
+      return jsonResponse({ error: "Service engagement not found." }, 404);
+    }
+    if (!(await exactTargetAvailable())) {
+      return jsonResponse(
+        { error: "Exact target engagement is unavailable." },
+        503
+      );
+    }
+    try {
+      return jsonResponse(
+        await deps.repository.getEngagementForTarget({
+          actorUserId: prepared.session.userId,
+          projectId,
+          targetKind: parsed.data.targetKind,
+          targetId: parsed.data.targetId.toLowerCase(),
+        })
+      );
+    } catch (error) {
+      return mapRepositoryError(error);
+    }
+  };
+
+  const readIntent = async (request: Request, projectId: string) => {
+    const prepared = await prepare(request, "engagement_detail");
+    if (!prepared.ok) {
+      return prepared.response;
+    }
+    const url = new URL(request.url);
+    const parsed = z
+      .object({
+        targetKind: z.enum([
+          "managed_school_application",
+          "student_500_visa_application",
+        ]),
+        targetId: UUID,
+      })
+      .strict()
+      .safeParse({
+        targetKind: url.searchParams.get("targetKind"),
+        targetId: url.searchParams.get("targetId"),
+      });
+    if (!UUID.safeParse(projectId).success || !parsed.success) {
+      return jsonResponse({ error: "Service intent not found." }, 404);
+    }
+    if (!(await exactTargetAvailable())) {
+      return jsonResponse({ error: "Service intent is unavailable." }, 503);
+    }
+    try {
+      return jsonResponse(
+        await deps.repository.readProjectServiceIntent({
+          actorUserId: prepared.session.userId,
+          projectId,
+          targetKind: parsed.data.targetKind,
+          targetId: parsed.data.targetId.toLowerCase(),
+        })
+      );
+    } catch (error) {
+      return mapRepositoryError(error);
+    }
+  };
+
+  const setIntent = async (request: Request, projectId: string) => {
+    const prepared = await prepare(request, "engagement_create");
+    if (!prepared.ok) {
+      return prepared.response;
+    }
+    if (!UUID.safeParse(projectId).success) {
+      return jsonResponse({ error: "Service intent not found." }, 404);
+    }
+    const parsed = await parseBody(request, setIntentSchema);
+    if (!parsed.ok) {
+      return parsed.response;
+    }
+    if (!(await exactTargetAvailable())) {
+      return jsonResponse({ error: "Service intent is unavailable." }, 503);
+    }
+    const targetId = parsed.value.targetId.toLowerCase();
+    try {
+      const result = await deps.repository.setProjectServiceIntent({
+        actorUserId: prepared.session.userId,
+        projectId,
+        targetId,
+        targetKind: parsed.value.targetKind,
+        intent: parsed.value.intent,
+        expectedProjectRevision: parsed.value.expectedProjectRevision,
+        expectedIntentRevision: parsed.value.expectedIntentRevision,
+        operationId: parsed.value.operationId,
+        requestHash: hashServiceEngagementOperationRequest({
+          action: "intent_set",
+          projectId,
+          targetId,
+          targetKind: parsed.value.targetKind,
+          serviceIntent: parsed.value.intent,
+          expectedIntentRevision: parsed.value.expectedIntentRevision,
+          expectedProjectRevision: parsed.value.expectedProjectRevision,
+        }),
+      });
+      return jsonResponse(result, result.replayed ? 200 : 201);
     } catch (error) {
       return mapRepositoryError(error);
     }
@@ -1122,12 +1440,17 @@ export function createServiceEngagementHandlers(deps: Dependencies) {
     createEngagement,
     listEngagements,
     engagementDetail,
+    engagementForTarget,
+    readIntent,
+    setIntent,
     createAgreement,
     issueAgreement,
     acceptAgreement,
     submitSignature,
     verifySignature,
     lifecycle,
+    previewLifecycle,
+    releaseTarget,
     createDisclosure,
     listDisclosures,
     disclosureDetail,

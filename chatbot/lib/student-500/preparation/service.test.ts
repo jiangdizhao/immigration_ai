@@ -1062,7 +1062,7 @@ test("switching between two identical-status records invalidates dependents", as
   const harness = createHarness({
     facts: [],
     schoolApplications: {
-      resolve: (input) =>
+      resolve: (_input) =>
         Promise.resolve({
           applicationStatus: "draft",
           sourceStatus: "unverified_customer_declared",

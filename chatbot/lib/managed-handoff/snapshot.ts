@@ -46,6 +46,9 @@ export type ManagedHandoffEngagementSnapshot =
       scopeCodes: readonly string[];
       serviceMode: string;
       revision: number;
+      targetReservationId: string;
+      targetReservationRevision: number;
+      targetReservationStatus: "reserved";
     }
   | { status: "missing" };
 
@@ -163,6 +166,9 @@ function engagementState(
       scopeCodes: [],
       serviceMode: null,
       status: "missing",
+      targetReservationId: null,
+      targetReservationRevision: null,
+      targetReservationStatus: null,
     };
   }
   return {
@@ -171,6 +177,9 @@ function engagementState(
     scopeCodes: snapshot.engagement.scopeCodes,
     serviceMode: snapshot.engagement.serviceMode,
     status: snapshot.engagement.status === "current" ? "current" : "superseded",
+    targetReservationId: snapshot.engagement.targetReservationId,
+    targetReservationRevision: snapshot.engagement.targetReservationRevision,
+    targetReservationStatus: snapshot.engagement.targetReservationStatus,
   };
 }
 
@@ -207,6 +216,7 @@ function signatureState(
   if (snapshot.signature.status === "unverified") {
     return {
       authorityCode: "unverified_signature_evidence",
+      signatureEvidenceId: snapshot.signature.signatureEvidenceId,
       authorityTrusted: policy.signatureAuthority === "approved",
       status: "unverified",
     };
@@ -217,6 +227,7 @@ function signatureState(
   }
   return {
     authorityCode: "approved_signature_authority",
+    signatureEvidenceId: snapshot.signature.signatureEvidenceId,
     authorityTrusted: true,
     status: "verified",
   };
@@ -289,6 +300,7 @@ export function managedHandoffPortsFromSnapshot(
     targetProvider: ManagedTargetProvider;
     policy: ManagedHandoffSnapshotPolicy;
     now?: () => Date;
+    schoolChannel?: ManagedHandoffPorts["schoolChannel"];
   }
 ): ManagedHandoffPorts {
   const now = options.now ?? (() => new Date(snapshot.loadedAt));
@@ -298,6 +310,7 @@ export function managedHandoffPortsFromSnapshot(
   let projectReads = 0;
   let engagementReads = 0;
   return {
+    schoolChannel: options.schoolChannel,
     agreement: { load: () => agreementState(snapshot) },
     assignment: { load: () => assignmentState(snapshot) },
     confirmation: { load: () => options.policy.confirmation },

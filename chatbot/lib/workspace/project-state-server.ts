@@ -10,9 +10,15 @@ import { projectStaffAssignmentSchemaAvailable } from "@/lib/db/project-staff-as
 import { schoolAdmissionsSchemaAvailable } from "@/lib/db/school-admissions-schema-availability";
 import { schoolApplicationSchemaAvailable } from "@/lib/db/school-application-schema-availability";
 import { serviceEngagementRepository } from "@/lib/db/service-engagement-repository";
-import { serviceEngagementSchemaAvailable } from "@/lib/db/service-engagement-schema-availability";
+import {
+  exactTargetEngagementSchemaAvailable,
+  schoolCommercialAssignmentSchemaAvailable,
+  schoolCommercialRouteSchemaAvailable,
+  serviceEngagementSchemaAvailable,
+} from "@/lib/db/service-engagement-schema-availability";
 import { student500PreparationSchemaAvailable } from "@/lib/db/student-500-preparation-schema-availability";
 import { student500SchemaAvailable } from "@/lib/db/student-500-schema-availability";
+import { submissionAuthorizationSchemaAvailable } from "@/lib/db/submission-authorization-schema-availability";
 import { PROJECT_STATE_FACT_SOURCE_MAX } from "@/lib/project-facts/facts";
 import { projectFactServices } from "@/lib/project-facts/runtime";
 import {
@@ -25,12 +31,17 @@ import {
   schoolApplicationsEnabled,
 } from "@/lib/school-applications/contracts";
 import { schoolApplicationService } from "@/lib/school-applications/runtime";
+import { schoolCommercialAssignmentService } from "@/lib/school-commercial/assignment-runtime";
+import { schoolCommercialRouteService } from "@/lib/school-commercial/runtime";
+import { exactTargetEngagementEnabled } from "@/lib/service-engagement/policy";
 import {
   STUDENT_500_MAX_APPLICATIONS_PER_PROJECT,
   student500ApplicationsEnabled,
 } from "@/lib/student-500/contracts";
 import { student500ProjectStatePreparationService } from "@/lib/student-500/preparation/runtime";
 import { student500Service } from "@/lib/student-500/runtime";
+import { submissionAuthorizationEnabled } from "@/lib/submission-authorization/contracts";
+import { submissionAuthorizationService } from "@/lib/submission-authorization/runtime";
 import { submissionPackagesEnabled } from "@/lib/submission-packages/contracts";
 import {
   buildProjectState,
@@ -39,9 +50,11 @@ import {
   type ProjectState,
   type ProjectStateAdmissionInput,
   type ProjectStateCapability,
+  type ProjectStateCommercialTarget,
   type ProjectStateInput,
   type ProjectStateSchoolApplicationInput,
   type ProjectStateStudent500Input,
+  unavailableCommercialTarget,
 } from "./project-state";
 import { createProjectStateHttpHandler } from "./project-state-http";
 import {
@@ -593,6 +606,479 @@ async function readServiceEngagements(input: {
   }
 }
 
+function commercialSourceFailure(error: unknown): "restricted" | "unavailable" {
+  const code = (error as { code?: unknown } | null)?.code;
+  return [
+    "actor_not_eligible",
+    "project_forbidden",
+    "project_not_found",
+    "not_found",
+  ].includes(String(code))
+    ? "restricted"
+    : "unavailable";
+}
+
+function safeCommercialReason(error: unknown): string {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === "string" && /^[a-z0-9_]{1,64}$/u.test(code)
+    ? code
+    : "commercial_source_unavailable";
+}
+
+function commercialHistoryState(
+  rows: Awaited<
+    ReturnType<
+      typeof serviceEngagementRepository.readTargetCommercialEngagementHistory
+    >
+  >["items"]
+): ProjectStateCommercialTarget["engagement"] {
+  if (rows === null) {
+    return {
+      agreement: null,
+      historyCount: null,
+      lifecycle: null,
+      revision: null,
+      state: "unavailable",
+      targetReservation: null,
+      targetReservationRevision: null,
+    };
+  }
+  const current = rows.find((entry) => entry.reservationStatus === "reserved");
+  const latest = current ?? rows[0];
+  if (!latest) {
+    return {
+      agreement: null,
+      historyCount: 0,
+      lifecycle: null,
+      revision: null,
+      state: "not_recorded",
+      targetReservation: null,
+      targetReservationRevision: null,
+    };
+  }
+  const agreement = latest.agreementAccepted
+    ? "accepted"
+    : latest.agreementStatus === "issued"
+      ? "issued_unaccepted"
+      : latest.agreementStatus === null || latest.agreementStatus === "draft"
+        ? "not_issued"
+        : "unknown";
+  return {
+    agreement,
+    historyCount: rows.length,
+    lifecycle: latest.engagementStatus,
+    revision: latest.engagementRevision,
+    state: current ? "current" : "historical",
+    targetReservation: latest.reservationStatus,
+    targetReservationRevision: latest.reservationRevision,
+  };
+}
+
+function nextPartyForAction(
+  action: string | null
+): ProjectStateCommercialTarget["handoff"]["nextParty"] {
+  switch (action) {
+    case "authorize_self_service":
+    case "authorize_managed_service":
+    case "build_package":
+    case "confirm_package":
+    case "rebuild_package":
+    case "record_external_action":
+    case "request_handoff":
+      return "customer";
+    case "await_handoff":
+    case "await_professional_submission":
+      return "professional";
+    default:
+      return "unknown";
+  }
+}
+
+function commercialFromSubmissionView(
+  view: Awaited<ReturnType<typeof submissionAuthorizationService.get>>
+): Pick<ProjectStateCommercialTarget, "handoff" | "externalRecords"> {
+  const handoff = view.handoff;
+  const validity = view.authorization?.validity.status;
+  return {
+    handoff: {
+      authorization:
+        validity === "effective"
+          ? "effective"
+          : view.authorization
+            ? validity === "unknown"
+              ? "unknown"
+              : "ineffective"
+            : view.package.status === "unknown"
+              ? "unknown"
+              : "not_recorded",
+      lifecycle: handoff?.status ?? null,
+      nextAction: view.nextAction,
+      nextParty: nextPartyForAction(view.nextAction),
+      packageVersion:
+        view.authorization?.packageVersion ?? view.currentPackageVersion,
+      targetVersion: view.authorization?.targetVersion ?? null,
+      reasonCodes: [
+        ...view.package.reasonCodes,
+        ...view.handoffEligibility.reasonCodes,
+      ].slice(0, 12),
+    },
+    externalRecords: view.externalRecords.map((entry) => ({
+      kind: entry.kind,
+      stage: entry.schoolStage,
+      recipient: entry.schoolRecipientKind,
+      provenance: entry.provenance,
+      verification: entry.verification,
+      occurredAt: entry.occurredAt,
+      recordedAt: entry.recordedAt,
+      packageVersion: entry.packageVersion,
+    })),
+  };
+}
+
+async function readProjectCommercialTargets(input: {
+  actorUserId: string;
+  actorType: "guest" | "regular";
+  projectId: string;
+  projectStatus: "active" | "closed";
+  schools: readonly ProjectStateSchoolApplicationInput[] | null;
+  students: readonly ProjectStateStudent500Input[] | null;
+}): Promise<Map<string, ProjectStateCommercialTarget>> {
+  const targetRows = [
+    ...(input.schools ?? []).map((row) => ({
+      id: row.applicationId,
+      revision: row.revision,
+      kind: "managed_school_application" as const,
+    })),
+    ...(input.students ?? []).map((row) => ({
+      id: row.applicationId,
+      revision: row.revision,
+      kind: "student_500_visa_application" as const,
+    })),
+  ];
+  const result = new Map<string, ProjectStateCommercialTarget>();
+  const key = (kind: string, id: string) => `${kind}:${id}`;
+  const setAll = (status: ProjectStateCommercialTarget) => {
+    for (const target of targetRows) {
+      result.set(key(target.kind, target.id), status);
+    }
+  };
+  if (targetRows.length === 0) {
+    return result;
+  }
+  if (input.actorType === "guest") {
+    setAll(
+      unavailableCommercialTarget("restricted", "registered_customer_required")
+    );
+    return result;
+  }
+  if (!exactTargetEngagementEnabled()) {
+    setAll(
+      unavailableCommercialTarget(
+        "disabled",
+        "exact_target_engagement_disabled"
+      )
+    );
+    return result;
+  }
+  let engagementSchema = false;
+  let exactSchema = false;
+  let routeSchema = false;
+  let assignmentSchema = false;
+  let handoffSchema = false;
+  try {
+    [
+      engagementSchema,
+      exactSchema,
+      routeSchema,
+      assignmentSchema,
+      handoffSchema,
+    ] = await Promise.all([
+      serviceEngagementSchemaAvailable(),
+      exactTargetEngagementSchemaAvailable(),
+      schoolCommercialRouteSchemaAvailable(),
+      schoolCommercialAssignmentSchemaAvailable(),
+      submissionAuthorizationEnabled()
+        ? submissionAuthorizationSchemaAvailable()
+        : Promise.resolve(false),
+    ]);
+  } catch {
+    setAll(
+      unavailableCommercialTarget(
+        "unavailable",
+        "commercial_schema_probe_failed"
+      )
+    );
+    return result;
+  }
+  if (!engagementSchema || !exactSchema) {
+    setAll(
+      unavailableCommercialTarget(
+        "unavailable",
+        "exact_target_schema_unavailable"
+      )
+    );
+    return result;
+  }
+  await mapWithConcurrency({
+    concurrency: PROJECT_STATE_MAX_CONCURRENT_DETAIL_READS,
+    items: targetRows,
+    mapper: async (target) => {
+      const sourceInput = {
+        actorUserId: input.actorUserId,
+        projectId: input.projectId,
+        targetId: target.id,
+        targetKind: target.kind,
+      } as const;
+      let intent: Awaited<
+        ReturnType<
+          typeof serviceEngagementRepository.readProjectServiceIntentForState
+        >
+      >;
+      let history: Awaited<
+        ReturnType<
+          typeof serviceEngagementRepository.readTargetCommercialEngagementHistory
+        >
+      >;
+      try {
+        [intent, history] = await Promise.all([
+          serviceEngagementRepository.readProjectServiceIntentForState(
+            sourceInput
+          ),
+          serviceEngagementRepository.readTargetCommercialEngagementHistory(
+            sourceInput
+          ),
+        ]);
+      } catch (error) {
+        result.set(
+          key(target.kind, target.id),
+          unavailableCommercialTarget(
+            commercialSourceFailure(error),
+            safeCommercialReason(error)
+          )
+        );
+        return;
+      }
+      if (history.hasMore || history.items === null) {
+        result.set(
+          key(target.kind, target.id),
+          unavailableCommercialTarget(
+            "unavailable",
+            "engagement_history_exceeds_bound"
+          )
+        );
+        return;
+      }
+      const engagement = commercialHistoryState(history.items);
+      let route: ProjectStateCommercialTarget["route"] =
+        target.kind === "student_500_visa_application"
+          ? {
+              mode: null,
+              reasonCode: null,
+              revision: null,
+              state: "not_applicable",
+            }
+          : {
+              mode: null,
+              reasonCode: "school_route_source_unavailable",
+              revision: null,
+              state: "unavailable",
+            };
+      let form: ProjectStateCommercialTarget["form"] =
+        target.kind === "student_500_visa_application"
+          ? {
+              applicability: "not_applicable",
+              availability: "not_applicable",
+              version: null,
+            }
+          : {
+              applicability: "unknown",
+              availability: "unknown",
+              version: null,
+            };
+      if (target.kind === "managed_school_application" && routeSchema) {
+        try {
+          const view = await schoolCommercialRouteService.read(
+            input.actorUserId,
+            input.projectId,
+            target.id
+          );
+          route = view
+            ? {
+                mode: view.mode,
+                revision: view.revision,
+                reasonCode: view.sourceReason,
+                state:
+                  view.sourceValidity === "current"
+                    ? "current"
+                    : view.sourceValidity,
+              }
+            : {
+                mode: null,
+                reasonCode: null,
+                revision: null,
+                state: "not_recorded",
+              };
+          form = view
+            ? {
+                applicability: view.formApplicability,
+                availability: view.formAvailability,
+                version: view.formVersion,
+              }
+            : {
+                applicability: "unknown",
+                availability: "unknown",
+                version: null,
+              };
+        } catch {
+          route = {
+            mode: null,
+            reasonCode: "school_route_read_failed",
+            revision: null,
+            state: "unavailable",
+          };
+          form = {
+            applicability: "unavailable",
+            availability: "unavailable",
+            version: null,
+          };
+        }
+      }
+      let assignment: ProjectStateCommercialTarget["assignment"] = {
+        purpose: null,
+        revision: null,
+        state:
+          target.kind === "student_500_visa_application"
+            ? "not_recorded"
+            : "unavailable",
+      };
+      if (target.kind === "managed_school_application" && assignmentSchema) {
+        try {
+          const list = await schoolCommercialAssignmentService.listForTarget({
+            actorUserId: input.actorUserId,
+            projectId: input.projectId,
+            schoolApplicationId: target.id,
+          });
+          if (list.hasMore) {
+            assignment = {
+              purpose: null,
+              revision: null,
+              state: "unavailable",
+            };
+          } else {
+            const latest = list.items[0];
+            assignment = latest
+              ? {
+                  purpose: latest.purpose,
+                  revision: latest.revision,
+                  state:
+                    latest.sourceValidity === "stale"
+                      ? "stale"
+                      : latest.sourceValidity === "unavailable"
+                        ? "unavailable"
+                        : latest.status,
+                }
+              : { purpose: null, revision: null, state: "not_recorded" };
+          }
+        } catch {
+          assignment = { purpose: null, revision: null, state: "unavailable" };
+        }
+      }
+      let handoff: ProjectStateCommercialTarget["handoff"] = {
+        authorization: "unavailable",
+        lifecycle: null,
+        nextAction: null,
+        nextParty: "unknown",
+        targetVersion: null,
+        packageVersion: null,
+        reasonCodes: [
+          submissionAuthorizationEnabled()
+            ? "submission_authorization_schema_unavailable"
+            : "submission_authorization_disabled",
+        ],
+      };
+      let externalRecords: ProjectStateCommercialTarget["externalRecords"] = [];
+      if (handoffSchema) {
+        try {
+          const view = await submissionAuthorizationService.get({
+            actorUserId: input.actorUserId,
+            projectId: input.projectId,
+            targetId: target.id,
+            targetKind: target.kind,
+          });
+          if (
+            view.handoffs.length > view.limits.maxHandoffsPerTarget ||
+            view.externalRecords.length >
+              view.limits.maxExternalRecordsPerTarget ||
+            view.authorizations.length > view.limits.maxAuthorizationsPerTarget
+          ) {
+            throw new Error("submission_history_exceeds_bound");
+          }
+          const reduced = commercialFromSubmissionView(view);
+          handoff = reduced.handoff;
+          externalRecords = reduced.externalRecords;
+        } catch (error) {
+          handoff = {
+            authorization: "unavailable",
+            lifecycle: null,
+            nextAction: null,
+            nextParty: "unknown",
+            targetVersion: null,
+            packageVersion: null,
+            reasonCodes: [safeCommercialReason(error)],
+          };
+        }
+      }
+      const blockers = [
+        ...(route.state === "stale" || route.state === "unavailable"
+          ? [
+              route.reasonCode ??
+                (route.state === "stale"
+                  ? "school_route_stale"
+                  : "school_route_unavailable"),
+            ]
+          : []),
+        ...(form.applicability === "unknown" ||
+        form.availability === "unavailable"
+          ? ["form_applicability_or_bytes_unavailable"]
+          : []),
+        ...(handoff.authorization === "ineffective" ||
+        handoff.authorization === "unknown" ||
+        handoff.authorization === "unavailable"
+          ? handoff.reasonCodes
+          : []),
+      ].slice(0, 12);
+      result.set(key(target.kind, target.id), {
+        assignment,
+        blockers,
+        engagement,
+        externalRecords,
+        form,
+        handoff,
+        intent: {
+          revision: intent.revision,
+          source:
+            intent.source === "target_intent" ||
+            intent.source === "admission_case"
+              ? intent.source
+              : null,
+          state: intent.state === "recorded" ? "recorded" : "not_recorded",
+          value:
+            intent.state === "recorded" &&
+            (intent.intent === "self_service" ||
+              intent.intent === "managed_requested")
+              ? intent.intent
+              : null,
+        },
+        reasonCode: null,
+        route,
+        sourceRevision: target.revision,
+        sourceState: "available",
+      });
+    },
+  });
+  return result;
+}
+
 export async function loadProjectStateForActor(input: {
   actorUserId: string;
   actorType: "guest" | "regular";
@@ -623,6 +1109,30 @@ export async function loadProjectStateForActor(input: {
     readProjectFacts(sourceInput),
     readServiceEngagements(sourceInput),
   ]);
+  const commercialStates = await readProjectCommercialTargets({
+    actorType: input.actorType,
+    actorUserId: input.actorUserId,
+    projectId: input.projectId,
+    projectStatus: project.status,
+    schools: school.rows,
+    students: student500.rows,
+  });
+  const commercialSchools =
+    school.rows?.map((row) => ({
+      ...row,
+      commercial:
+        commercialStates.get(
+          `managed_school_application:${row.applicationId}`
+        ) ?? unavailableCommercialTarget(),
+    })) ?? null;
+  const commercialStudents =
+    student500.rows?.map((row) => ({
+      ...row,
+      commercial:
+        commercialStates.get(
+          `student_500_visa_application:${row.applicationId}`
+        ) ?? unavailableCommercialTarget(),
+    })) ?? null;
   const preparations = await readStudent500Preparations({
     ...sourceInput,
     applications: student500.rows,
@@ -659,9 +1169,9 @@ export async function loadProjectStateForActor(input: {
         facts: facts.facts,
         generatedAt: new Date().toISOString(),
         project,
-        schoolApplications: school.rows,
+        schoolApplications: commercialSchools,
         serviceEngagements: serviceScope.rows,
-        student500Applications: student500.rows,
+        student500Applications: commercialStudents,
         student500PreparationCapability: preparationCapabilityState(
           preparations.capability.state
         ),

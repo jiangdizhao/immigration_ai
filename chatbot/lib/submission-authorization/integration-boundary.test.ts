@@ -9,8 +9,8 @@ import { test } from "node:test";
  * M8.2 is an extension of M8.1 and M4, not a parallel system. Two directions are
  * checked, and both are regression guards rather than style preferences:
  *
- *   1. no M4/M5/M6/M7/M8.1 serving module may import M8.2, so authorizations can
- *      never leak into an answer, package, review or readiness path;
+ *   1. no M4/M5/M6/M7/M8.1 serving module may import M8.2, except the explicitly
+ *      approved M4 Project State read adapter that projects a bounded status view;
  *   2. M8.2 may only reach M4/M8.1 through the documented seams - the M8.1 package
  *      service, the M4-007 evaluator/read model, the M4-006 authority ports and the
  *      managed-target policy. Re-implementing engagement, payment, signature,
@@ -61,15 +61,28 @@ test("no M4-M8.1 serving logic imports M8.2", () => {
   const violations: string[] = [];
   for (const file of filesUnder(resolve(ROOT, "lib"))) {
     const path = relative(ROOT, file);
-    // The M8.2 module and its client workspace surface are the only lib entries that
-    // may name it.
+    // M8.2 remains isolated except for its explicitly authorized, read-only M4
+    // Project State projection. That consumer has a separate display-safe packet
+    // contract and cannot perform M8.2 writes.
     if (path.includes("submission-authorization")) {
       continue;
     }
     for (const specifier of importsOf(file)) {
+      const exactTransactionAdapter =
+        path === "lib/school-commercial/transaction-binding.ts" &&
+        specifier === "@/lib/submission-authorization/contracts";
+      const projectStateReadAdapter =
+        path === "lib/workspace/project-state-server.ts" &&
+        [
+          "@/lib/db/submission-authorization-schema-availability",
+          "@/lib/submission-authorization/contracts",
+          "@/lib/submission-authorization/runtime",
+        ].includes(specifier);
       if (
-        specifier.includes("submission-authorization") ||
-        specifier.includes("submissionAuthorization")
+        (specifier.includes("submission-authorization") ||
+          specifier.includes("submissionAuthorization")) &&
+        !exactTransactionAdapter &&
+        !projectStateReadAdapter
       ) {
         violations.push(`${path} -> ${specifier}`);
       }
@@ -135,6 +148,17 @@ test("M8.2 reaches M4 and M8.1 only through the documented seams", () => {
     "server-only",
     "zod",
   ];
+  // Phase 15 M4 binds school-only authorizations at the existing M8 durable
+  // transaction. Keep each dependency scoped to its specific consumer.
+  const schoolSeams: Record<string, readonly string[]> = {
+    "ports.ts": ["@/lib/school-commercial/binding"],
+    "service.ts": ["@/lib/school-commercial/binding"],
+    "postgres-repository.ts": [
+      "@/lib/db/schema",
+      "@/lib/school-commercial/binding",
+      "@/lib/school-commercial/transaction-binding",
+    ],
+  };
   const violations: string[] = [];
   for (const entry of readdirSync(MODULE_DIR)) {
     if (!/\.ts$/u.test(entry) || /\.test\.ts$/u.test(entry)) {
@@ -145,7 +169,10 @@ test("M8.2 reaches M4 and M8.1 only through the documented seams", () => {
       if (specifier.startsWith(".") || specifier.startsWith("node:")) {
         continue;
       }
-      if (!allowed.includes(specifier)) {
+      if (
+        !allowed.includes(specifier) &&
+        !schoolSeams[entry]?.includes(specifier)
+      ) {
         violations.push(`${entry} -> ${specifier}`);
       }
     }

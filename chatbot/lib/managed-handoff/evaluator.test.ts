@@ -3,6 +3,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { unavailableManagedTargetProvider } from "@/lib/professional-review/target-provider";
+import { schoolChannelAuthorizationDigest } from "@/lib/school-commercial/binding";
+import { syntheticSchoolBinding } from "@/lib/school-commercial/synthetic-binding.test-helper";
 import { evaluateManagedHandoffReadiness } from "./evaluator";
 import {
   isManagedHandoffEnabled,
@@ -52,6 +54,11 @@ function payload(
     messagingConsentPresent: false,
     projectId: PROJECT,
     target: { targetId: TARGET_ID, targetKind: "managed_school_application" },
+    schoolPackage: {
+      packageVersionId: "90000000-0000-4000-8000-000000000012",
+      packageVersion: 1,
+      manifestSha256: HASH,
+    },
     vipEntitlementActive: false,
     ...overrides,
   };
@@ -82,6 +89,137 @@ function assertUnknown(result: ManagedHandoffResult, code: string) {
     JSON.stringify(result.reasonCodes)
   );
 }
+
+test("school channel must bind the target, and only explicit policy can waive a professional review", async () => {
+  const original = createSyntheticManagedHandoffPorts(
+    fixture({ assignment: "missing", reviewMode: "missing" })
+  );
+  const absent = await evaluateManagedHandoffReadiness(payload(), {
+    ...original,
+    schoolChannel: undefined,
+  });
+  assert.ok(absent.reasonCodes.includes("school_channel_unavailable"));
+  assert.ok(absent.reasonCodes.includes("lawyer_assignment_missing"));
+  const approvedBinding = {
+    ...syntheticSchoolBinding(
+      {
+        projectId: PROJECT,
+        targetId: TARGET_ID,
+        targetVersion: 3,
+        targetSha256: HASH,
+        packageVersionId: "90000000-0000-4000-8000-000000000012",
+        packageVersion: 1,
+        manifestSha256: HASH,
+      },
+      { policyCode: "synthetic-school-only" }
+    ),
+    engagementId: "33333333-3333-4333-8333-333333333333",
+    engagementRevision: 4,
+    agreementVersionId: "22222222-2222-4222-8222-222222222222",
+    disclosureId: "88888888-8888-4888-8888-888888888888",
+    paymentConditionId: "44444444-4444-4444-8444-444444444444",
+    professionalReview: "not_required" as const,
+  };
+  const approved = await evaluateManagedHandoffReadiness(payload(), {
+    ...original,
+    schoolChannel: {
+      load: () => ({
+        status: "ready",
+        binding: approvedBinding,
+        policyCode: "synthetic-school-only",
+        professionalReview: "not_required",
+        provenance: "synthetic_test",
+      }),
+    },
+  });
+  assert.equal(approved.status, "READY", JSON.stringify(approved.reasonCodes));
+  assert.equal(
+    approved.checkedRevisions.schoolChannel,
+    `synthetic-school-only:${schoolChannelAuthorizationDigest(approvedBinding)}`
+  );
+  assert.equal(approved.evidenceProvenance, "synthetic_test");
+  const afterSiblingRelease = await evaluateManagedHandoffReadiness(payload(), {
+    ...original,
+    schoolChannel: {
+      load: () => ({
+        status: "ready",
+        binding: { ...approvedBinding, engagementRevision: 3 },
+        policyCode: "synthetic-school-only",
+        professionalReview: "not_required",
+        provenance: "synthetic_test",
+      }),
+    },
+  });
+  assert.equal(afterSiblingRelease.status, "READY");
+  const wrong = await evaluateManagedHandoffReadiness(payload(), {
+    ...original,
+    schoolChannel: {
+      load: () => ({
+        status: "ready",
+        binding: { ...approvedBinding, targetId: "different-school" },
+        policyCode: "synthetic-school-only",
+        professionalReview: "not_required",
+        provenance: "synthetic_test",
+      }),
+    },
+  });
+  assertBlocked(wrong, "school_channel_identity_mismatch");
+  for (const binding of [
+    {
+      ...approvedBinding,
+      engagementId: "90000000-0000-4000-8000-000000000099",
+    },
+    {
+      ...approvedBinding,
+      targetReservationId: "90000000-0000-4000-8000-000000000099",
+    },
+    { ...approvedBinding, agreementTermsSha256: "d".repeat(64) },
+    {
+      ...approvedBinding,
+      disclosureId: "90000000-0000-4000-8000-000000000099",
+    },
+    {
+      ...approvedBinding,
+      paymentConditionId: "90000000-0000-4000-8000-000000000099",
+    },
+    {
+      ...approvedBinding,
+      signatureEvidenceId: "90000000-0000-4000-8000-000000000099",
+    },
+  ]) {
+    const mismatched = await evaluateManagedHandoffReadiness(payload(), {
+      ...original,
+      schoolChannel: {
+        load: () => ({
+          status: "ready",
+          binding,
+          policyCode: "synthetic-school-only",
+          professionalReview: "not_required",
+          provenance: "synthetic_test",
+        }),
+      },
+    });
+    assertBlocked(mismatched, "school_channel_identity_mismatch");
+  }
+  const visaFixture = fixture({
+    targetKind: "student_500_visa_application",
+    assignment: "missing",
+    reviewMode: "missing",
+  });
+  const visa = await evaluateManagedHandoffReadiness(
+    payload({
+      target: {
+        targetId: TARGET_ID,
+        targetKind: "student_500_visa_application",
+      },
+    }),
+    {
+      ...createSyntheticManagedHandoffPorts(visaFixture),
+      schoolChannel: { load: () => "unavailable" },
+    }
+  );
+  assertBlocked(visa, "lawyer_assignment_missing");
+});
 
 test("SYS-16: a fully synthetic trustworthy path is READY and marked test-only", async () => {
   const result = await run();
@@ -125,7 +263,7 @@ test("SYS-16: a fully synthetic trustworthy path is READY and marked test-only",
   for (const ref of result.evidenceRefs) {
     assert.match(
       ref,
-      /^(target|engagement|agreement|payment-condition|payment-evidence|professional-review):/u
+      /^(target|engagement|agreement|payment-condition|payment-evidence|professional-review|school-channel):/u
     );
   }
   // Deterministic: the same state yields the same revalidation token.

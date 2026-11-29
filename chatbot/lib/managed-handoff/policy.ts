@@ -67,6 +67,10 @@ export const MANAGED_HANDOFF_REASON_CODES = [
   "customer_confirmation_missing",
   "customer_confirmation_policy_unknown",
   "concurrent_revision_change",
+  "school_channel_unavailable",
+  "school_channel_not_ready",
+  "school_channel_unknown",
+  "school_channel_identity_mismatch",
 ] as const;
 export type ManagedHandoffReasonCode =
   (typeof MANAGED_HANDOFF_REASON_CODES)[number];
@@ -121,6 +125,7 @@ export type ManagedHandoffEvidenceProvenance =
  * one; otherwise the row identity is reported and never a fabricated number.
  */
 export type ManagedHandoffCheckedRevisions = {
+  schoolChannel?: string | null;
   project: number | null;
   membership: string | null;
   assignment: string | null;

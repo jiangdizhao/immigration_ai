@@ -1,3 +1,83 @@
+<!-- BEGIN PHASE15_M4_OWNER_ACCEPTED_REDUCED_SCOPE_2026_11_29 -->
+## Current milestone — M4 owner-accepted with reduced scope and limitations (2026-11-29)
+
+**Status:** `PHASE15_M4_OWNER_ACCEPTED_WITH_REDUCED_SCOPE_AND_LIMITATIONS / T3_FROZEN_PASS / B3_PASS / C2_PASS / C3_PASS / C4_PASS / C5_GRANTS_PASS_WITH_LIMITATIONS / REDUCED_T4_MINIMUM_LIFECYCLE_OWNER_ACCEPTED / EXTENDED_T4_NOT_ACCEPTED / T7_NOT_ACCEPTED / T2T6_NOT_ACCEPTED / M5_NOT_STARTED / LIVE_PRODUCTION_NO_GO`.
+
+The owner accepts M4 within the reduced scope; the independent reviewer accepts the reduced T4 lifecycle and fresh-process PostgreSQL readback. The retained synthetic state was reused: Project revision 18, School A revision 2, School B revision 1, M8 package version 1 and two finalized confirmations. Readback verified one authorization, one accepted internal handoff with two events, two synthetic first-tier observations and two separate synthetic School observations. All four observations are `staff_attested` / `unverified`; no actual partner or School transmission or receipt is established. School A route is stale and its authorization ineffective after representation revocation; School B remains current and has no external records. Essential authorization negatives matched their expected domain outcomes.
+
+This acceptance does not mark the extended T4 matrix, T7 or T2/T6 as PASS. Cross-customer authorization coverage remains limited. The latest Build was not run. TypeScript retains 44 baseline diagnostics. Prior patch continuity could not be independently established: the original 171-path artifact was unavailable, though a reconstruction matched its recorded SHA-256. The prepared owner inventory contains 139 paths and excludes the 32 formatting-only historical migration snapshots, which were structurally equal to committed HEAD. See the current handoff for the exact inventory path, evidence and limitations.
+
+M5 is **not deferred**. After M4 commit and remote verification, begin the Domestic Staff Copilot using existing M1–M4 infrastructure and one consolidated, product-focused implementation and acceptance strategy. M5 remains `NOT_STARTED`. `LIVE_PRODUCTION_NO_GO` remains unchanged.
+<!-- END PHASE15_M4_OWNER_ACCEPTED_REDUCED_SCOPE_2026_11_29 -->
+
+<!-- BEGIN PHASE15_M4_REDUCED_SCOPE_ACCEPTANCE_STOP_2026_11_29 -->
+## Historical checkpoint — Reduced M4 PostgreSQL acceptance stopped before continuation (2026-11-29)
+
+**Status:** `T3_FROZEN_PASS / B3_PASS / C2_PASS / C3_PASS / C4_PASS / C5_GRANTS_PASS_WITH_LIMITATIONS / REDUCED_T4_PARTIAL_STOPPED / T7_PENDING / T2T6_PENDING / M4_NOT_ACCEPTED / M5_NOT_STARTED / LIVE_PRODUCTION_NO_GO`. The owner approved reduced-scope acceptance and two exact lab-only ACL operations. The first runner attempt left a verified synthetic prefix; the resume check established `READY`, but the actual continuation stopped before the Runner connected with `bootstrap_identity_or_isolation_mismatch`. Read-only follow-up found the pinned identity and no remaining sessions, but did not establish which guard field differed at the failure time. No retry was made.
+
+This does not accept reduced T4 or the original full M4 scope. The active Project remains at revision 18 with School A revision 2 and School B revision 1; there are zero authorizations, handoffs or external records. T7/T2-T6 are not run. M5 must be commissioned immediately after M4 closeout; it is not deferred, but remains not started. `LIVE_PRODUCTION_NO_GO` remains.
+
+See [current handoff](./CURRENT_HANDOFF.md) and `phase15_m4_owner_approved_reduced_scope_report.md` for exact evidence and stop reason. No new database continuation is authorized by this record.
+<!-- END PHASE15_M4_REDUCED_SCOPE_ACCEPTANCE_STOP_2026_11_29 -->
+
+<!-- BEGIN PHASE15_M4_STAGE_B_SETUP_STOP_2026_11_29 -->
+## Current milestone — Stage B provisioning stopped before migrations (2026-11-29)
+
+**Status:** `T3_FROZEN_PASS / STAGE_B_B1_PROVISIONED_B2_BLOCKED / T4_T7_T2T6_NOT_RUN / PHASE15_M4_NOT_ACCEPTED / PHASE15_M5_NOT_STARTED / LIVE_PRODUCTION_NO_GO`. B0 passed; the new PG17.12 cluster identity `7713271070106139274` was observed, pinned and verified. The first guarded B2 role/database command failed at SQL parsing because a psql variable appeared inside a dollar-quoted `DO` body. With `ON_ERROR_STOP`, no role/database DDL followed. No migration or business fixture write occurred. Preserve the running partial cluster and stop; no retry or cleanup.
+<!-- END PHASE15_M4_STAGE_B_SETUP_STOP_2026_11_29 -->
+
+<!-- BEGIN PHASE15_M4_T3_FREEZE_RESUMED_PASS_2026_11_28 -->
+## Current milestone — T3 freeze passed; separate-lab acceptance pending (2026-11-28)
+
+**Status:** `T3_FROZEN_PASS / PHASE15_M4_T4_T7_T2T6_NOT_RUN / PHASE15_M4_NOT_ACCEPTED / PHASE15_M5_NOT_STARTED / LIVE_PRODUCTION_NO_GO`. The corrected Stage A guard matched all 57 installed migrations to journal timestamps and SQL hashes; the retained T3 state was read and archived; direct T3 runner DML was revoked and independently verified absent. No T4/T7/T2-T6 test ran because the authoritative separate-lab acceptance contract and exact lab identity are unavailable in the current checkout/attachments. Do not create or connect to a guessed target.
+<!-- END PHASE15_M4_T3_FREEZE_RESUMED_PASS_2026_11_28 -->
+
+<!-- BEGIN PHASE15_M4_T3_FREEZE_BLOCKED_2026_11_28 -->
+## Current milestone — Phase 15 M4 acceptance blocked at T3 ledger guard (2026-11-28)
+
+**Status:** `T3_FREEZE_BLOCKED / PHASE15_M4_T4_T7_T2T6_NOT_RUN / PHASE15_M4_NOT_ACCEPTED / PHASE15_M5_NOT_STARTED / LIVE_PRODUCTION_NO_GO`. A read-only connection verified the exact T3 database, runner role, private socket, port, and cluster system identifier. The migration-ledger preflight then failed because `drizzle.__drizzle_migrations` has no `"when"` column under the supplied query. No archive, ACL change, acceptance-lab setup, migration, or business write followed. Do not infer `T3_FROZEN_PASS` or acceptance from the identity check or owner-supplied T3 run evidence. Stop pending a separately reviewed ledger-guard correction and a fresh complete Stage A.
+<!-- END PHASE15_M4_T3_FREEZE_BLOCKED_2026_11_28 -->
+
+<!-- BEGIN PHASE15_M4_FINAL_BOUNDED_COMPLETION_2026_11_28 -->
+## Current milestone — Phase 15 M4 final bounded completion remains partial (2026-11-28)
+
+**Status:** `PHASE15_M4_COMPLETION_PASS_PARTIAL_PENDING_REVIEW / PHASE15_M4_NOT_ACCEPTED / PHASE15_M5_NOT_STARTED / LIVE_PRODUCTION_NO_GO`. The registry and staff handoff interfaces are implemented with fail-closed authority, plus a guarded separate-process T8 readback in runner source. Focused synthetic/offline tests pass as recorded in the completion report. No authenticated browser or PostgreSQL run occurred.
+
+The guarded PostgreSQL runner is still not complete for full T1–T8: persisted direct T3 and first-tier T4, full T7 expected-outcome negative matrix, surviving sibling target transactional validator, conflicting transaction/stale binding race, and persisted provenance assertions remain open. The child-process T8 extension is prepared, not executed. This remains a material M4 implementation blocker. No migration 0055 or database writes were performed. Await independent review and owner acceptance; do not start M5.
+<!-- END PHASE15_M4_FINAL_BOUNDED_COMPLETION_2026_11_28 -->
+
+<!-- BEGIN PHASE15_M4_ROUND3_REVIEW_2026_11_28 -->
+## Current milestone — Phase 15 M4 Round 3 partial implementation pending review (2026-11-28)
+
+**Status:** `PHASE15_M4_ROUND3_PARTIAL_IMPLEMENTATION_PENDING_INDEPENDENT_REVIEW / PHASE15_M4_NOT_ACCEPTED / PHASE15_M5_NOT_STARTED / LIVE_PRODUCTION_NO_GO`. Base `ad92bbe0456b070c8533371b9d0cd9ceb1c6fd60`; implementation is uncommitted.
+
+Round 3 corrects migration 0055's route-event predicate and stable constraint names, preserves sibling target authorization across an unrelated release, checks exact Student 500 owner/target authorization before private readiness reads, and adds bounded per-target commercial status to Project State, all three Project Assistant input modes and the customer/internal workspace. The new assistant fields omit contract, signature, staff, form and evidence identifiers; the UI keeps DIY preparation available and separates internal handoff from external recipient-stage observations.
+
+**Verified offline:** M4-scoped Biome 89 files; focused target authorization, Project Assistant and M8 boundary tests 4/4 files; Student 500 snapshot authorization/snapshot tests 2/2 files; Python provider context 11/11; Ruff, Drizzle schema check and `git diff --check` passed. TypeScript has the same normalized 44 baseline diagnostics, 0 new. Full `pnpm test:unit` had 188 passes and six failing files. Build was blocked by sandbox Google Fonts fetch. PostgreSQL migration/acceptance and authenticated owner browser were NOT RUN.
+
+**Not complete or accepted:** the authenticated internal registry page is read-only; the create/edit/deactivate and internal handoff-recording surfaces are missing while the registry write authority remains deny-only. The guarded PG runner has partial T1–T8 scope (T1, T2, T5, T6 and T8); T3/T4 positive authority, the full T7 role/SQL matrix and separate-process readback remain NOT VERIFIED. The migration is unapplied. Positive production authority is unavailable; legal/contractual examples, representations, forms, signature/payment/disclosure rules and real external verification still require owner approval. These implementation gaps and owner-local database/browser acceptance must be resolved before M4 acceptance. M5 remains not started.
+<!-- END PHASE15_M4_ROUND3_REVIEW_2026_11_28 -->
+
+<!-- BEGIN PHASE15_M4_ROUND2_REVIEW_2026_11_28 -->
+## Current milestone — Phase 15 M4 Round 2 review checkpoint (2026-11-28)
+
+`PHASE15_M4_ROUND2_REVIEW_PENDING / PHASE15_M4_NOT_ACCEPTED / PHASE15_M5_NOT_STARTED / LIVE_PRODUCTION_NO_GO`. Exact target release integrity, partner/representation/form registry, per-School route and assignment, target-specific readiness and M8 channel/event binding are implemented in uncommitted source. Positive direct and first-tier evidence is synthetic and uses test-injected authority; no live authority or transfer is enabled. The ordinary runtime lacks an approved School channel binding/disclosure authority and fails closed.
+
+Focused affected tests passed 12/12 files; M4-004 6/6, M4-005 5/5, School Admissions/Student 500 8/8. Biome 65 files, `pnpm db:check` and whitespace checks passed; TypeScript remains 44 baseline diagnostics. Three legacy suites each retain a migration-head/list assertion already stale at committed 0054. No database connection, migration, full suite, Build, browser or paid provider run occurred. Guarded PostgreSQL scripts were prepared but not executed. Actual multi-service PostgreSQL transaction behavior and installed names of autogenerated long constraints remain unverified. Round 3 integration and acceptance are not started; see [CURRENT_HANDOFF](./CURRENT_HANDOFF.md).
+<!-- END PHASE15_M4_ROUND2_REVIEW_2026_11_28 -->
+
+<!-- BEGIN PHASE15_M4_ROUND1_REVIEW_2026_11_28 -->
+## Current milestone — Phase 15 M4 Round 1 pending review (2026-11-28)
+
+`PHASE15_M4_ROUND1_REVIEW_PENDING / PHASE15_M4_NOT_ACCEPTED / PHASE15_M5_NOT_STARTED / LIVE_PRODUCTION_NO_GO`. Source implementation adds exact-target v2 engagement reservations and lifecycle, plus separate pre-case School and Student 500 service intent, preserving legacy history and default-deny real authority. Linked Admissions cases own their existing service mode; conflicting pre-case intent blocks case creation until reconciled. The migration source is unapplied, and the focused positive paths use a synthetic transaction double, not PostgreSQL. Managed handoff remains unavailable for all targets until exact Round 2 bindings are implemented. See [CURRENT_HANDOFF](./CURRENT_HANDOFF.md) for evidence, migration/rollback limits and remaining work. The earlier partial status below is historical.
+<!-- END PHASE15_M4_ROUND1_REVIEW_2026_11_28 -->
+
+<!-- BEGIN PHASE15_M4_PARTIAL_IMPLEMENTATION_2026_11_28 -->
+## Current milestone — Phase 15 M4 implementation incomplete (2026-11-28)
+
+`PHASE15_M4_IMPLEMENTATION_INCOMPLETE / PHASE15_M5_NOT_STARTED / LIVE_PRODUCTION_NO_GO`. The approved integrated M4 contract is still the required scope. A canonical v2 exact-target agreement-terms parser and legacy-boundary regressions are present, but no v2 engagement can be created or authorized and Modules B–F, the forward migration, and T1–T8 remain outstanding. The implementation is not ready for independent acceptance review. See [CURRENT_HANDOFF](./CURRENT_HANDOFF.md) for the precise boundaries and verified checks; prior M1–M3 acceptance and limitations are preserved below.
+<!-- END PHASE15_M4_PARTIAL_IMPLEMENTATION_2026_11_28 -->
+
 <!-- BEGIN PHASE15_M4_IMPLEMENTATION_CONTRACT_2026_11_28 -->
 ## Current milestone — Phase 15 M4 implementation contract approved (2026-11-28)
 

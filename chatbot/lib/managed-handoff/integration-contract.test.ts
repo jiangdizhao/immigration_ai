@@ -164,7 +164,14 @@ test("SYS-17: every production authority is deny-only or unavailable", () => {
     "unavailable"
   );
   assert.equal(ports.assignment.load({ projectId: "x" }), "unavailable");
-  assert.equal(ports.engagement.load({ projectId: "x" }), "unavailable");
+  assert.equal(
+    ports.engagement.load({
+      projectId: "x",
+      targetId: "z",
+      targetKind: "managed_school_application",
+    }),
+    "unavailable"
+  );
   assert.equal(
     ports.agreement.load({ engagementId: null, projectId: "x" }),
     "unavailable"
@@ -308,8 +315,8 @@ test("SYS-18: frozen M4-005 migration and schema are untouched by this round", (
     "the later migration is the additive M6.2 one, not an M4 change"
   );
   // Phase 13 M7, M8.1, M8.2 and M9-A each add exactly one further additive
-  // migration (0050, 0051, 0052, 0053) and rewrite nothing above; the M4-005/M4-006
-  // freeze assertions stay untouched.
+  // migration (0050-0053). Phase 14 project naming and Phase 15 M4 then append
+  // 0054/0055 without rewriting those earlier records.
   assert.deepEqual(
     migrations
       .filter((file) => /^00[5-9][0-9]_/u.test(file))
@@ -319,8 +326,10 @@ test("SYS-18: frozen M4-005 migration and schema are untouched by this round", (
       "0051_phase13_m8_submission_packages",
       "0052_phase13_m8_2_submission_authorization",
       "0053_phase13_m9_a_project_conversation_stage",
+      "0054_phase14_project_display_name",
+      "0055_phase15_m4_exact_engagement",
     ],
-    "the only post-M6.2 migrations are the additive M7, M8.1, M8.2 and M9-A ones"
+    "post-M6.2 migrations are additive M7, M8.1, M8.2, M9-A, project naming and M4"
   );
   const schema = readFileSync(resolve(chatbotRoot, "lib/db/schema.ts"), "utf8");
   // Durable M4-006 persistence exists now; no M4-007 table may exist.

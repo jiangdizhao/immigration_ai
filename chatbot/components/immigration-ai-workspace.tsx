@@ -23,10 +23,6 @@ import {
   buildWidgetTurnRequestBody,
   requestPolicySlugForConversation,
 } from "@/lib/conversations/widget-turn-request";
-import {
-  activeStepSelectionForTask,
-  type ActiveStepSelectionV1,
-} from "@/lib/workspace/active-step-context";
 import { ChatbotError, type ErrorCode } from "@/lib/errors";
 import { persistedAssistantMessageIdForReview } from "@/lib/lawyer-requests/message-identity";
 import { conversationDocumentsAvailableForOrigin } from "@/lib/matter-documents/workspace-panel";
@@ -48,6 +44,10 @@ import {
 } from "@/lib/political-gate";
 import type { ProjectConversationStageKey } from "@/lib/projects/stage-keys";
 import { cn, fetchWithErrorHandlers, generateUUID } from "@/lib/utils";
+import {
+  type ActiveStepSelectionV1,
+  activeStepSelectionForTask,
+} from "@/lib/workspace/active-step-context";
 import {
   type ConversationOrigin,
   normalizeConversationOrigin,
@@ -715,8 +715,10 @@ export function ImmigrationAIWorkspace({
   >(null);
   const [selectedProjectWorkflowTaskId, setSelectedProjectWorkflowTaskId] =
     useState<string | null>(null);
-  const [selectedProjectWorkflowTaskSelection, setSelectedProjectWorkflowTaskSelection] =
-    useState<ActiveStepSelectionV1 | null>(null);
+  const [
+    selectedProjectWorkflowTaskSelection,
+    setSelectedProjectWorkflowTaskSelection,
+  ] = useState<ActiveStepSelectionV1 | null>(null);
   const [mobileProjectSurface, setMobileProjectSurface] = useState<
     "chat" | "task"
   >("chat");
@@ -1006,9 +1008,7 @@ export function ImmigrationAIWorkspace({
         return;
       }
       setSelectedProjectWorkflowTaskId(selection.taskId);
-      setSelectedProjectWorkflowTaskSelection(
-        activeStepSelectionForTask(task)
-      );
+      setSelectedProjectWorkflowTaskSelection(activeStepSelectionForTask(task));
       setSelectedProjectTargetId(selection.targetNodeId);
       setProjectView("home");
       setMobileProjectSurface("task");

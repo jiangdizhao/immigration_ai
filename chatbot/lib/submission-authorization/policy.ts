@@ -221,6 +221,7 @@ export type SubmissionAuthorizationBinding = {
   readonly manifestSha256: string;
   readonly authorizationType: SubmissionAuthorizationType;
   readonly disclosurePolicyVersion: string;
+  readonly schoolChannelBinding?: string;
 };
 
 export function authorizationBindingSha256(
@@ -237,6 +238,9 @@ export function authorizationBindingSha256(
     targetId: binding.targetId,
     targetKind: binding.targetKind,
     targetVersion: binding.targetVersion,
+    ...(binding.schoolChannelBinding === undefined
+      ? {}
+      : { schoolChannelBinding: binding.schoolChannelBinding }),
   });
 }
 
@@ -271,6 +275,7 @@ export type ManagedGateAssessment = {
   /** The raw M4-007 codes, preserved for the lawyer-facing explanation. */
   readonly readinessReasonCodes: readonly string[];
   readonly evidenceProvenance: "production" | "synthetic_test" | "unknown";
+  readonly schoolChannelBinding?: string | null;
 };
 
 /**
@@ -295,6 +300,7 @@ export function assessManagedGate(
   const provenance = evidence.evidenceProvenance;
   if (evidence.status === "READY") {
     return {
+      schoolChannelBinding: evidence.checkedRevisions.schoolChannel ?? null,
       evidenceProvenance: provenance,
       readinessReasonCodes: [],
       readinessStatus: "READY",
@@ -403,6 +409,18 @@ export function assessAuthorizationValidity(input: {
         reasons.size > 0 ? reasons : ["source_unavailable"]
       ),
       status: "unknown",
+    };
+  }
+  if (input.assessment.status === "invalid") {
+    return {
+      reasonCodes: sortAuthorizationReasons(reasons),
+      status: "ineffective",
+    };
+  }
+  if (reasons.size > 0) {
+    return {
+      reasonCodes: sortAuthorizationReasons(reasons),
+      status: "ineffective",
     };
   }
   if (input.managed !== null) {
@@ -568,6 +586,7 @@ export function assessExternalEvidence(input: {
 
 export type ExternalRecordEvidence = {
   readonly kind: ExternalRecordKind;
+  readonly schoolStage?: import("./contracts").SchoolExternalStage | null;
   readonly verification: ExternalEvidenceVerification;
   readonly packageVersionId: string;
 };
@@ -589,6 +608,7 @@ export function derivedSubmissionState(
       : records.filter(
           (record) =>
             record.kind === "external_submission" &&
+            record.schoolStage !== "first_tier_dispatch" &&
             record.packageVersionId === currentPackageVersionId
         );
   if (forCurrent.some((record) => record.verification === "verified")) {

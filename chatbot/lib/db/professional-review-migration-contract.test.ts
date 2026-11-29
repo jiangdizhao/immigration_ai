@@ -42,9 +42,8 @@ test("migrations 0000-0044 are unchanged and 0045 is pinned", () => {
     /\.sql$/u.test(file)
   );
   assert.equal(files.filter((file) => /^0045_/u.test(file)).length, 1);
-  // Phase 13 M5.1, M5.2, M6.1, M6.2, M7, M8.1, M8.2 and M9-A each added exactly one
-  // further additive migration. Nothing beyond the M9-A one may exist, and
-  // 0044/0045 remain byte-for-byte frozen above.
+  // Later Phase 13/14 and Phase 15 work appended additive migrations. Keep the
+  // frozen M4-006 assertions above while naming each later migration explicitly.
   assert.deepEqual(
     files.filter((file) =>
       /^(00(4[6-9]|[5-9][0-9])|0[1-9][0-9]{2})_/u.test(file)
@@ -58,6 +57,8 @@ test("migrations 0000-0044 are unchanged and 0045 is pinned", () => {
       "0051_phase13_m8_submission_packages.sql",
       "0052_phase13_m8_2_submission_authorization.sql",
       "0053_phase13_m9_a_project_conversation_stage.sql",
+      "0054_phase14_project_display_name.sql",
+      "0055_phase15_m4_exact_engagement.sql",
     ]
   );
 });
@@ -74,8 +75,7 @@ test("journal and snapshot agree with the migration file", () => {
     journal.entries.slice(0, 48).map((entry) => entry.idx),
     Array.from({ length: 48 }, (_unused, index) => index)
   );
-  // The M4-006 entry remains exactly as recorded; the additive M5.1 migration is
-  // the new head and does not alter it.
+  // The M4-006 entry remains exactly as recorded despite later additive work.
   const last = journal.entries.find((entry) => entry.idx === 45);
   assert.equal(last?.idx, 45);
   assert.equal(last?.tag, "0045_phase13_m4_006_professional_review");
@@ -83,11 +83,10 @@ test("journal and snapshot agree with the migration file", () => {
     (last?.when ?? 0) > 1_793_258_050_571,
     "journal timestamp must advance"
   );
-  // The M5.1 entry is retained verbatim; M5.2 (0047) is the current head.
+  // The following Phase 13 entries are retained verbatim.
   const m51 = journal.entries.find((entry) => entry.idx === 46);
   assert.equal(m51?.tag, "0046_phase13_m5_1_school_applications");
-  // M5.2 (0047) is retained verbatim, and the only later additive migration is
-  // the Phase 13 M6.1 Student 500 one, which does not alter M4-006.
+  // M5.2 (0047) and M6.1 (0048) remain at their original indices.
   assert.equal(
     journal.entries.find((entry) => entry.idx === 47)?.tag,
     "0047_phase13_m5_2_school_admissions"

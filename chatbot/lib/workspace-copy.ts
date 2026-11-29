@@ -328,6 +328,125 @@ export type WorkspaceCopy = {
       stageChatsTitle: string;
       recordHistoryTitle: string;
       recordHistoryRevision: (revision: number) => string;
+      commercialTitle: string;
+      commercialSourceState: Record<
+        "available" | "restricted" | "unavailable" | "disabled",
+        string
+      >;
+      commercialIntent: string;
+      commercialIntentValue: Record<
+        "self_service" | "managed_requested" | "unknown",
+        string
+      >;
+      setIntent: string;
+      intentSaved: string;
+      intentError: string;
+      commercialEngagement: string;
+      commercialEngagementState: Record<
+        "current" | "historical" | "not_recorded" | "unavailable",
+        string
+      >;
+      commercialLifecycle: string;
+      commercialLifecycleState: Record<
+        | "draft"
+        | "awaiting_customer_action"
+        | "active"
+        | "suspended"
+        | "terminated"
+        | "unknown",
+        string
+      >;
+      commercialAgreement: string;
+      commercialAgreementState: Record<
+        "accepted" | "issued_unaccepted" | "not_issued" | "unknown",
+        string
+      >;
+      commercialRoute: string;
+      commercialRouteMode: Record<
+        | "diy"
+        | "managed_unselected"
+        | "managed_direct"
+        | "managed_first_tier"
+        | "unknown",
+        string
+      >;
+      commercialRouteState: Record<
+        "not_applicable" | "not_recorded" | "current" | "stale" | "unavailable",
+        string
+      >;
+      saveRoute: string;
+      routeSaved: string;
+      routeError: string;
+      commercialForm: string;
+      commercialFormApplicability: Record<
+        | "required"
+        | "not_required"
+        | "unknown"
+        | "unavailable"
+        | "not_applicable",
+        string
+      >;
+      commercialFormAvailability: Record<
+        "available" | "unavailable" | "unknown" | "not_applicable",
+        string
+      >;
+      commercialAssignment: string;
+      commercialAssignmentState: Record<
+        | "active"
+        | "pending"
+        | "revoked"
+        | "stale"
+        | "not_recorded"
+        | "unavailable",
+        string
+      >;
+      commercialHandoff: string;
+      commercialAuthorization: Record<
+        | "effective"
+        | "ineffective"
+        | "unknown"
+        | "not_recorded"
+        | "unavailable",
+        string
+      >;
+      commercialHandoffState: Record<
+        | "requested"
+        | "accepted"
+        | "declined"
+        | "cancelled"
+        | "superseded"
+        | "not_recorded",
+        string
+      >;
+      nextAction: string;
+      commercialNextAction: Record<string, string>;
+      commercialNextParty: Record<
+        "customer" | "professional" | "first_tier" | "institution" | "unknown",
+        string
+      >;
+      commercialBlockers: string;
+      commercialTimeline: string;
+      externalStage: Record<string, string>;
+      externalRecipient: Record<
+        "first_tier" | "institution" | "unknown",
+        string
+      >;
+      externalProvenance: Record<
+        | "customer_reported"
+        | "staff_attested"
+        | "document_backed_unverified"
+        | "provider_verified",
+        string
+      >;
+      externalVerification: Record<"verified" | "unverified", string>;
+      externalRecord: Record<
+        "external_submission" | "external_outcome",
+        string
+      >;
+      noExternalRecords: string;
+      externalRecordsAreNotSchoolReceipt: string;
+      intentManagedByAdmissions: string;
+      commercialUnavailable: string;
       refresh: string;
     };
     returnToProjectHome: string;
@@ -1469,6 +1588,155 @@ const zh: WorkspaceCopy = {
       stageChatsTitle: "步骤对话（单独打开）",
       recordHistoryTitle: "近期记录历史",
       recordHistoryRevision: (revision: number) => `记录版本 ${revision}`,
+      commercialTitle: "服务与交接状态",
+      commercialSourceState: {
+        available: "可读取",
+        restricted: "受限",
+        unavailable: "暂不可用",
+        disabled: "未启用",
+      },
+      commercialIntent: "服务意向",
+      commercialIntentValue: {
+        self_service: "自行办理",
+        managed_requested: "已请求托管服务",
+        unknown: "尚未记录",
+      },
+      setIntent: "保存服务意向",
+      intentSaved: "服务意向已保存。此记录本身不建立合同或授权。",
+      intentError: "无法保存服务意向。请刷新后确认当前状态。",
+      commercialEngagement: "目标合同／服务记录",
+      commercialEngagementState: {
+        current: "当前记录",
+        historical: "历史记录",
+        not_recorded: "尚无记录",
+        unavailable: "暂不可读取",
+      },
+      commercialLifecycle: "服务生命周期",
+      commercialLifecycleState: {
+        draft: "草稿",
+        awaiting_customer_action: "等待客户处理",
+        active: "有效",
+        suspended: "已暂停",
+        terminated: "已终止",
+        unknown: "未知",
+      },
+      commercialAgreement: "协议状态",
+      commercialAgreementState: {
+        accepted: "已接受记录的协议版本",
+        issued_unaccepted: "已发出，尚未接受",
+        not_issued: "尚未发出",
+        unknown: "未知",
+      },
+      commercialRoute: "学校申请路径",
+      commercialRouteMode: {
+        diy: "自行办理",
+        managed_unselected: "托管路径尚未选择",
+        managed_direct: "直接代表路径",
+        managed_first_tier: "一级代理路径",
+        unknown: "未知",
+      },
+      commercialRouteState: {
+        not_applicable: "不适用",
+        not_recorded: "尚未记录",
+        current: "当前记录",
+        stale: "记录已过期或不匹配",
+        unavailable: "暂不可用",
+      },
+      saveRoute: "保存路径选择",
+      routeSaved: "路径选择已保存。它不会创建代表授权或外部交接。",
+      routeError: "无法保存路径选择。请刷新后确认当前状态。",
+      commercialForm: "表格状态",
+      commercialFormApplicability: {
+        required: "需要表格",
+        not_required: "已核实无需表格",
+        unknown: "是否需要尚不清楚",
+        unavailable: "无法读取",
+        not_applicable: "不适用",
+      },
+      commercialFormAvailability: {
+        available: "当前版本可用",
+        unavailable: "当前不可用",
+        unknown: "未知",
+        not_applicable: "不适用",
+      },
+      commercialAssignment: "指定人员任务",
+      commercialAssignmentState: {
+        active: "当前有效",
+        pending: "等待接受",
+        revoked: "已撤销",
+        stale: "已过期或不匹配",
+        not_recorded: "尚无记录",
+        unavailable: "暂不可用",
+      },
+      commercialHandoff: "内部交接授权",
+      commercialAuthorization: {
+        effective: "当前有效",
+        ineffective: "无效或已失效",
+        unknown: "未知",
+        not_recorded: "尚无记录",
+        unavailable: "暂不可用",
+      },
+      commercialHandoffState: {
+        requested: "已请求",
+        accepted: "已接受",
+        declined: "已拒绝",
+        cancelled: "已取消",
+        superseded: "已被新记录取代",
+        not_recorded: "尚无记录",
+      },
+      nextAction: "当前下一步",
+      commercialNextAction: {
+        authorize_managed_service: "确认托管服务意向",
+        authorize_self_service: "确认自行办理意向",
+        await_handoff: "等待内部交接",
+        await_professional_submission: "等待专业人员处理",
+        build_package: "准备提交材料包",
+        confirm_package: "确认材料包",
+        none: "当前无后续步骤",
+        rebuild_package: "更新已过期材料包",
+        record_external_action: "记录客户报告的外部操作",
+        request_handoff: "申请内部交接",
+        unavailable: "状态暂不可用",
+      },
+      commercialNextParty: {
+        customer: "客户",
+        professional: "专业人员",
+        first_tier: "一级代理",
+        institution: "学校",
+        unknown: "未知",
+      },
+      commercialBlockers: "阻碍或待核实事项",
+      commercialTimeline: "外部记录时间线",
+      externalStage: {
+        first_tier_dispatch: "发送给一级代理",
+        first_tier_acknowledgement: "一级代理确认",
+        school_dispatch: "发送给学校",
+        school_acknowledgement: "学校确认",
+        school_outcome: "学校结果",
+      },
+      externalRecipient: {
+        first_tier: "一级代理",
+        institution: "学校",
+        unknown: "未知收件方",
+      },
+      externalProvenance: {
+        customer_reported: "客户报告",
+        staff_attested: "工作人员陈述",
+        document_backed_unverified: "文件支持但未核实",
+        provider_verified: "服务方核实",
+      },
+      externalVerification: { verified: "已核实", unverified: "未核实" },
+      externalRecord: {
+        external_submission: "外部发送记录",
+        external_outcome: "外部结果记录",
+      },
+      noExternalRecords: "尚无外部发送或收件确认记录。准备状态不代表已经发送。",
+      externalRecordsAreNotSchoolReceipt:
+        "一级代理确认只表示记录了一级代理的确认，不表示学校已收到申请。",
+      intentManagedByAdmissions:
+        "此学校服务意向由关联的招生记录管理。请在招生工作区中查看或更改。",
+      commercialUnavailable:
+        "商业状态来源不可用；不会据此推断合同、授权或外部发送。",
       refresh: "刷新项目数据",
     },
     returnToProjectHome: "返回项目主页",
@@ -3092,6 +3360,160 @@ const en: WorkspaceCopy = {
       stageChatsTitle: "Step conversations · open separately",
       recordHistoryTitle: "Recent record history",
       recordHistoryRevision: (revision: number) => `Revision ${revision}`,
+      commercialTitle: "Service and handoff status",
+      commercialSourceState: {
+        available: "Available",
+        restricted: "Restricted",
+        unavailable: "Unavailable",
+        disabled: "Disabled",
+      },
+      commercialIntent: "Service intent",
+      commercialIntentValue: {
+        self_service: "DIY",
+        managed_requested: "Managed service requested",
+        unknown: "Not recorded",
+      },
+      setIntent: "Save service intent",
+      intentSaved:
+        "Service intent saved. This does not create an agreement or authorization.",
+      intentError:
+        "Could not save the service intent. Refresh and check the current state.",
+      commercialEngagement: "Target engagement",
+      commercialEngagementState: {
+        current: "Current record",
+        historical: "Historical record",
+        not_recorded: "No record",
+        unavailable: "Unavailable",
+      },
+      commercialLifecycle: "Service lifecycle",
+      commercialLifecycleState: {
+        draft: "Draft",
+        awaiting_customer_action: "Awaiting customer action",
+        active: "Active",
+        suspended: "Suspended",
+        terminated: "Terminated",
+        unknown: "Unknown",
+      },
+      commercialAgreement: "Agreement status",
+      commercialAgreementState: {
+        accepted: "Recorded agreement version accepted",
+        issued_unaccepted: "Issued, not accepted",
+        not_issued: "Not issued",
+        unknown: "Unknown",
+      },
+      commercialRoute: "School application route",
+      commercialRouteMode: {
+        diy: "DIY",
+        managed_unselected: "Managed route not selected",
+        managed_direct: "Direct representation route",
+        managed_first_tier: "First-tier agent route",
+        unknown: "Unknown",
+      },
+      commercialRouteState: {
+        not_applicable: "Not applicable",
+        not_recorded: "Not recorded",
+        current: "Current record",
+        stale: "Stale or mismatched",
+        unavailable: "Unavailable",
+      },
+      saveRoute: "Save route selection",
+      routeSaved:
+        "Route selection saved. It does not create representation authority or an external handoff.",
+      routeError:
+        "Could not save the route. Refresh and check the current state.",
+      commercialForm: "Form status",
+      commercialFormApplicability: {
+        required: "Form required",
+        not_required: "Verified as not required",
+        unknown: "Requirement unknown",
+        unavailable: "Unavailable",
+        not_applicable: "Not applicable",
+      },
+      commercialFormAvailability: {
+        available: "Current version available",
+        unavailable: "Unavailable",
+        unknown: "Unknown",
+        not_applicable: "Not applicable",
+      },
+      commercialAssignment: "Assigned staff task",
+      commercialAssignmentState: {
+        active: "Active",
+        pending: "Pending acceptance",
+        revoked: "Revoked",
+        stale: "Stale or mismatched",
+        not_recorded: "Not recorded",
+        unavailable: "Unavailable",
+      },
+      commercialHandoff: "Internal handoff authorization",
+      commercialAuthorization: {
+        effective: "Effective",
+        ineffective: "Ineffective or expired",
+        unknown: "Unknown",
+        not_recorded: "Not recorded",
+        unavailable: "Unavailable",
+      },
+      commercialHandoffState: {
+        requested: "Requested",
+        accepted: "Accepted",
+        declined: "Declined",
+        cancelled: "Cancelled",
+        superseded: "Superseded",
+        not_recorded: "Not recorded",
+      },
+      nextAction: "Current next step",
+      commercialNextAction: {
+        authorize_managed_service: "Confirm managed-service intent",
+        authorize_self_service: "Confirm DIY intent",
+        await_handoff: "Wait for internal handoff",
+        await_professional_submission: "Wait for the professional",
+        build_package: "Prepare the submission package",
+        confirm_package: "Confirm the package",
+        none: "No further step recorded",
+        rebuild_package: "Update the stale package",
+        record_external_action: "Record a customer-reported external action",
+        request_handoff: "Request an internal handoff",
+        unavailable: "Status unavailable",
+      },
+      commercialNextParty: {
+        customer: "Customer",
+        professional: "Professional",
+        first_tier: "First-tier agent",
+        institution: "Institution",
+        unknown: "Unknown",
+      },
+      commercialBlockers: "Blockers or items to verify",
+      commercialTimeline: "External record timeline",
+      externalStage: {
+        first_tier_dispatch: "Sent to first-tier agent",
+        first_tier_acknowledgement: "First-tier agent acknowledgement",
+        school_dispatch: "Sent to institution",
+        school_acknowledgement: "Institution acknowledgement",
+        school_outcome: "Institution outcome",
+      },
+      externalRecipient: {
+        first_tier: "First-tier agent",
+        institution: "Institution",
+        unknown: "Unknown recipient",
+      },
+      externalProvenance: {
+        customer_reported: "Customer reported",
+        staff_attested: "Staff attested",
+        document_backed_unverified: "Document backed, unverified",
+        provider_verified: "Provider verified",
+      },
+      externalVerification: { verified: "Verified", unverified: "Unverified" },
+      externalRecord: {
+        external_submission: "External dispatch record",
+        external_outcome: "External outcome record",
+      },
+      noExternalRecords:
+        "No external dispatch or receipt records. Readiness does not mean anything was sent.",
+      externalRecordsAreNotSchoolReceipt:
+        "A first-tier agent acknowledgement records that agent's acknowledgement only; it is not a school receipt.",
+      intentManagedByAdmissions:
+        "The linked Admissions record owns this service intent. Review or change it in the Admissions workspace.",
+      commercialUnavailable:
+        "The commercial status source is unavailable. Agreement, authorization, and dispatch are not inferred.",
       refresh: "Refresh Project data",
     },
     returnToProjectHome: "Back to Project home",

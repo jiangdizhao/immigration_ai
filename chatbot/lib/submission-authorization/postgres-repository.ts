@@ -4,10 +4,25 @@ import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { guestRegex } from "@/lib/constants";
 import { getLazyDatabase } from "@/lib/db/runtime-client";
+import { schoolSubmissionAuthorizationBinding } from "@/lib/db/schema";
+import { canonicalJson } from "@/lib/managed-target/policy";
 import {
+  type SchoolChannelBinding,
+  schoolChannelAuthorizationDigest,
+  schoolChannelBindingDigest,
+  schoolChannelBindingSchema,
+} from "@/lib/school-commercial/binding";
+import {
+  assertSchoolChannelBindingCurrent,
+  type SchoolChannelAction,
+  type SchoolChannelTransactionAuthority,
+} from "@/lib/school-commercial/transaction-binding";
+import {
+  SCHOOL_EXTERNAL_STAGES,
   SubmissionAuthorizationError,
   type SubmissionHandoffStatus,
 } from "./contracts";
+import { authorizationBindingSha256 } from "./policy";
 import type {
   AuthorizationActorContext,
   AuthorizationMembershipStatus,
@@ -95,6 +110,11 @@ type HandoffEventRow = {
 };
 
 type ExternalRecordRow = {
+  schoolStage: string | null;
+  schoolRecipientKind: string | null;
+  schoolRecipientId: string | null;
+  schoolBindingSha256: string | null;
+  schoolOutcomeId: string | null;
   id: string;
   projectId: string;
   targetKind: string;
@@ -131,7 +151,12 @@ const EVENT_COLUMNS = `"id", "projectId", "handoffId", "handoffRevision", "statu
 const EXTERNAL_COLUMNS = `"id", "projectId", "targetKind", "targetId", "handoffId",
   "packageVersionId", "kind", "channel", "outcomeCode", "reference", "provenance",
   "verification", "verifierCode", "occurredAt", "reportedByUserId", "operationId",
-  "requestSha256", "createdAt"`;
+  "requestSha256", "createdAt",
+  to_jsonb("SubmissionExternalRecord")->>'schoolStage' as "schoolStage",
+  to_jsonb("SubmissionExternalRecord")->>'schoolRecipientKind' as "schoolRecipientKind",
+  to_jsonb("SubmissionExternalRecord")->>'schoolRecipientId' as "schoolRecipientId",
+  to_jsonb("SubmissionExternalRecord")->>'schoolBindingSha256' as "schoolBindingSha256",
+  to_jsonb("SubmissionExternalRecord")->>'schoolOutcomeId' as "schoolOutcomeId"`;
 
 function toDate(value: string | Date): Date {
   return value instanceof Date ? value : new Date(value);
@@ -276,10 +301,25 @@ async function lockAndAssertAuthority(
   const isCustomer =
     row.role === "user" && (row.email === null || !guestRegex.test(row.email));
   if (guard.allowAssignedStaff) {
-    if (isCustomer) {
+    if (guard.schoolAssignment) {
+      if (
+        row.role === null ||
+        row.email === null ||
+        guestRegex.test(row.email)
+      ) {
+        throw new SubmissionAuthorizationError("handoff_actor_not_authorized");
+      }
+      const [scoped] = rowsOf<{ id: string }>(
+        await tx.execute(
+          sql`select a."id" from "SchoolCommercialAssignment" a join "SchoolApplication" s on s."projectId" = a."projectId" and s."id" = a."schoolApplicationId" where a."id" = ${guard.schoolAssignment.assignmentId} and a."projectId" = ${projectId} and a."schoolApplicationId" = ${guard.schoolAssignment.targetId} and a."workerUserId" = ${guard.actorUserId} and a."revision" = ${guard.schoolAssignment.revision} and a."status" = 'active' and a."purpose" = 'school_handoff' and a."targetRevision" = s."revision" and s."status" <> 'archived' for update of a, s`
+        )
+      );
+      if (!scoped) {
+        throw new SubmissionAuthorizationError("handoff_actor_not_authorized");
+      }
+    } else if (isCustomer) {
       throw new SubmissionAuthorizationError("actor_not_staff");
-    }
-    if (assignmentStatusOf(row.assignmentStatus) !== "active") {
+    } else if (assignmentStatusOf(row.assignmentStatus) !== "active") {
       throw new SubmissionAuthorizationError("handoff_actor_not_authorized");
     }
   } else {
@@ -304,7 +344,130 @@ async function lockAndAssertAuthority(
   }
 }
 
-export function createPostgresSubmissionAuthorizationStore(): SubmissionAuthorizationStore {
+export function createPostgresSubmissionAuthorizationStore(
+  options: {
+    database?: ReturnType<typeof db>;
+    schoolChannelAuthority?: SchoolChannelTransactionAuthority;
+  } = {}
+): SubmissionAuthorizationStore {
+  const database = () => options.database ?? db();
+  async function validateSchoolBinding(
+    tx: Tx,
+    binding: unknown,
+    actorUserId: string,
+    action: SchoolChannelAction
+  ) {
+    if (!options.schoolChannelAuthority) {
+      throw new SubmissionAuthorizationError("source_unavailable");
+    }
+    return await assertSchoolChannelBindingCurrent({
+      tx,
+      rawBinding: binding,
+      actorUserId,
+      action,
+      authority: options.schoolChannelAuthority,
+    });
+  }
+  async function loadSchoolBindingWithDigest(
+    tx: Tx,
+    projectId: string,
+    authorizationId: string,
+    actorUserId: string,
+    action: SchoolChannelAction
+  ): Promise<{ binding: SchoolChannelBinding; bindingSha256: string }> {
+    if (!options.schoolChannelAuthority) {
+      throw new SubmissionAuthorizationError("source_unavailable");
+    }
+    const [row] = await tx
+      .select()
+      .from(schoolSubmissionAuthorizationBinding)
+      .where(
+        sql`${schoolSubmissionAuthorizationBinding.projectId} = ${projectId} and ${schoolSubmissionAuthorizationBinding.authorizationId} = ${authorizationId}`
+      )
+      .limit(1);
+    if (!row) {
+      throw new SubmissionAuthorizationError("source_unavailable");
+    }
+    let raw: unknown;
+    try {
+      raw = JSON.parse(row.bindingPayload);
+    } catch {
+      throw new SubmissionAuthorizationError("source_unavailable");
+    }
+    const parsed = schoolChannelBindingSchema.safeParse(raw);
+    const authorizationDigest = parsed.success
+      ? schoolChannelAuthorizationDigest(parsed.data)
+      : null;
+    if (
+      !parsed.success ||
+      canonicalJson(parsed.data) !== row.bindingPayload ||
+      schoolChannelBindingDigest(parsed.data) !== row.bindingSha256 ||
+      !authorizationDigest ||
+      parsed.data.projectId !== row.projectId ||
+      parsed.data.targetId !== row.schoolApplicationId ||
+      parsed.data.packageVersionId !== row.packageVersionId ||
+      parsed.data.manifestSha256 !== row.manifestSha256
+    ) {
+      throw new SubmissionAuthorizationError("source_unavailable");
+    }
+    const [parent] = rowsOf<AuthorizationRow>(
+      await tx.execute(
+        sql`select ${sql.raw(AUTHORIZATION_COLUMNS)} from "SubmissionAuthorization" where "projectId" = ${projectId} and "id" = ${authorizationId}`
+      )
+    );
+    if (
+      !parent ||
+      parent.targetKind !== "managed_school_application" ||
+      parent.authorizationType !== "managed_service_professional_handoff" ||
+      parent.targetId !== parsed.data.targetId ||
+      parent.packageVersionId !== parsed.data.packageVersionId ||
+      parent.packageVersion !== parsed.data.packageVersion ||
+      parent.targetVersion !== parsed.data.targetVersion ||
+      parent.manifestSha256 !== parsed.data.manifestSha256 ||
+      parent.bindingSha256 !==
+        authorizationBindingSha256({
+          actorUserId: parent.actorUserId,
+          authorizationType: "managed_service_professional_handoff",
+          disclosurePolicyVersion: parent.disclosurePolicyVersion,
+          manifestSha256: parent.manifestSha256,
+          packageVersion: parent.packageVersion,
+          packageVersionId: parent.packageVersionId,
+          projectId: parent.projectId,
+          targetId: parent.targetId,
+          targetKind: "managed_school_application",
+          targetVersion: parent.targetVersion,
+          schoolChannelBinding: `${parsed.data.policyVersion}:${authorizationDigest}`,
+        })
+    ) {
+      throw new SubmissionAuthorizationError("source_unavailable");
+    }
+    return {
+      binding: await validateSchoolBinding(
+        tx,
+        parsed.data,
+        actorUserId,
+        action
+      ),
+      bindingSha256: row.bindingSha256,
+    };
+  }
+  async function loadSchoolBinding(
+    tx: Tx,
+    projectId: string,
+    authorizationId: string,
+    actorUserId: string,
+    action: SchoolChannelAction
+  ): Promise<SchoolChannelBinding> {
+    return (
+      await loadSchoolBindingWithDigest(
+        tx,
+        projectId,
+        authorizationId,
+        actorUserId,
+        action
+      )
+    ).binding;
+  }
   function toAuthorization(
     row: AuthorizationRow
   ): SubmissionAuthorizationRecord {
@@ -366,6 +529,12 @@ export function createPostgresSubmissionAuthorizationStore(): SubmissionAuthoriz
 
   function toExternalRecord(row: ExternalRecordRow): SubmissionExternalRecord {
     return {
+      schoolStage: row.schoolStage as SubmissionExternalRecord["schoolStage"],
+      schoolRecipientKind:
+        row.schoolRecipientKind as SubmissionExternalRecord["schoolRecipientKind"],
+      schoolRecipientId: row.schoolRecipientId,
+      schoolBindingSha256: row.schoolBindingSha256,
+      schoolOutcomeId: row.schoolOutcomeId,
       channel: row.channel as SubmissionExternalRecord["channel"],
       createdAt: toDate(row.createdAt),
       handoffId: row.handoffId,
@@ -400,7 +569,7 @@ export function createPostgresSubmissionAuthorizationStore(): SubmissionAuthoriz
         assignmentId: string | null;
         assignmentStatus: string | null;
       }>(
-        await db().execute(sql`
+        await database().execute(sql`
           select p."id" as "id",
                  p."ownerUserId" as "ownerUserId",
                  p."status" as "status",
@@ -475,7 +644,7 @@ export function createPostgresSubmissionAuthorizationStore(): SubmissionAuthoriz
 
     async listAuthorizations(input) {
       const rows = rowsOf<AuthorizationRow>(
-        await db().execute(sql`
+        await database().execute(sql`
           select ${sql.raw(AUTHORIZATION_COLUMNS)} from "SubmissionAuthorization"
           where "projectId" = ${input.projectId}
             and "targetKind" = ${input.targetKind}
@@ -488,7 +657,7 @@ export function createPostgresSubmissionAuthorizationStore(): SubmissionAuthoriz
 
     async findAuthorizationOperation(input) {
       const rows = rowsOf<AuthorizationRow>(
-        await db().execute(sql`
+        await database().execute(sql`
           select ${sql.raw(AUTHORIZATION_COLUMNS)} from "SubmissionAuthorization"
           where "projectId" = ${input.projectId}
             and "operationId" = ${input.operationId}
@@ -500,7 +669,7 @@ export function createPostgresSubmissionAuthorizationStore(): SubmissionAuthoriz
 
     async insertAuthorization(input) {
       try {
-        return await db().transaction(async (tx) => {
+        return await database().transaction(async (tx) => {
           await lockAndAssertAuthority(tx, input.projectId, input.guard);
           const replay = rowsOf<AuthorizationRow>(
             await tx.execute(sql`
@@ -514,9 +683,60 @@ export function createPostgresSubmissionAuthorizationStore(): SubmissionAuthoriz
             if (replay.requestSha256 !== input.operation.requestSha256) {
               throw new SubmissionAuthorizationError("idempotency_conflict");
             }
+            if (
+              replay.targetKind === "managed_school_application" &&
+              replay.authorizationType ===
+                "managed_service_professional_handoff"
+            ) {
+              await loadSchoolBinding(
+                tx,
+                input.projectId,
+                replay.id,
+                input.operation.actorUserId,
+                "authorize"
+              );
+            }
             return { replayed: true, value: toAuthorization(replay) };
           }
           const values = input.values;
+          let schoolBinding: SchoolChannelBinding | null = null;
+          if (
+            values.targetKind === "managed_school_application" &&
+            values.authorizationType === "managed_service_professional_handoff"
+          ) {
+            schoolBinding = await validateSchoolBinding(
+              tx,
+              values.schoolBinding,
+              input.operation.actorUserId,
+              "authorize"
+            );
+            const digest = schoolChannelAuthorizationDigest(schoolBinding);
+            const expected = authorizationBindingSha256({
+              actorUserId: input.operation.actorUserId,
+              authorizationType: values.authorizationType,
+              disclosurePolicyVersion: values.disclosurePolicyVersion,
+              manifestSha256: values.manifestSha256,
+              packageVersion: values.packageVersion,
+              packageVersionId: values.packageVersionId,
+              projectId: input.projectId,
+              targetId: values.targetId,
+              targetKind: values.targetKind,
+              targetVersion: values.targetVersion,
+              schoolChannelBinding: `${schoolBinding.policyVersion}:${digest}`,
+            });
+            if (
+              !digest ||
+              schoolBinding.projectId !== input.projectId ||
+              schoolBinding.targetId !== values.targetId ||
+              schoolBinding.targetVersion !== values.targetVersion ||
+              schoolBinding.packageVersionId !== values.packageVersionId ||
+              schoolBinding.packageVersion !== values.packageVersion ||
+              schoolBinding.manifestSha256 !== values.manifestSha256 ||
+              expected !== values.bindingSha256
+            ) {
+              throw new SubmissionAuthorizationError("source_unavailable");
+            }
+          }
           const inserted = rowsOf<AuthorizationRow>(
             await tx.execute(sql`
               insert into "SubmissionAuthorization" (
@@ -541,6 +761,21 @@ export function createPostgresSubmissionAuthorizationStore(): SubmissionAuthoriz
           if (!inserted) {
             throw new SubmissionAuthorizationError("integrity_conflict");
           }
+          if (schoolBinding) {
+            const digest = schoolChannelBindingDigest(schoolBinding);
+            if (!digest) {
+              throw new SubmissionAuthorizationError("source_unavailable");
+            }
+            await tx.insert(schoolSubmissionAuthorizationBinding).values({
+              authorizationId: inserted.id,
+              projectId: input.projectId,
+              schoolApplicationId: values.targetId,
+              packageVersionId: values.packageVersionId,
+              manifestSha256: values.manifestSha256,
+              bindingPayload: canonicalJson(schoolBinding),
+              bindingSha256: digest,
+            });
+          }
           return { replayed: false, value: toAuthorization(inserted) };
         });
       } catch (error) {
@@ -550,7 +785,7 @@ export function createPostgresSubmissionAuthorizationStore(): SubmissionAuthoriz
 
     async listHandoffs(input) {
       const rows = rowsOf<HandoffRow>(
-        await db().execute(sql`
+        await database().execute(sql`
           select ${sql.raw(HANDOFF_COLUMNS)} from "SubmissionHandoff"
           where "projectId" = ${input.projectId}
             and "targetKind" = ${input.targetKind}
@@ -563,7 +798,7 @@ export function createPostgresSubmissionAuthorizationStore(): SubmissionAuthoriz
 
     async findHandoffOperation(input) {
       const rows = rowsOf<HandoffRow>(
-        await db().execute(sql`
+        await database().execute(sql`
           select ${sql.raw(HANDOFF_COLUMNS)} from "SubmissionHandoff"
           where "projectId" = ${input.projectId}
             and "operationId" = ${input.operationId}
@@ -575,7 +810,7 @@ export function createPostgresSubmissionAuthorizationStore(): SubmissionAuthoriz
 
     async insertHandoff(input) {
       try {
-        return await db().transaction(async (tx) => {
+        return await database().transaction(async (tx) => {
           await lockAndAssertAuthority(tx, input.projectId, input.guard);
           const replay = rowsOf<HandoffRow>(
             await tx.execute(sql`
@@ -589,9 +824,44 @@ export function createPostgresSubmissionAuthorizationStore(): SubmissionAuthoriz
             if (replay.requestSha256 !== input.operation.requestSha256) {
               throw new SubmissionAuthorizationError("idempotency_conflict");
             }
+            if (replay.targetKind === "managed_school_application") {
+              const binding = await loadSchoolBinding(
+                tx,
+                input.projectId,
+                replay.authorizationId,
+                input.operation.actorUserId,
+                "request_handoff"
+              );
+              if (
+                binding.recipientUserId !== replay.recipientUserId ||
+                binding.targetId !== replay.targetId ||
+                binding.packageVersionId !== replay.packageVersionId ||
+                binding.manifestSha256 !== replay.manifestSha256
+              ) {
+                throw new SubmissionAuthorizationError("source_unavailable");
+              }
+            }
             return { replayed: true, value: toHandoff(replay) };
           }
           const values = input.values;
+          if (values.targetKind === "managed_school_application") {
+            const binding = await loadSchoolBinding(
+              tx,
+              input.projectId,
+              values.authorizationId,
+              input.operation.actorUserId,
+              "request_handoff"
+            );
+            if (
+              binding.targetId !== values.targetId ||
+              binding.packageVersionId !== values.packageVersionId ||
+              binding.packageVersion !== values.packageVersion ||
+              binding.manifestSha256 !== values.manifestSha256 ||
+              binding.recipientUserId !== values.recipientUserId
+            ) {
+              throw new SubmissionAuthorizationError("source_unavailable");
+            }
+          }
           const inserted = rowsOf<HandoffRow>(
             await tx.execute(sql`
               insert into "SubmissionHandoff" (
@@ -632,7 +902,7 @@ export function createPostgresSubmissionAuthorizationStore(): SubmissionAuthoriz
 
     async transitionHandoff(input) {
       try {
-        return await db().transaction(async (tx) => {
+        return await database().transaction(async (tx) => {
           await lockAndAssertAuthority(tx, input.projectId, input.guard);
           const current = rowsOf<HandoffRow>(
             await tx.execute(sql`
@@ -643,6 +913,27 @@ export function createPostgresSubmissionAuthorizationStore(): SubmissionAuthoriz
           )[0];
           if (!current) {
             throw new SubmissionAuthorizationError("handoff_not_found");
+          }
+          if (
+            current.targetKind === "managed_school_application" &&
+            input.toStatus === "accepted"
+          ) {
+            const binding = await loadSchoolBinding(
+              tx,
+              input.projectId,
+              current.authorizationId,
+              input.actorUserId,
+              "accept_handoff"
+            );
+            if (
+              binding.targetId !== current.targetId ||
+              binding.packageVersionId !== current.packageVersionId ||
+              binding.manifestSha256 !== current.manifestSha256 ||
+              binding.recipientUserId !== current.recipientUserId ||
+              binding.recipientUserId !== input.actorUserId
+            ) {
+              throw new SubmissionAuthorizationError("source_unavailable");
+            }
           }
           if (current.revision !== input.expectedRevision) {
             throw new SubmissionAuthorizationError("revision_conflict");
@@ -680,7 +971,7 @@ export function createPostgresSubmissionAuthorizationStore(): SubmissionAuthoriz
 
     async listHandoffEvents(input) {
       const rows = rowsOf<HandoffEventRow>(
-        await db().execute(sql`
+        await database().execute(sql`
           select ${sql.raw(EVENT_COLUMNS)} from "SubmissionHandoffEvent"
           where "projectId" = ${input.projectId}
             and "handoffId" = ${input.handoffId}
@@ -692,7 +983,7 @@ export function createPostgresSubmissionAuthorizationStore(): SubmissionAuthoriz
 
     async listExternalRecords(input) {
       const rows = rowsOf<ExternalRecordRow>(
-        await db().execute(sql`
+        await database().execute(sql`
           select ${sql.raw(EXTERNAL_COLUMNS)} from "SubmissionExternalRecord"
           where "projectId" = ${input.projectId}
             and "targetKind" = ${input.targetKind}
@@ -705,7 +996,7 @@ export function createPostgresSubmissionAuthorizationStore(): SubmissionAuthoriz
 
     async findExternalRecordOperation(input) {
       const rows = rowsOf<ExternalRecordRow>(
-        await db().execute(sql`
+        await database().execute(sql`
           select ${sql.raw(EXTERNAL_COLUMNS)} from "SubmissionExternalRecord"
           where "projectId" = ${input.projectId}
             and "operationId" = ${input.operationId}
@@ -717,7 +1008,7 @@ export function createPostgresSubmissionAuthorizationStore(): SubmissionAuthoriz
 
     async insertExternalRecord(input) {
       try {
-        return await db().transaction(async (tx) => {
+        return await database().transaction(async (tx) => {
           await lockAndAssertAuthority(tx, input.projectId, input.guard);
           const replay = rowsOf<ExternalRecordRow>(
             await tx.execute(sql`
@@ -727,13 +1018,128 @@ export function createPostgresSubmissionAuthorizationStore(): SubmissionAuthoriz
               limit 1
             `)
           )[0];
-          if (replay) {
-            if (replay.requestSha256 !== input.operation.requestSha256) {
-              throw new SubmissionAuthorizationError("idempotency_conflict");
-            }
-            return { replayed: true, value: toExternalRecord(replay) };
+          if (
+            replay &&
+            replay.requestSha256 !== input.operation.requestSha256
+          ) {
+            throw new SubmissionAuthorizationError("idempotency_conflict");
           }
           const values = input.values;
+          if (
+            values.targetKind === "managed_school_application" &&
+            values.handoffId !== null
+          ) {
+            if (
+              !values.schoolStage ||
+              !(SCHOOL_EXTERNAL_STAGES as readonly string[]).includes(
+                values.schoolStage
+              ) ||
+              !input.guard.schoolAssignment
+            ) {
+              throw new SubmissionAuthorizationError("source_unavailable");
+            }
+            const handoff = rowsOf<HandoffRow>(
+              await tx.execute(
+                sql`select ${sql.raw(HANDOFF_COLUMNS)} from "SubmissionHandoff" where "projectId" = ${input.projectId} and "id" = ${values.handoffId} for update`
+              )
+            )[0];
+            if (
+              !handoff ||
+              handoff.status !== "accepted" ||
+              handoff.targetKind !== values.targetKind ||
+              handoff.targetId !== values.targetId ||
+              handoff.packageVersionId !== values.packageVersionId ||
+              handoff.recipientUserId !== input.operation.actorUserId
+            ) {
+              throw new SubmissionAuthorizationError("handoff_not_current");
+            }
+            const loadedBinding = await loadSchoolBindingWithDigest(
+              tx,
+              input.projectId,
+              handoff.authorizationId,
+              input.operation.actorUserId,
+              "record_external_evidence"
+            );
+            const binding = loadedBinding.binding;
+            const firstTier =
+              values.schoolStage === "first_tier_dispatch" ||
+              values.schoolStage === "first_tier_acknowledgement";
+            const dispatch =
+              values.schoolStage === "first_tier_dispatch" ||
+              values.schoolStage === "school_dispatch";
+            const acknowledgement =
+              values.schoolStage === "first_tier_acknowledgement" ||
+              values.schoolStage === "school_acknowledgement";
+            if (
+              binding.targetId !== values.targetId ||
+              binding.packageVersionId !== values.packageVersionId ||
+              binding.manifestSha256 !== handoff.manifestSha256 ||
+              binding.recipientUserId !== input.operation.actorUserId ||
+              binding.assignmentId !==
+                input.guard.schoolAssignment.assignmentId ||
+              binding.assignmentRevision !==
+                input.guard.schoolAssignment.revision ||
+              loadedBinding.bindingSha256 !== values.schoolBindingSha256 ||
+              (firstTier && binding.routeMode !== "managed_first_tier") ||
+              values.schoolRecipientKind !==
+                (firstTier ? "first_tier" : "institution") ||
+              values.schoolRecipientId !==
+                (firstTier
+                  ? binding.recipientOrganizationId
+                  : binding.institutionId) ||
+              (dispatch &&
+                (values.kind !== "external_submission" ||
+                  values.channel === null ||
+                  values.outcomeCode !== null)) ||
+              (!dispatch &&
+                (values.kind !== "external_outcome" ||
+                  values.channel !== null)) ||
+              (acknowledgement &&
+                values.outcomeCode !== "acknowledgement_received" &&
+                values.outcomeCode !== "receipt_received") ||
+              (values.schoolStage === "school_outcome" &&
+                (values.outcomeCode !== "decision_received" ||
+                  !values.schoolOutcomeId)) ||
+              (values.schoolStage !== "school_outcome" &&
+                values.schoolOutcomeId) ||
+              values.provenance === "customer_reported"
+            ) {
+              throw new SubmissionAuthorizationError("source_unavailable");
+            }
+            if (values.schoolOutcomeId) {
+              const outcome = rowsOf<{ id: string }>(
+                await tx.execute(
+                  sql`select o."id" from "SchoolAdmissionOutcome" o join "SchoolAdmissionCase" c on c."id" = o."caseId" and c."projectId" = o."projectId" where o."id" = ${values.schoolOutcomeId} and o."projectId" = ${input.projectId} and c."applicationId" = ${values.targetId} and o."supersededById" is null for update of o, c`
+                )
+              )[0];
+              if (!outcome) {
+                throw new SubmissionAuthorizationError("source_unavailable");
+              }
+            }
+            if (replay) {
+              return { replayed: true, value: toExternalRecord(replay) };
+            }
+            const inserted = rowsOf<ExternalRecordRow>(
+              await tx.execute(sql`
+              insert into "SubmissionExternalRecord" ("id", "projectId", "targetKind", "targetId", "handoffId", "packageVersionId", "kind", "channel", "outcomeCode", "reference", "provenance", "verification", "verifierCode", "occurredAt", "reportedByUserId", "operationId", "requestSha256", "schoolStage", "schoolRecipientKind", "schoolRecipientId", "schoolBindingSha256", "schoolOutcomeId")
+              values (${values.id}, ${input.projectId}, ${values.targetKind}, ${values.targetId}, ${values.handoffId}, ${values.packageVersionId}, ${values.kind}, ${values.channel}, ${values.outcomeCode}, ${values.reference}, ${values.provenance}, ${values.verification}, ${values.verifierCode}, ${values.occurredAt}, ${input.operation.actorUserId}, ${input.operation.operationId}, ${input.operation.requestSha256}, ${values.schoolStage}, ${values.schoolRecipientKind}, ${values.schoolRecipientId}, ${loadedBinding.bindingSha256}, ${values.schoolOutcomeId ?? null}) returning ${sql.raw(EXTERNAL_COLUMNS)}
+            `)
+            )[0];
+            if (!inserted) {
+              throw new SubmissionAuthorizationError("integrity_conflict");
+            }
+            return { replayed: false, value: toExternalRecord(inserted) };
+          }
+          if (
+            values.schoolStage ||
+            values.schoolOutcomeId ||
+            replay?.schoolStage
+          ) {
+            throw new SubmissionAuthorizationError("source_unavailable");
+          }
+          if (replay) {
+            return { replayed: true, value: toExternalRecord(replay) };
+          }
           const inserted = rowsOf<ExternalRecordRow>(
             await tx.execute(sql`
               insert into "SubmissionExternalRecord" (

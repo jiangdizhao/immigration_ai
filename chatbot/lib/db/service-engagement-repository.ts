@@ -23,15 +23,23 @@ import type {
 } from "@/lib/service-engagement/disclosure";
 import { ServiceEngagementError } from "@/lib/service-engagement/errors";
 import {
+  canonicalExactAgreementTargets,
+  type ExactAgreementTarget,
+  exactTargetTermsMatchPersistedSet,
+  parseExactTargetAgreementTerms,
+} from "@/lib/service-engagement/exact-target-terms";
+import {
   buildServiceSignaturePayload,
   canonicalScopeCodes,
   DISCLOSURE_REVOCATION_REASON_CODES,
+  exactTargetEngagementEnabled,
   hashServiceOperatorAuthorityRequest,
   hashServiceResourceObservation,
   hashServiceSignaturePayload,
   isNonGuestServiceAccount,
   PROJECT_RESOURCE_DISCLOSURE_NOTICE_SHA256,
   PROJECT_RESOURCE_DISCLOSURE_NOTICE_VERSION,
+  projectServiceIntentId,
   SERVICE_ENGAGEMENT_AGREEMENT_NOTICE_SHA256,
   SERVICE_ENGAGEMENT_AGREEMENT_NOTICE_VERSION,
   SERVICE_ENGAGEMENT_OWNER_METADATA_POLICY,
@@ -49,6 +57,7 @@ import {
   type ServiceSignatureVerificationStatus,
   serviceActivationRequiresVerifiedSignature,
   serviceAgreementTermsWriteMatches,
+  serviceEngagementImpactSha256,
   serviceEngagementMetadataAuthorized,
   serviceEngagementTransitionAllowed,
   serviceLifecycleSourceStatuses,
@@ -66,14 +75,21 @@ import {
   projectMembership,
   projectOperation,
   projectResourceDisclosureGrant,
+  projectServiceIntent,
+  projectServiceIntentEvent,
   projectStaffAssignment,
+  schoolAdmissionCase,
+  schoolApplication,
   serviceAgreementAcceptance,
   serviceAgreementVersion,
   serviceEngagement,
+  serviceEngagementTarget,
   serviceSignatureEvidence,
+  student500Application,
   studyJourneyProject,
   user,
 } from "./schema";
+import { compatibleServiceEngagementColumns } from "./service-engagement-columns";
 
 const db = getLazyDatabase();
 type Database = typeof db;
@@ -104,11 +120,14 @@ type OperationType =
   | "service_engagement_suspend"
   | "service_engagement_resume"
   | "service_engagement_terminate"
+  | "service_engagement_target_release"
+  | "project_service_intent_set"
   | "project_resource_disclosure_grant_create"
   | "project_resource_disclosure_grant_revoke";
 
 type ResultKind =
   | "service_engagement"
+  | "project_service_intent"
   | "service_agreement_version"
   | "service_agreement_acceptance"
   | "service_signature_evidence"
@@ -120,6 +139,32 @@ function notFound(): never {
 
 function currentAccount(account: Account | undefined): account is Account {
   return Boolean(account && isNonGuestServiceAccount(account.email));
+}
+
+function targetReservationConflict(error: unknown): boolean {
+  let current: unknown = error;
+  for (
+    let depth = 0;
+    depth < 4 && current && typeof current === "object";
+    depth += 1
+  ) {
+    const value = current as {
+      code?: unknown;
+      constraint?: unknown;
+      constraint_name?: unknown;
+      cause?: unknown;
+    };
+    const constraint = value.constraint ?? value.constraint_name;
+    if (
+      value.code === "23505" &&
+      (constraint === "ServiceEngagementTarget_school_live_unique" ||
+        constraint === "ServiceEngagementTarget_student_live_unique")
+    ) {
+      return true;
+    }
+    current = value.cause;
+  }
+  return false;
 }
 
 function isProjectOwner(account: Account | undefined, project: ProjectRow) {
@@ -189,11 +234,19 @@ function buildOperatorAuthorityInput(input: {
     serviceMode: ServiceEngagementMode;
     scopeCodes: readonly ServiceEngagementScopeCode[];
     termsSha256: string;
+    termsSchemaVersion?: string;
   } | null;
 }): ServiceOperatorAuthorityRequestInput {
   const account = input.operator.account;
   const agreement = input.agreement;
   const evidence = input.evidence;
+  const targetSet =
+    input.engagement.scopeModel === "exact_targets_v2"
+      ? canonicalExactAgreementTargets(input.engagement.initialTargets)
+      : null;
+  if (input.engagement.scopeModel === "exact_targets_v2" && !targetSet) {
+    throw new ServiceEngagementError("integrity_conflict");
+  }
   return {
     action: input.action,
     projectId: input.project.id,
@@ -226,6 +279,16 @@ function buildOperatorAuthorityInput(input: {
         | ServiceOperatorAssignmentStatus
         | undefined) ?? null,
     operatorEligible: input.operator.eligible,
+    ...(targetSet
+      ? {
+          scopeModel: "exact_targets_v2" as const,
+          targetSet,
+          termsSchemaVersion:
+            agreement?.termsSchemaVersion ??
+            input.draft?.termsSchemaVersion ??
+            null,
+        }
+      : {}),
   };
 }
 
@@ -243,6 +306,7 @@ function assertOperatorAuthorityBinding(input: {
     serviceMode: ServiceEngagementMode;
     scopeCodes: readonly ServiceEngagementScopeCode[];
     termsSha256: string;
+    termsSchemaVersion?: string;
   } | null;
 }) {
   if (!input.operator.eligible) {
@@ -274,6 +338,7 @@ function operatorAuthorityRequest(input: {
     serviceMode: ServiceEngagementMode;
     scopeCodes: readonly ServiceEngagementScopeCode[];
     termsSha256: string;
+    termsSchemaVersion?: string;
   } | null;
 }): ServiceOperatorAuthorityRequest {
   const base = buildOperatorAuthorityInput(input);
@@ -481,6 +546,10 @@ export type ServiceAgreementVersionView = {
 export type ServiceEngagementOwnerView = {
   engagementId: string;
   projectId: string;
+  scopeModel: "legacy_project_v1" | "exact_targets_v2";
+  targets: Array<
+    ExactAgreementTarget & { status: "reserved" | "released"; revision: number }
+  > | null;
   serviceMode: ServiceEngagementMode;
   scopeCodes: ServiceEngagementScopeCode[];
   status: ServiceEngagementStatus;
@@ -503,6 +572,7 @@ export type ServiceEngagementOwnerView = {
 export type ServiceEngagementMetadataView = {
   engagementId: string;
   projectId: string;
+  scopeModel: "legacy_project_v1" | "exact_targets_v2";
   revision: number;
   createdAt: string;
   updatedAt: string;
@@ -589,6 +659,101 @@ function agreementVersionView(
  * Today only `SERVICE_ENGAGEMENT_OWNER_METADATA_POLICY` is used; the deny-by-default
  * staff policy is retained as the blocked position for staff disclosure.
  */
+async function loadEngagementTargets(
+  tx: Transaction,
+  engagementId: string,
+  lock = false
+) {
+  const query = tx
+    .select()
+    .from(serviceEngagementTarget)
+    .where(eq(serviceEngagementTarget.engagementId, engagementId))
+    .orderBy(asc(serviceEngagementTarget.id));
+  const rows = lock ? await query.for("update") : await query;
+  return rows.map((row) => {
+    const targetId = row.schoolApplicationId ?? row.student500ApplicationId;
+    const target = canonicalExactAgreementTargets([
+      {
+        targetId,
+        targetKind: row.targetKind,
+        scopeCode: row.scopeCode,
+      },
+    ]);
+    if (
+      !target?.[0] ||
+      (row.status !== "reserved" && row.status !== "released")
+    ) {
+      throw new ServiceEngagementError("integrity_conflict");
+    }
+    return {
+      ...target[0],
+      status: row.status as "reserved" | "released",
+      revision: row.revision,
+    };
+  });
+}
+
+async function assertExactTermsBinding(
+  tx: Transaction,
+  engagement: EngagementRow,
+  input: {
+    termsPayload: string;
+    termsSha256: string;
+    scopeCodes: readonly string[];
+    serviceMode: string;
+  }
+) {
+  if (engagement.scopeModel !== "exact_targets_v2") {
+    throw new ServiceEngagementError("integrity_conflict");
+  }
+  const rows = await loadEngagementTargets(tx, engagement.id, true);
+  const persistedTargets = rows.map(
+    ({ status: _status, revision: _revision, ...target }) => target
+  );
+  const initial = canonicalExactAgreementTargets(engagement.initialTargets);
+  if (
+    !initial ||
+    !rows.some((target) => target.status === "reserved") ||
+    !exactTargetTermsMatchPersistedSet({
+      ...input,
+      projectId: engagement.projectId,
+      persistedTargets,
+    }) ||
+    !exactTargetTermsMatchPersistedSet({
+      ...input,
+      projectId: engagement.projectId,
+      persistedTargets: initial,
+    })
+  ) {
+    throw new ServiceEngagementError("integrity_conflict");
+  }
+}
+
+async function assertStoredVersionBinding(
+  tx: Transaction,
+  engagement: EngagementRow,
+  version: AgreementRow
+) {
+  if (engagement.scopeModel !== "exact_targets_v2") {
+    return;
+  }
+  if (
+    version.termsSchemaVersion !== "phase15.service-agreement-terms.v2" ||
+    version.engagementId !== engagement.id ||
+    version.projectId !== engagement.projectId ||
+    version.scopeCodes.length !== engagement.scopeCodes.length ||
+    !version.scopeCodes.every((code) => engagement.scopeCodes.includes(code))
+  ) {
+    throw new ServiceEngagementError("integrity_conflict");
+  }
+  await assertExactTermsBinding(tx, engagement, {
+    termsPayload: version.termsPayload,
+    termsSha256: version.termsSha256,
+    scopeCodes: version.scopeCodes,
+    serviceMode: engagement.serviceMode,
+  });
+}
+
 function engagementMetadataView(
   row: EngagementRow,
   policy: ServiceEngagementMetadataPolicy
@@ -596,6 +761,7 @@ function engagementMetadataView(
   return {
     engagementId: row.id,
     projectId: row.projectId,
+    scopeModel: row.scopeModel as ServiceEngagementMetadataView["scopeModel"],
     revision: row.revision,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -616,6 +782,16 @@ async function loadOwnerEngagementView(
   tx: Transaction,
   engagement: EngagementRow
 ): Promise<ServiceEngagementOwnerView> {
+  if (
+    engagement.scopeModel !== "legacy_project_v1" &&
+    engagement.scopeModel !== "exact_targets_v2"
+  ) {
+    throw new ServiceEngagementError("integrity_conflict");
+  }
+  const targets =
+    engagement.scopeModel === "exact_targets_v2"
+      ? await loadEngagementTargets(tx, engagement.id)
+      : null;
   const agreements = await tx
     .select()
     .from(serviceAgreementVersion)
@@ -644,6 +820,9 @@ async function loadOwnerEngagementView(
   return {
     engagementId: engagement.id,
     projectId: engagement.projectId,
+    scopeModel:
+      engagement.scopeModel as ServiceEngagementOwnerView["scopeModel"],
+    targets,
     serviceMode: engagement.serviceMode as ServiceEngagementMode,
     scopeCodes: engagement.scopeCodes as ServiceEngagementScopeCode[],
     status: engagement.status as ServiceEngagementStatus,
@@ -725,6 +904,7 @@ export type CreateEngagementInput = {
   projectId: string;
   serviceMode: string;
   scopeCodes: readonly string[];
+  targets?: readonly ExactAgreementTarget[];
   expectedProjectRevision: number;
   operationId: string;
   requestHash: string;
@@ -742,113 +922,232 @@ export type GetEngagementInput = {
   engagementId: string;
 };
 
-function runCreateEngagement(database: Database, input: CreateEngagementInput) {
+function runCreateEngagement(
+  database: Database,
+  input: CreateEngagementInput,
+  deps: RepositoryDeps
+) {
   const scopeCodes = canonicalScopeCodes(input.scopeCodes);
+  const targets =
+    input.targets === undefined
+      ? null
+      : canonicalExactAgreementTargets(input.targets);
   if (
     !scopeCodes ||
-    (input.serviceMode !== "self_service" && input.serviceMode !== "managed")
+    (input.serviceMode !== "self_service" && input.serviceMode !== "managed") ||
+    (input.targets === undefined &&
+      input.serviceMode === "managed" &&
+      deps.exactTargetsEnabled()) ||
+    (input.targets !== undefined &&
+      (!targets ||
+        input.serviceMode !== "managed" ||
+        !deps.exactTargetsEnabled() ||
+        scopeCodes.length !==
+          new Set(targets.map((target) => target.scopeCode)).size ||
+        !scopeCodes.every((code) =>
+          targets.some((target) => target.scopeCode === code)
+        )))
   ) {
     throw new ServiceEngagementError("invalid_request");
   }
   const engagementId = randomUUID();
-  return database.transaction(async (tx) => {
-    const operation = await claimOperation(tx, {
-      actorUserId: input.actorUserId,
-      operationId: input.operationId,
-      operationType: "service_engagement_create",
-      requestHash: input.requestHash,
-      resultId: engagementId,
-      resultKind: "service_engagement",
-    });
-    const project = await lockProject(tx, input.projectId);
-    const accounts = await lockAccounts(tx, [input.actorUserId]);
-    if (!isProjectOwner(accounts.get(input.actorUserId), project)) {
-      notFound();
-    }
-    if (operation.replayed) {
-      const [existing] = await tx
-        .select()
-        .from(serviceEngagement)
-        .where(eq(serviceEngagement.id, operation.resultId))
-        .limit(1);
-      if (
-        !existing ||
-        existing.projectId !== project.id ||
-        existing.customerOwnerUserId !== input.actorUserId
-      ) {
-        throw new ServiceEngagementError("integrity_conflict");
+  return database
+    .transaction(async (tx) => {
+      const operation = await claimOperation(tx, {
+        actorUserId: input.actorUserId,
+        operationId: input.operationId,
+        operationType: "service_engagement_create",
+        requestHash: input.requestHash,
+        resultId: engagementId,
+        resultKind: "service_engagement",
+      });
+      const project = await lockProject(tx, input.projectId);
+      const accounts = await lockAccounts(tx, [input.actorUserId]);
+      if (!isProjectOwner(accounts.get(input.actorUserId), project)) {
+        notFound();
       }
-      return {
-        replayed: true,
-        projectRevision: project.revision,
-        engagement: await loadOwnerEngagementView(tx, existing),
-      };
-    }
-    if (project.revision !== input.expectedProjectRevision) {
-      throw new ServiceEngagementError("revision_conflict");
-    }
-    const [live] = await tx
-      .select({ id: serviceEngagement.id })
-      .from(serviceEngagement)
-      .where(
-        and(
-          eq(serviceEngagement.projectId, project.id),
-          ne(serviceEngagement.status, "terminated")
-        )
-      )
-      .limit(1);
-    if (live) {
-      // Matches the ServiceEngagement_project_live_unique partial index: only a
-      // live (non-terminated) engagement blocks a new draft.
-      throw new ServiceEngagementError("state_conflict");
-    }
-    const now = new Date();
-    const nextRevision = await advanceProject(tx, project, now);
-    await tx.insert(serviceEngagement).values({
-      id: engagementId,
-      projectId: project.id,
-      customerOwnerUserId: project.ownerUserId,
-      serviceMode: input.serviceMode,
-      scopeCodes,
-      revision: 1,
-      createdProjectRevision: nextRevision,
-      lastProjectRevision: nextRevision,
-      createdOperationRecordId: operation.id,
-      lastOperationRecordId: operation.id,
-      createdAt: now,
-      updatedAt: now,
-    });
-    await appendEvent(tx, {
-      projectId: project.id,
-      actorUserId: project.ownerUserId,
-      projectRevision: nextRevision,
-      eventType: "service_engagement_created",
-      subjectKind: "service_engagement",
-      subjectId: engagementId,
-      operationRecordId: operation.id,
-      createdAt: now,
-    });
-    return {
-      replayed: false,
-      projectRevision: nextRevision,
-      engagement: {
-        engagementId,
+      if (operation.replayed) {
+        const [existing] = await tx
+          .select(compatibleServiceEngagementColumns)
+          .from(serviceEngagement)
+          .where(eq(serviceEngagement.id, operation.resultId))
+          .limit(1);
+        if (
+          !existing ||
+          existing.projectId !== project.id ||
+          existing.customerOwnerUserId !== input.actorUserId
+        ) {
+          throw new ServiceEngagementError("integrity_conflict");
+        }
+        return {
+          replayed: true,
+          projectRevision: project.revision,
+          engagement: await loadOwnerEngagementView(tx, existing),
+        };
+      }
+      if (project.revision !== input.expectedProjectRevision) {
+        throw new ServiceEngagementError("revision_conflict");
+      }
+      const [live] = targets
+        ? []
+        : await tx
+            .select({ id: serviceEngagement.id })
+            .from(serviceEngagement)
+            .where(
+              and(
+                eq(serviceEngagement.projectId, project.id),
+                ne(serviceEngagement.status, "terminated"),
+                sql`coalesce(to_jsonb(${serviceEngagement})->>'scopeModel', 'legacy_project_v1') = 'legacy_project_v1'`
+              )
+            )
+            .limit(1);
+      if (live) {
+        // Matches the ServiceEngagement_project_live_unique partial index: only a
+        // live (non-terminated) engagement blocks a new draft.
+        throw new ServiceEngagementError("state_conflict");
+      }
+      const now = new Date();
+      const nextRevision = await advanceProject(tx, project, now);
+      if (targets) {
+        for (const target of targets) {
+          const table =
+            target.targetKind === "managed_school_application"
+              ? schoolApplication
+              : student500Application;
+          const [row] = await tx
+            .select({
+              id: table.id,
+              ownerUserId: table.ownerUserId,
+              status: table.status,
+            })
+            .from(table)
+            .where(
+              and(
+                eq(table.projectId, project.id),
+                eq(table.id, target.targetId)
+              )
+            )
+            .for("update")
+            .limit(1);
+          if (
+            !row ||
+            row.ownerUserId !== project.ownerUserId ||
+            row.status === "archived"
+          ) {
+            notFound();
+          }
+          const targetColumn =
+            target.targetKind === "managed_school_application"
+              ? serviceEngagementTarget.schoolApplicationId
+              : serviceEngagementTarget.student500ApplicationId;
+          const [reservation] = await tx
+            .select({ id: serviceEngagementTarget.id })
+            .from(serviceEngagementTarget)
+            .where(
+              and(
+                eq(serviceEngagementTarget.projectId, project.id),
+                eq(targetColumn, target.targetId),
+                eq(serviceEngagementTarget.status, "reserved")
+              )
+            )
+            .limit(1);
+          if (reservation) {
+            throw new ServiceEngagementError("state_conflict");
+          }
+        }
+      }
+      const values = {
+        id: engagementId,
         projectId: project.id,
-        serviceMode: input.serviceMode as ServiceEngagementMode,
+        customerOwnerUserId: project.ownerUserId,
+        serviceMode: input.serviceMode,
         scopeCodes,
-        status: "draft" as ServiceEngagementStatus,
         revision: 1,
-        currentAgreementVersionId: null,
-        createdAt: now.toISOString(),
-        updatedAt: now.toISOString(),
-        activatedAt: null,
-        suspendedAt: null,
-        terminatedAt: null,
-        terminalReasonCode: null,
-        agreementVersions: [],
-      } satisfies ServiceEngagementOwnerView,
-    };
-  });
+        createdProjectRevision: nextRevision,
+        lastProjectRevision: nextRevision,
+        createdOperationRecordId: operation.id,
+        lastOperationRecordId: operation.id,
+        createdAt: now,
+        updatedAt: now,
+      };
+      if (targets) {
+        await tx.insert(serviceEngagement).values({
+          ...values,
+          scopeModel: "exact_targets_v2",
+          initialTargets: targets,
+        });
+        await tx.insert(serviceEngagementTarget).values(
+          targets.map((target) => ({
+            projectId: project.id,
+            engagementId,
+            targetKind: target.targetKind,
+            scopeCode: target.scopeCode,
+            schoolApplicationId:
+              target.targetKind === "managed_school_application"
+                ? target.targetId
+                : null,
+            student500ApplicationId:
+              target.targetKind === "student_500_visa_application"
+                ? target.targetId
+                : null,
+            createdOperationRecordId: operation.id,
+            createdAt: now,
+          }))
+        );
+      } else {
+        // Explicit old columns keep the legacy path usable before migration 0055.
+        await tx.execute(
+          sql`insert into "ServiceEngagement" ("id", "projectId", "customerOwnerUserId", "serviceMode", "scopeCodes", "revision", "createdProjectRevision", "lastProjectRevision", "createdOperationRecordId", "lastOperationRecordId", "createdAt", "updatedAt") values (${engagementId}, ${project.id}, ${project.ownerUserId}, ${input.serviceMode}, array[${sql.join(
+            scopeCodes.map((code) => sql`${code}`),
+            sql`, `
+          )}]::text[], 1, ${nextRevision}, ${nextRevision}, ${operation.id}, ${operation.id}, ${now}, ${now})`
+        );
+      }
+      await appendEvent(tx, {
+        projectId: project.id,
+        actorUserId: project.ownerUserId,
+        projectRevision: nextRevision,
+        eventType: "service_engagement_created",
+        subjectKind: "service_engagement",
+        subjectId: engagementId,
+        operationRecordId: operation.id,
+        createdAt: now,
+      });
+      return {
+        replayed: false,
+        projectRevision: nextRevision,
+        engagement: {
+          engagementId,
+          projectId: project.id,
+          scopeModel: targets ? "exact_targets_v2" : "legacy_project_v1",
+          targets: targets
+            ? targets.map((target) => ({
+                ...target,
+                status: "reserved" as const,
+                revision: 1,
+              }))
+            : null,
+          serviceMode: input.serviceMode as ServiceEngagementMode,
+          scopeCodes,
+          status: "draft" as ServiceEngagementStatus,
+          revision: 1,
+          currentAgreementVersionId: null,
+          createdAt: now.toISOString(),
+          updatedAt: now.toISOString(),
+          activatedAt: null,
+          suspendedAt: null,
+          terminatedAt: null,
+          terminalReasonCode: null,
+          agreementVersions: [],
+        } satisfies ServiceEngagementOwnerView,
+      };
+    })
+    .catch((error: unknown) => {
+      if (targetReservationConflict(error)) {
+        throw new ServiceEngagementError("state_conflict");
+      }
+      throw error;
+    });
 }
 
 async function readActiveProject(tx: Transaction, projectId: string) {
@@ -863,13 +1162,27 @@ async function readActiveProject(tx: Transaction, projectId: string) {
   return project;
 }
 
+/** Read-only exact-target projections may retain authorized history after close. */
+async function readProjectForState(tx: Transaction, projectId: string) {
+  const [project] = await tx
+    .select()
+    .from(studyJourneyProject)
+    .where(eq(studyJourneyProject.id, projectId))
+    .limit(1);
+  if (!project) {
+    notFound();
+  }
+  return project;
+}
+
 async function lockEngagement(
   tx: Transaction,
   projectId: string,
-  engagementId: string
+  engagementId: string,
+  deps: RepositoryDeps
 ) {
   const [engagement] = await tx
-    .select()
+    .select(compatibleServiceEngagementColumns)
     .from(serviceEngagement)
     .where(
       and(
@@ -881,6 +1194,18 @@ async function lockEngagement(
     .limit(1);
   if (!engagement) {
     notFound();
+  }
+  if (
+    engagement.scopeModel === "exact_targets_v2" &&
+    !deps.exactTargetsEnabled()
+  ) {
+    throw new ServiceEngagementError("authority_denied");
+  }
+  if (
+    engagement.scopeModel !== "legacy_project_v1" &&
+    engagement.scopeModel !== "exact_targets_v2"
+  ) {
+    throw new ServiceEngagementError("integrity_conflict");
   }
   return engagement;
 }
@@ -921,7 +1246,7 @@ function runListEngagements(database: Database, input: ListEngagementsInput) {
       notFound();
     }
     const rows = await tx
-      .select()
+      .select(compatibleServiceEngagementColumns)
       .from(serviceEngagement)
       .where(eq(serviceEngagement.projectId, project.id))
       .orderBy(desc(serviceEngagement.createdAt), desc(serviceEngagement.id))
@@ -957,7 +1282,7 @@ function runGetEngagement(database: Database, input: GetEngagementInput) {
       notFound();
     }
     const [engagement] = await tx
-      .select()
+      .select(compatibleServiceEngagementColumns)
       .from(serviceEngagement)
       .where(
         and(
@@ -971,9 +1296,530 @@ function runGetEngagement(database: Database, input: GetEngagementInput) {
     }
     return {
       scope: "owner" as const,
+      projectRevision: project.revision,
       engagement: await loadOwnerEngagementView(tx, engagement),
     };
   });
+}
+
+export type GetEngagementForTargetInput = {
+  actorUserId: string;
+  projectId: string;
+  targetKind: ExactAgreementTarget["targetKind"];
+  targetId: string;
+};
+
+export type ProjectServiceIntentInput = GetEngagementForTargetInput;
+export type SetProjectServiceIntentInput = ProjectServiceIntentInput & {
+  intent: "self_service" | "managed_requested";
+  expectedProjectRevision: number;
+  expectedIntentRevision: number;
+  operationId: string;
+  requestHash: string;
+};
+
+async function loadIntentTarget(
+  tx: Transaction,
+  project: ProjectRow,
+  input: ProjectServiceIntentInput,
+  lock: boolean,
+  allowArchived = false
+) {
+  const table =
+    input.targetKind === "managed_school_application"
+      ? schoolApplication
+      : student500Application;
+  const query = tx
+    .select({ ownerUserId: table.ownerUserId, status: table.status })
+    .from(table)
+    .where(and(eq(table.projectId, project.id), eq(table.id, input.targetId)))
+    .limit(1);
+  const [target] = lock ? await query.for("update") : await query;
+  if (
+    !target ||
+    target.ownerUserId !== project.ownerUserId ||
+    (!allowArchived && target.status === "archived")
+  ) {
+    notFound();
+  }
+}
+
+async function linkedAdmissionIntent(
+  tx: Transaction,
+  input: ProjectServiceIntentInput
+) {
+  if (input.targetKind !== "managed_school_application") {
+    return null;
+  }
+  const [admission] = await tx
+    .select({
+      id: schoolAdmissionCase.id,
+      serviceMode: schoolAdmissionCase.serviceMode,
+      revision: schoolAdmissionCase.revision,
+    })
+    .from(schoolAdmissionCase)
+    .where(
+      and(
+        eq(schoolAdmissionCase.projectId, input.projectId),
+        eq(schoolAdmissionCase.applicationId, input.targetId)
+      )
+    )
+    .limit(1);
+  return admission ?? null;
+}
+
+function runReadProjectServiceIntent(
+  database: Database,
+  input: ProjectServiceIntentInput,
+  deps: RepositoryDeps,
+  allowArchived = false,
+  allowClosed = false
+) {
+  if (!deps.exactTargetsEnabled()) {
+    throw new ServiceEngagementError("authority_denied");
+  }
+  if (
+    !canonicalExactAgreementTargets([
+      {
+        targetKind: input.targetKind,
+        targetId: input.targetId,
+        scopeCode:
+          input.targetKind === "managed_school_application"
+            ? "school_admissions"
+            : "student_500_visa",
+      },
+    ])
+  ) {
+    throw new ServiceEngagementError("invalid_request");
+  }
+  return database.transaction(async (tx) => {
+    const project = allowClosed
+      ? await readProjectForState(tx, input.projectId)
+      : await readActiveProject(tx, input.projectId);
+    const accounts = await lockAccounts(tx, [input.actorUserId]);
+    if (!isProjectOwner(accounts.get(input.actorUserId), project)) {
+      notFound();
+    }
+    await loadIntentTarget(tx, project, input, false, allowArchived);
+    const admission = await linkedAdmissionIntent(tx, input);
+    if (admission) {
+      return {
+        state: "recorded" as const,
+        intent:
+          admission.serviceMode === "managed_service"
+            ? ("managed_requested" as const)
+            : ("self_service" as const),
+        revision: admission.revision,
+        source: "admission_case" as const,
+        projectRevision: project.revision,
+      };
+    }
+    const id = projectServiceIntentId(input);
+    const [row] = await tx
+      .select()
+      .from(projectServiceIntent)
+      .where(
+        and(
+          eq(projectServiceIntent.id, id),
+          eq(projectServiceIntent.projectId, project.id)
+        )
+      )
+      .limit(1);
+    if (!row) {
+      return {
+        state: "unknown" as const,
+        intent: null,
+        revision: 0,
+        source: "not_recorded" as const,
+        projectRevision: project.revision,
+      };
+    }
+    if (
+      row.ownerUserId !== project.ownerUserId ||
+      row.targetKind !== input.targetKind ||
+      (row.schoolApplicationId ?? row.student500ApplicationId) !==
+        input.targetId.toLowerCase()
+    ) {
+      throw new ServiceEngagementError("integrity_conflict");
+    }
+    return {
+      state: "recorded" as const,
+      intent: row.intent,
+      revision: row.revision,
+      source: "target_intent" as const,
+      projectRevision: project.revision,
+    };
+  });
+}
+
+function runSetProjectServiceIntent(
+  database: Database,
+  input: SetProjectServiceIntentInput,
+  deps: RepositoryDeps
+) {
+  if (
+    !deps.exactTargetsEnabled() ||
+    !["self_service", "managed_requested"].includes(input.intent) ||
+    !canonicalExactAgreementTargets([
+      {
+        targetKind: input.targetKind,
+        targetId: input.targetId,
+        scopeCode:
+          input.targetKind === "managed_school_application"
+            ? "school_admissions"
+            : "student_500_visa",
+      },
+    ])
+  ) {
+    throw new ServiceEngagementError("invalid_request");
+  }
+  const intentId = projectServiceIntentId(input);
+  return database.transaction(async (tx) => {
+    const operation = await claimOperation(tx, {
+      actorUserId: input.actorUserId,
+      operationId: input.operationId,
+      operationType: "project_service_intent_set",
+      requestHash: input.requestHash,
+      resultId: intentId,
+      resultKind: "project_service_intent",
+    });
+    const project = await lockProject(tx, input.projectId);
+    const accounts = await lockAccounts(tx, [input.actorUserId]);
+    if (!isProjectOwner(accounts.get(input.actorUserId), project)) {
+      notFound();
+    }
+    await loadIntentTarget(tx, project, input, true);
+    if (await linkedAdmissionIntent(tx, input)) {
+      throw new ServiceEngagementError("state_conflict");
+    }
+    const [existing] = await tx
+      .select()
+      .from(projectServiceIntent)
+      .where(
+        and(
+          eq(projectServiceIntent.id, intentId),
+          eq(projectServiceIntent.projectId, project.id)
+        )
+      )
+      .for("update")
+      .limit(1);
+    if (
+      existing &&
+      (existing.ownerUserId !== project.ownerUserId ||
+        existing.targetKind !== input.targetKind ||
+        (existing.schoolApplicationId ?? existing.student500ApplicationId) !==
+          input.targetId.toLowerCase())
+    ) {
+      throw new ServiceEngagementError("integrity_conflict");
+    }
+    if (operation.replayed) {
+      if (!existing || existing.ownerUserId !== project.ownerUserId) {
+        throw new ServiceEngagementError("integrity_conflict");
+      }
+      return {
+        replayed: true,
+        projectRevision: project.revision,
+        intent: existing.intent,
+        revision: existing.revision,
+      };
+    }
+    if (
+      project.revision !== input.expectedProjectRevision ||
+      (existing?.revision ?? 0) !== input.expectedIntentRevision
+    ) {
+      throw new ServiceEngagementError("revision_conflict");
+    }
+    const now = new Date();
+    const nextRevision = await advanceProject(tx, project, now);
+    if (existing) {
+      await tx
+        .update(projectServiceIntent)
+        .set({
+          intent: input.intent,
+          revision: existing.revision + 1,
+          lastProjectRevision: nextRevision,
+          lastOperationRecordId: operation.id,
+          updatedAt: now,
+        })
+        .where(eq(projectServiceIntent.id, intentId));
+    } else {
+      await tx.insert(projectServiceIntent).values({
+        id: intentId,
+        projectId: project.id,
+        ownerUserId: project.ownerUserId,
+        targetKind: input.targetKind,
+        schoolApplicationId:
+          input.targetKind === "managed_school_application"
+            ? input.targetId
+            : null,
+        student500ApplicationId:
+          input.targetKind === "student_500_visa_application"
+            ? input.targetId
+            : null,
+        intent: input.intent,
+        revision: 1,
+        createdProjectRevision: nextRevision,
+        lastProjectRevision: nextRevision,
+        createdOperationRecordId: operation.id,
+        lastOperationRecordId: operation.id,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+    await tx.insert(projectServiceIntentEvent).values({
+      projectId: project.id,
+      intentId,
+      revision: (existing?.revision ?? 0) + 1,
+      intent: input.intent,
+      actorUserId: input.actorUserId,
+      operationRecordId: operation.id,
+      createdAt: now,
+    });
+    await appendEvent(tx, {
+      projectId: project.id,
+      actorUserId: input.actorUserId,
+      projectRevision: nextRevision,
+      eventType: "project_service_intent_changed",
+      subjectKind: "project_service_intent",
+      subjectId: intentId,
+      operationRecordId: operation.id,
+      createdAt: now,
+    });
+    return {
+      replayed: false,
+      projectRevision: nextRevision,
+      intent: input.intent,
+      revision: (existing?.revision ?? 0) + 1,
+    };
+  });
+}
+
+function runGetEngagementForTarget(
+  database: Database,
+  input: GetEngagementForTargetInput,
+  deps: RepositoryDeps
+) {
+  if (!deps.exactTargetsEnabled()) {
+    throw new ServiceEngagementError("authority_denied");
+  }
+  return database.transaction(async (tx) => {
+    const project = await readActiveProject(tx, input.projectId);
+    const accounts = await lockAccounts(tx, [input.actorUserId]);
+    if (!isProjectOwner(accounts.get(input.actorUserId), project)) {
+      notFound();
+    }
+    const source =
+      input.targetKind === "managed_school_application"
+        ? schoolApplication
+        : student500Application;
+    const [application] = await tx
+      .select({ ownerUserId: source.ownerUserId, status: source.status })
+      .from(source)
+      .where(
+        and(eq(source.projectId, project.id), eq(source.id, input.targetId))
+      )
+      .limit(1);
+    if (
+      !application ||
+      application.ownerUserId !== project.ownerUserId ||
+      application.status === "archived"
+    ) {
+      notFound();
+    }
+    const targetColumn =
+      input.targetKind === "managed_school_application"
+        ? serviceEngagementTarget.schoolApplicationId
+        : serviceEngagementTarget.student500ApplicationId;
+    const rows = await tx
+      .select(compatibleServiceEngagementColumns)
+      .from(serviceEngagement)
+      .innerJoin(
+        serviceEngagementTarget,
+        and(
+          eq(serviceEngagementTarget.engagementId, serviceEngagement.id),
+          eq(serviceEngagementTarget.projectId, serviceEngagement.projectId)
+        )
+      )
+      .where(
+        and(
+          eq(serviceEngagement.projectId, project.id),
+          eq(serviceEngagement.scopeModel, "exact_targets_v2"),
+          ne(serviceEngagement.status, "terminated"),
+          eq(serviceEngagementTarget.status, "reserved"),
+          eq(serviceEngagementTarget.targetKind, input.targetKind),
+          eq(targetColumn, input.targetId)
+        )
+      )
+      .limit(2);
+    if (rows.length > 1) {
+      throw new ServiceEngagementError("integrity_conflict");
+    }
+    if (!rows[0]) {
+      return { engagement: null };
+    }
+    return { engagement: await loadOwnerEngagementView(tx, rows[0]) };
+  });
+}
+
+export type TargetCommercialEngagementHistory = {
+  engagementStatus: ServiceEngagementStatus;
+  engagementRevision: number;
+  updatedAt: string;
+  reservationStatus: "reserved" | "released";
+  reservationRevision: number;
+  releasedAt: string | null;
+  releaseKind: "individual" | "termination" | null;
+  agreementStatus: ServiceAgreementVersionStatus | null;
+  agreementAccepted: boolean;
+};
+
+/**
+ * Bounded metadata-only Project State read. It deliberately avoids
+ * loadOwnerEngagementView(), which materializes agreement terms and signature
+ * evidence that the workspace status projection does not need.
+ */
+function runReadTargetCommercialEngagementHistory(
+  database: Database,
+  input: GetEngagementForTargetInput,
+  deps: RepositoryDeps,
+  allowClosed = false
+) {
+  if (!deps.exactTargetsEnabled()) {
+    throw new ServiceEngagementError("authority_denied");
+  }
+  return database.transaction(
+    async (tx) => {
+      const project = allowClosed
+        ? await readProjectForState(tx, input.projectId)
+        : await readActiveProject(tx, input.projectId);
+      const accounts = await lockAccounts(tx, [input.actorUserId]);
+      if (!isProjectOwner(accounts.get(input.actorUserId), project)) {
+        notFound();
+      }
+      const source =
+        input.targetKind === "managed_school_application"
+          ? schoolApplication
+          : student500Application;
+      const [target] = await tx
+        .select({ ownerUserId: source.ownerUserId, revision: source.revision })
+        .from(source)
+        .where(
+          and(eq(source.projectId, project.id), eq(source.id, input.targetId))
+        )
+        .limit(1);
+      if (!target || target.ownerUserId !== project.ownerUserId) {
+        notFound();
+      }
+      const targetColumn =
+        input.targetKind === "managed_school_application"
+          ? serviceEngagementTarget.schoolApplicationId
+          : serviceEngagementTarget.student500ApplicationId;
+      const rows = await tx
+        .select({
+          engagementStatus: serviceEngagement.status,
+          engagementRevision: serviceEngagement.revision,
+          updatedAt: serviceEngagement.updatedAt,
+          reservationStatus: serviceEngagementTarget.status,
+          reservationRevision: serviceEngagementTarget.revision,
+          releasedAt: serviceEngagementTarget.releasedAt,
+          releaseKind: serviceEngagementTarget.releaseKind,
+          agreementStatus: serviceAgreementVersion.status,
+          agreementAccepted: sql<boolean>`(${serviceAgreementAcceptance.id} is not null)`,
+          createdAt: serviceEngagementTarget.createdAt,
+        })
+        .from(serviceEngagementTarget)
+        .innerJoin(
+          serviceEngagement,
+          and(
+            eq(serviceEngagement.id, serviceEngagementTarget.engagementId),
+            eq(serviceEngagement.projectId, serviceEngagementTarget.projectId)
+          )
+        )
+        .leftJoin(
+          serviceAgreementVersion,
+          and(
+            eq(
+              serviceAgreementVersion.id,
+              serviceEngagement.currentAgreementVersionId
+            ),
+            eq(serviceAgreementVersion.engagementId, serviceEngagement.id)
+          )
+        )
+        .leftJoin(
+          serviceAgreementAcceptance,
+          and(
+            eq(
+              serviceAgreementAcceptance.agreementVersionId,
+              serviceAgreementVersion.id
+            ),
+            eq(serviceAgreementAcceptance.engagementId, serviceEngagement.id),
+            eq(serviceAgreementAcceptance.projectId, project.id),
+            eq(
+              serviceAgreementAcceptance.acceptedByUserId,
+              project.ownerUserId
+            ),
+            eq(
+              serviceAgreementAcceptance.termsSha256,
+              serviceAgreementVersion.termsSha256
+            )
+          )
+        )
+        .where(
+          and(
+            eq(serviceEngagementTarget.projectId, project.id),
+            eq(serviceEngagementTarget.targetKind, input.targetKind),
+            eq(targetColumn, input.targetId)
+          )
+        )
+        .orderBy(desc(serviceEngagementTarget.createdAt))
+        .limit(51);
+      const hasMore = rows.length > 50;
+      const items = rows.slice(0, 50).map((row) => {
+        if (
+          ![
+            "draft",
+            "awaiting_customer_action",
+            "active",
+            "suspended",
+            "terminated",
+          ].includes(row.engagementStatus) ||
+          !["reserved", "released"].includes(row.reservationStatus) ||
+          (row.releaseKind !== null &&
+            !["individual", "termination"].includes(row.releaseKind))
+        ) {
+          throw new ServiceEngagementError("integrity_conflict");
+        }
+        return {
+          agreementAccepted: row.agreementAccepted,
+          agreementStatus: (row.agreementStatus ??
+            null) as ServiceAgreementVersionStatus | null,
+          createdAt: row.createdAt.toISOString(),
+          engagementRevision: row.engagementRevision,
+          engagementStatus: row.engagementStatus as ServiceEngagementStatus,
+          releasedAt: iso(row.releasedAt),
+          releaseKind:
+            row.releaseKind as TargetCommercialEngagementHistory["releaseKind"],
+          reservationRevision: row.reservationRevision,
+          reservationStatus:
+            row.reservationStatus as TargetCommercialEngagementHistory["reservationStatus"],
+          updatedAt: row.updatedAt.toISOString(),
+        } satisfies TargetCommercialEngagementHistory & { createdAt: string };
+      });
+      const currentCount = items.filter(
+        (entry) => entry.reservationStatus === "reserved"
+      ).length;
+      if (currentCount > 1) {
+        throw new ServiceEngagementError("integrity_conflict");
+      }
+      return {
+        projectRevision: project.revision,
+        targetRevision: target.revision,
+        items: hasMore ? null : items,
+        hasMore,
+      };
+    },
+    { accessMode: "read only", isolationLevel: "repeatable read" }
+  );
 }
 
 export type LoadServiceOperatorContextInput = {
@@ -994,6 +1840,7 @@ export type LoadServiceOperatorContextInput = {
     serviceMode: ServiceEngagementMode;
     scopeCodes: readonly ServiceEngagementScopeCode[];
     termsSha256: string;
+    termsSchemaVersion?: string;
   };
 };
 
@@ -1020,7 +1867,7 @@ function runLoadServiceOperatorContext(
       throw new ServiceEngagementError("forbidden");
     }
     const [engagement] = await tx
-      .select()
+      .select(compatibleServiceEngagementColumns)
       .from(serviceEngagement)
       .where(
         and(
@@ -1039,6 +1886,7 @@ function runLoadServiceOperatorContext(
       serviceMode: ServiceEngagementMode;
       scopeCodes: readonly ServiceEngagementScopeCode[];
       termsSha256: string;
+      termsSchemaVersion?: string;
     } | null = null;
     if (input.action === "author_draft") {
       if (
@@ -1053,6 +1901,7 @@ function runLoadServiceOperatorContext(
         scopeCodes: input.draft.scopeCodes,
         serviceMode: input.draft.serviceMode,
         termsSha256: input.draft.termsSha256,
+        termsSchemaVersion: input.draft.termsSchemaVersion,
       };
     } else {
       if (!input.agreementVersionId) {
@@ -1174,6 +2023,8 @@ const UUID_PATTERN =
 const RESOURCE_FINGERPRINT_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:+-]{0,127}$/u;
 
 type RepositoryDeps = {
+  /** A preparation capability, never contractual or professional authority. */
+  exactTargetsEnabled: () => boolean;
   /**
    * R1-05: optional in-transaction resource revalidator. Production composes
    * `null`, so disclosure-grant creation fails closed.
@@ -1189,7 +2040,8 @@ type RepositoryDeps = {
  */
 function runCreateAgreementVersion(
   database: Database,
-  input: CreateAgreementVersionInput
+  input: CreateAgreementVersionInput,
+  deps: RepositoryDeps
 ) {
   if (!UUID_PATTERN.test(input.agreementVersionId)) {
     throw new ServiceEngagementError("invalid_request");
@@ -1197,13 +2049,22 @@ function runCreateAgreementVersion(
   // FIX-03: never trust the caller's terms bytes. The draft is stored only when the
   // payload is exactly the canonical serialization, the hash is the hash of those
   // bytes, and scope/mode agree with what the caller claims to be authorizing.
+  const legacyTerms = serviceAgreementTermsWriteMatches({
+    scopeCodes: input.scopeCodes,
+    serviceMode: input.serviceMode,
+    termsPayload: input.termsPayload,
+    termsSha256: input.termsSha256,
+  });
+  const exactTerms = parseExactTargetAgreementTerms(
+    parseTermsPayload(input.termsPayload)
+  );
   if (
-    !serviceAgreementTermsWriteMatches({
-      scopeCodes: input.scopeCodes,
-      serviceMode: input.serviceMode,
-      termsPayload: input.termsPayload,
-      termsSha256: input.termsSha256,
-    })
+    !legacyTerms &&
+    (!exactTerms ||
+      !deps.exactTargetsEnabled() ||
+      exactTerms.payload !== input.termsPayload ||
+      exactTerms.termsSha256 !== input.termsSha256 ||
+      exactTerms.serviceMode !== input.serviceMode)
   ) {
     throw new ServiceEngagementError("invalid_request");
   }
@@ -1217,13 +2078,21 @@ function runCreateAgreementVersion(
       resultKind: "service_agreement_version",
     });
     const project = await lockProject(tx, input.projectId);
-    const engagement = await lockEngagement(tx, project.id, input.engagementId);
+    const engagement = await lockEngagement(
+      tx,
+      project.id,
+      input.engagementId,
+      deps
+    );
     const accounts = await lockAccounts(tx, [input.actorUserId]);
     const operator = await loadOperatorEligibility(
       tx,
       project.id,
       accounts.get(input.actorUserId)
     );
+    if (!operator.eligible) {
+      throw new ServiceEngagementError("forbidden");
+    }
     if (operation.replayed) {
       const [existing] = await tx
         .select()
@@ -1256,6 +2125,14 @@ function runCreateAgreementVersion(
     if (project.revision !== input.expectedProjectRevision) {
       throw new ServiceEngagementError("revision_conflict");
     }
+    if (engagement.scopeModel === "exact_targets_v2") {
+      if (!exactTerms) {
+        throw new ServiceEngagementError("invalid_request");
+      }
+      await assertExactTermsBinding(tx, engagement, input);
+    } else if (!legacyTerms) {
+      throw new ServiceEngagementError("invalid_request");
+    }
     if (
       engagement.status !== "draft" &&
       engagement.status !== "awaiting_customer_action"
@@ -1285,6 +2162,7 @@ function runCreateAgreementVersion(
         scopeCodes: input.scopeCodes,
         serviceMode: input.serviceMode,
         termsSha256: input.termsSha256,
+        termsSchemaVersion: exactTerms?.schemaVersion,
       },
       engagement,
       evidence: null,
@@ -1308,7 +2186,8 @@ function runCreateAgreementVersion(
       projectId: project.id,
       versionNumber: nextVersionNumber,
       status: "draft",
-      termsSchemaVersion: "m4-004-service-terms-v1",
+      termsSchemaVersion:
+        exactTerms?.schemaVersion ?? "m4-004-service-terms-v1",
       termsPayload: input.termsPayload,
       termsSha256: input.termsSha256,
       scopeCodes: [...input.scopeCodes],
@@ -1347,7 +2226,8 @@ function runCreateAgreementVersion(
         agreementVersionId: input.agreementVersionId,
         versionNumber: nextVersionNumber,
         status: "draft" as ServiceAgreementVersionStatus,
-        termsSchemaVersion: "m4-004-service-terms-v1",
+        termsSchemaVersion:
+          exactTerms?.schemaVersion ?? "m4-004-service-terms-v1",
         terms: parseTermsPayload(input.termsPayload),
         termsSha256: input.termsSha256,
         scopeCodes: [...input.scopeCodes],
@@ -1372,7 +2252,8 @@ function runCreateAgreementVersion(
  */
 function runIssueAgreementVersion(
   database: Database,
-  input: IssueAgreementVersionInput
+  input: IssueAgreementVersionInput,
+  deps: RepositoryDeps
 ) {
   return database.transaction(async (tx) => {
     const operation = await claimOperation(tx, {
@@ -1384,7 +2265,12 @@ function runIssueAgreementVersion(
       resultKind: "service_agreement_version",
     });
     const project = await lockProject(tx, input.projectId);
-    const engagement = await lockEngagement(tx, project.id, input.engagementId);
+    const engagement = await lockEngagement(
+      tx,
+      project.id,
+      input.engagementId,
+      deps
+    );
     const accounts = await lockAccounts(tx, [input.actorUserId]);
     const operator = await loadOperatorEligibility(
       tx,
@@ -1405,6 +2291,10 @@ function runIssueAgreementVersion(
     if (!existing) {
       notFound();
     }
+    if (!operator.eligible) {
+      throw new ServiceEngagementError("forbidden");
+    }
+    await assertStoredVersionBinding(tx, engagement, existing);
     if (operation.replayed) {
       const [acceptance] = await tx
         .select()
@@ -1547,7 +2437,8 @@ export type AcceptAgreementVersionInput = {
  */
 function runAcceptAgreementVersion(
   database: Database,
-  input: AcceptAgreementVersionInput
+  input: AcceptAgreementVersionInput,
+  deps: RepositoryDeps
 ) {
   const acceptanceId = randomUUID();
   return database.transaction(async (tx) => {
@@ -1560,7 +2451,12 @@ function runAcceptAgreementVersion(
       resultKind: "service_agreement_acceptance",
     });
     const project = await lockProject(tx, input.projectId);
-    const engagement = await lockEngagement(tx, project.id, input.engagementId);
+    const engagement = await lockEngagement(
+      tx,
+      project.id,
+      input.engagementId,
+      deps
+    );
     const accounts = await lockAccounts(tx, [input.actorUserId]);
     if (!isProjectOwner(accounts.get(input.actorUserId), project)) {
       notFound();
@@ -1610,6 +2506,7 @@ function runAcceptAgreementVersion(
     if (!version) {
       notFound();
     }
+    await assertStoredVersionBinding(tx, engagement, version);
     if (
       engagement.status !== "awaiting_customer_action" ||
       version.status !== "issued" ||
@@ -1695,7 +2592,8 @@ export type SubmitSignatureEvidenceInput = {
  */
 function runSubmitSignatureEvidence(
   database: Database,
-  input: SubmitSignatureEvidenceInput
+  input: SubmitSignatureEvidenceInput,
+  deps: RepositoryDeps
 ) {
   const evidenceId = randomUUID();
   return database.transaction(async (tx) => {
@@ -1708,7 +2606,12 @@ function runSubmitSignatureEvidence(
       resultKind: "service_signature_evidence",
     });
     const project = await lockProject(tx, input.projectId);
-    const engagement = await lockEngagement(tx, project.id, input.engagementId);
+    const engagement = await lockEngagement(
+      tx,
+      project.id,
+      input.engagementId,
+      deps
+    );
     const accounts = await lockAccounts(tx, [input.actorUserId]);
     if (!isProjectOwner(accounts.get(input.actorUserId), project)) {
       notFound();
@@ -1750,6 +2653,7 @@ function runSubmitSignatureEvidence(
     if (!version) {
       notFound();
     }
+    await assertStoredVersionBinding(tx, engagement, version);
     if (
       engagement.status !== "awaiting_customer_action" ||
       version.status !== "issued" ||
@@ -1875,7 +2779,7 @@ function runLoadSignatureVerificationTarget(
       notFound();
     }
     const [engagement] = await tx
-      .select()
+      .select(compatibleServiceEngagementColumns)
       .from(serviceEngagement)
       .where(
         and(
@@ -1924,6 +2828,16 @@ function runLoadSignatureVerificationTarget(
     if (!version) {
       throw new ServiceEngagementError("integrity_conflict");
     }
+    await assertStoredVersionBinding(tx, engagement, version);
+    if (
+      engagement.scopeModel === "exact_targets_v2" &&
+      (engagement.currentAgreementVersionId !== version.id ||
+        version.status !== "issued" ||
+        evidence.termsSha256 !== version.termsSha256 ||
+        engagement.status !== "awaiting_customer_action")
+    ) {
+      throw new ServiceEngagementError("state_conflict");
+    }
     return {
       evidenceId: evidence.id,
       engagementId: evidence.engagementId,
@@ -1969,7 +2883,8 @@ export type RecordSignatureVerificationInput = {
  */
 function runRecordSignatureVerification(
   database: Database,
-  input: RecordSignatureVerificationInput
+  input: RecordSignatureVerificationInput,
+  deps: RepositoryDeps
 ) {
   if (input.outcome.status === "unavailable") {
     throw new ServiceEngagementError("verification_unavailable");
@@ -1985,7 +2900,12 @@ function runRecordSignatureVerification(
       resultKind: "service_signature_evidence",
     });
     const project = await lockProject(tx, input.projectId);
-    const engagement = await lockEngagement(tx, project.id, input.engagementId);
+    const engagement = await lockEngagement(
+      tx,
+      project.id,
+      input.engagementId,
+      deps
+    );
     const accounts = await lockAccounts(tx, [input.actorUserId]);
     const operator = await loadOperatorEligibility(
       tx,
@@ -2021,6 +2941,16 @@ function runRecordSignatureVerification(
       .limit(1);
     if (!version) {
       throw new ServiceEngagementError("integrity_conflict");
+    }
+    await assertStoredVersionBinding(tx, engagement, version);
+    if (
+      engagement.scopeModel === "exact_targets_v2" &&
+      (engagement.currentAgreementVersionId !== version.id ||
+        version.status !== "issued" ||
+        evidence.termsSha256 !== version.termsSha256 ||
+        engagement.status !== "awaiting_customer_action")
+    ) {
+      throw new ServiceEngagementError("state_conflict");
     }
     // R1-04: the recorded outcome must belong to the exact evidence/version the
     // operator authority decided about, under a current assignment.
@@ -2117,6 +3047,8 @@ export type TransitionEngagementInput = {
   engagementId: string;
   action: ServiceEngagementLifecycleAction;
   expectedProjectRevision: number;
+  expectedEngagementRevision?: number;
+  affectedTargetsSha256?: string;
   operationId: string;
   requestHash: string;
 };
@@ -2168,6 +3100,7 @@ async function assertActivationEligible(
   if (!version || version.status !== "issued") {
     throw new ServiceEngagementError("state_conflict");
   }
+  await assertStoredVersionBinding(tx, engagement, version);
   const [acceptance] = await tx
     .select({ id: serviceAgreementAcceptance.id })
     .from(serviceAgreementAcceptance)
@@ -2210,7 +3143,8 @@ async function assertActivationEligible(
 
 function runTransitionEngagement(
   database: Database,
-  input: TransitionEngagementInput
+  input: TransitionEngagementInput,
+  deps: RepositoryDeps
 ) {
   const targetStatus = serviceLifecycleTargetStatus(input.action);
   return database.transaction(async (tx) => {
@@ -2223,7 +3157,12 @@ function runTransitionEngagement(
       resultKind: "service_engagement",
     });
     const project = await lockProject(tx, input.projectId);
-    const engagement = await lockEngagement(tx, project.id, input.engagementId);
+    const engagement = await lockEngagement(
+      tx,
+      project.id,
+      input.engagementId,
+      deps
+    );
     const accounts = await lockAccounts(tx, [input.actorUserId]);
     if (!isProjectOwner(accounts.get(input.actorUserId), project)) {
       notFound();
@@ -2237,6 +3176,25 @@ function runTransitionEngagement(
     }
     if (project.revision !== input.expectedProjectRevision) {
       throw new ServiceEngagementError("revision_conflict");
+    }
+    if (
+      engagement.scopeModel === "exact_targets_v2" &&
+      (input.action === "suspend" || input.action === "terminate")
+    ) {
+      const targets = await loadEngagementTargets(tx, engagement.id, true);
+      const expectedImpact = serviceEngagementImpactSha256({
+        projectId: project.id,
+        engagementId: engagement.id,
+        engagementRevision: engagement.revision,
+        action: input.action,
+        targets,
+      });
+      if (
+        input.expectedEngagementRevision !== engagement.revision ||
+        input.affectedTargetsSha256 !== expectedImpact
+      ) {
+        throw new ServiceEngagementError("revision_conflict");
+      }
     }
     const currentStatus = engagement.status as ServiceEngagementStatus;
     if (
@@ -2252,6 +3210,27 @@ function runTransitionEngagement(
     const nextRevision = await advanceProject(tx, project, now);
     const reactivating =
       input.action === "activate" || input.action === "resume";
+    if (
+      input.action === "terminate" &&
+      engagement.scopeModel === "exact_targets_v2"
+    ) {
+      await tx
+        .update(serviceEngagementTarget)
+        .set({
+          status: "released",
+          revision: 2,
+          releasedAt: now,
+          releasedOperationRecordId: operation.id,
+          releaseKind: "termination",
+          releasedProjectRevision: nextRevision,
+        })
+        .where(
+          and(
+            eq(serviceEngagementTarget.engagementId, engagement.id),
+            eq(serviceEngagementTarget.status, "reserved")
+          )
+        );
+    }
     const [updated] = await tx
       .update(serviceEngagement)
       .set({
@@ -2259,10 +3238,12 @@ function runTransitionEngagement(
         revision: engagement.revision + 1,
         lastProjectRevision: nextRevision,
         lastOperationRecordId: operation.id,
-        activatedAt: reactivating ? (engagement.activatedAt ?? now) : null,
+        activatedAt: reactivating
+          ? (engagement.activatedAt ?? now)
+          : engagement.activatedAt,
         activatedProjectRevision: reactivating
           ? (engagement.activatedProjectRevision ?? nextRevision)
-          : null,
+          : engagement.activatedProjectRevision,
         suspendedAt:
           input.action === "suspend"
             ? now
@@ -2275,7 +3256,7 @@ function runTransitionEngagement(
         updatedAt: now,
       })
       .where(eq(serviceEngagement.id, engagement.id))
-      .returning();
+      .returning(compatibleServiceEngagementColumns);
     if (!updated) {
       throw new ServiceEngagementError("integrity_conflict");
     }
@@ -2284,6 +3265,126 @@ function runTransitionEngagement(
       actorUserId: project.ownerUserId,
       projectRevision: nextRevision,
       eventType: lifecycleEventTypes[input.action],
+      subjectKind: "service_engagement",
+      subjectId: engagement.id,
+      operationRecordId: operation.id,
+      createdAt: now,
+    });
+    return {
+      replayed: false,
+      projectRevision: nextRevision,
+      engagement: await loadOwnerEngagementView(tx, updated),
+    };
+  });
+}
+
+export type ReleaseEngagementTargetInput = {
+  actorUserId: string;
+  projectId: string;
+  engagementId: string;
+  targetKind: ExactAgreementTarget["targetKind"];
+  targetId: string;
+  expectedProjectRevision: number;
+  expectedEngagementRevision: number;
+  operationId: string;
+  requestHash: string;
+};
+
+function runReleaseEngagementTarget(
+  database: Database,
+  input: ReleaseEngagementTargetInput,
+  deps: RepositoryDeps
+) {
+  return database.transaction(async (tx) => {
+    const operation = await claimOperation(tx, {
+      actorUserId: input.actorUserId,
+      operationId: input.operationId,
+      operationType: "service_engagement_target_release",
+      requestHash: input.requestHash,
+      resultId: input.engagementId,
+      resultKind: "service_engagement",
+    });
+    const project = await lockProject(tx, input.projectId);
+    const engagement = await lockEngagement(
+      tx,
+      project.id,
+      input.engagementId,
+      deps
+    );
+    const accounts = await lockAccounts(tx, [input.actorUserId]);
+    if (!isProjectOwner(accounts.get(input.actorUserId), project)) {
+      notFound();
+    }
+    if (engagement.scopeModel !== "exact_targets_v2") {
+      throw new ServiceEngagementError("state_conflict");
+    }
+    if (operation.replayed) {
+      return {
+        replayed: true,
+        projectRevision: project.revision,
+        engagement: await loadOwnerEngagementView(tx, engagement),
+      };
+    }
+    if (
+      project.revision !== input.expectedProjectRevision ||
+      engagement.revision !== input.expectedEngagementRevision
+    ) {
+      throw new ServiceEngagementError("revision_conflict");
+    }
+    const targetColumn =
+      input.targetKind === "managed_school_application"
+        ? serviceEngagementTarget.schoolApplicationId
+        : serviceEngagementTarget.student500ApplicationId;
+    const [target] = await tx
+      .select()
+      .from(serviceEngagementTarget)
+      .where(
+        and(
+          eq(serviceEngagementTarget.projectId, project.id),
+          eq(serviceEngagementTarget.engagementId, engagement.id),
+          eq(serviceEngagementTarget.targetKind, input.targetKind),
+          eq(targetColumn, input.targetId)
+        )
+      )
+      .for("update")
+      .limit(1);
+    if (!target) {
+      notFound();
+    }
+    if (target.status !== "reserved" || engagement.status === "terminated") {
+      throw new ServiceEngagementError("state_conflict");
+    }
+    const now = new Date();
+    const nextRevision = await advanceProject(tx, project, now);
+    await tx
+      .update(serviceEngagementTarget)
+      .set({
+        status: "released",
+        revision: 2,
+        releasedAt: now,
+        releasedOperationRecordId: operation.id,
+        releaseKind: "individual",
+        releasedProjectRevision: nextRevision,
+      })
+      .where(eq(serviceEngagementTarget.id, target.id));
+    const [updated] = await tx
+      .update(serviceEngagement)
+      .set({
+        revision: engagement.revision + 1,
+        lastProjectRevision: nextRevision,
+        lastOperationRecordId: operation.id,
+        updatedAt: now,
+      })
+      .where(eq(serviceEngagement.id, engagement.id))
+      .returning(compatibleServiceEngagementColumns);
+    if (!updated) {
+      throw new ServiceEngagementError("integrity_conflict");
+    }
+    await appendEvent(tx, {
+      projectId: project.id,
+      actorUserId: input.actorUserId,
+      projectRevision: nextRevision,
+      eventType: "service_engagement_target_released",
       subjectKind: "service_engagement",
       subjectId: engagement.id,
       operationRecordId: operation.id,
@@ -2945,32 +4046,47 @@ export function createServiceEngagementRepository(
 ) {
   const database = options.database ?? db;
   const deps: RepositoryDeps = {
+    exactTargetsEnabled:
+      options.exactTargetsEnabled ?? exactTargetEngagementEnabled,
     resourceRevalidator: options.resourceRevalidator ?? null,
   };
   return {
     createEngagement: (input: CreateEngagementInput) =>
-      runCreateEngagement(database, input),
+      runCreateEngagement(database, input, deps),
     listEngagements: (input: ListEngagementsInput) =>
       runListEngagements(database, input),
     getEngagement: (input: GetEngagementInput) =>
       runGetEngagement(database, input),
+    getEngagementForTarget: (input: GetEngagementForTargetInput) =>
+      runGetEngagementForTarget(database, input, deps),
+    readTargetCommercialEngagementHistory: (
+      input: GetEngagementForTargetInput
+    ) => runReadTargetCommercialEngagementHistory(database, input, deps, true),
+    readProjectServiceIntent: (input: ProjectServiceIntentInput) =>
+      runReadProjectServiceIntent(database, input, deps),
+    readProjectServiceIntentForState: (input: ProjectServiceIntentInput) =>
+      runReadProjectServiceIntent(database, input, deps, true, true),
+    setProjectServiceIntent: (input: SetProjectServiceIntentInput) =>
+      runSetProjectServiceIntent(database, input, deps),
     createAgreementVersion: (input: CreateAgreementVersionInput) =>
-      runCreateAgreementVersion(database, input),
+      runCreateAgreementVersion(database, input, deps),
     issueAgreementVersion: (input: IssueAgreementVersionInput) =>
-      runIssueAgreementVersion(database, input),
+      runIssueAgreementVersion(database, input, deps),
     acceptAgreementVersion: (input: AcceptAgreementVersionInput) =>
-      runAcceptAgreementVersion(database, input),
+      runAcceptAgreementVersion(database, input, deps),
     submitSignatureEvidence: (input: SubmitSignatureEvidenceInput) =>
-      runSubmitSignatureEvidence(database, input),
+      runSubmitSignatureEvidence(database, input, deps),
     loadServiceOperatorContext: (input: LoadServiceOperatorContextInput) =>
       runLoadServiceOperatorContext(database, input),
     loadSignatureVerificationTarget: (
       input: LoadSignatureVerificationTargetInput
     ) => runLoadSignatureVerificationTarget(database, input),
     recordSignatureVerification: (input: RecordSignatureVerificationInput) =>
-      runRecordSignatureVerification(database, input),
+      runRecordSignatureVerification(database, input, deps),
     transitionEngagement: (input: TransitionEngagementInput) =>
-      runTransitionEngagement(database, input),
+      runTransitionEngagement(database, input, deps),
+    releaseEngagementTarget: (input: ReleaseEngagementTargetInput) =>
+      runReleaseEngagementTarget(database, input, deps),
     createDisclosureGrant: (input: CreateDisclosureGrantInput) =>
       runCreateDisclosureGrant(database, input, deps),
     listDisclosureGrants: (input: ListDisclosureGrantsInput) =>

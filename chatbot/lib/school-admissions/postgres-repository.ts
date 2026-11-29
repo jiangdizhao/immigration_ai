@@ -634,72 +634,97 @@ export function createPostgresSchoolAdmissionsStore(): SchoolAdmissionsStore {
     },
 
     async createCase(input) {
-      return db.transaction(async (tx) => {
-        await lockProjectAuthority(tx, {
-          actorUserId: input.operation.actorUserId,
-          projectId: input.projectId,
-        });
-        const caseId = randomUUID();
-        const claim = await claimOperation(tx, {
-          caseId,
-          operation: input.operation,
-          projectId: input.projectId,
-          resultId: caseId,
-          resultKind: "school_admission_case",
-        });
-        if (claim.kind === "replay") {
-          const [row] = await tx
-            .select()
-            .from(schoolAdmissionCase)
-            .where(
-              and(
-                eq(schoolAdmissionCase.id, claim.resultId),
-                eq(schoolAdmissionCase.projectId, input.projectId),
-                eq(schoolAdmissionCase.ownerUserId, input.ownerUserId)
+      try {
+        return await db.transaction(async (tx) => {
+          await lockProjectAuthority(tx, {
+            actorUserId: input.operation.actorUserId,
+            projectId: input.projectId,
+          });
+          const caseId = randomUUID();
+          const claim = await claimOperation(tx, {
+            caseId,
+            operation: input.operation,
+            projectId: input.projectId,
+            resultId: caseId,
+            resultKind: "school_admission_case",
+          });
+          if (claim.kind === "replay") {
+            const [row] = await tx
+              .select()
+              .from(schoolAdmissionCase)
+              .where(
+                and(
+                  eq(schoolAdmissionCase.id, claim.resultId),
+                  eq(schoolAdmissionCase.projectId, input.projectId),
+                  eq(schoolAdmissionCase.ownerUserId, input.ownerUserId)
+                )
               )
-            )
-            .limit(1);
+              .limit(1);
+            if (!row) {
+              fail("integrity_conflict");
+            }
+            return { replayed: true, value: toCaseRecord(row) };
+          }
+          const [{ count }] = await tx
+            .select({ count: sql<number>`count(*)::int` })
+            .from(schoolAdmissionCase)
+            .where(eq(schoolAdmissionCase.projectId, input.projectId));
+          if ((count ?? 0) >= 16) {
+            fail("limit_exceeded");
+          }
+          const [row] = await tx
+            .insert(schoolAdmissionCase)
+            .values({
+              applicationId: input.applicationId,
+              courseTitle: input.courseTitle,
+              id: caseId,
+              institutionName: input.institutionName,
+              intakeLabel: input.intakeLabel,
+              originKind: input.originKind,
+              ownerUserId: input.ownerUserId,
+              projectId: input.projectId,
+              serviceMode: input.serviceMode,
+            })
+            .returning();
           if (!row) {
             fail("integrity_conflict");
           }
-          return { replayed: true, value: toCaseRecord(row) };
-        }
-        const [{ count }] = await tx
-          .select({ count: sql<number>`count(*)::int` })
-          .from(schoolAdmissionCase)
-          .where(eq(schoolAdmissionCase.projectId, input.projectId));
-        if ((count ?? 0) >= 16) {
-          fail("limit_exceeded");
-        }
-        const [row] = await tx
-          .insert(schoolAdmissionCase)
-          .values({
-            applicationId: input.applicationId,
-            courseTitle: input.courseTitle,
-            id: caseId,
-            institutionName: input.institutionName,
-            intakeLabel: input.intakeLabel,
-            originKind: input.originKind,
-            ownerUserId: input.ownerUserId,
+          await appendEvent(tx, {
+            actorUserId: input.operation.actorUserId,
+            caseId,
+            caseRevision: row.revision,
+            eventType: "school_admission_case_created",
+            operationRecordId: claim.operationRecordId,
             projectId: input.projectId,
-            serviceMode: input.serviceMode,
-          })
-          .returning();
-        if (!row) {
-          fail("integrity_conflict");
-        }
-        await appendEvent(tx, {
-          actorUserId: input.operation.actorUserId,
-          caseId,
-          caseRevision: row.revision,
-          eventType: "school_admission_case_created",
-          operationRecordId: claim.operationRecordId,
-          projectId: input.projectId,
-          subjectId: caseId,
-          subjectKind: "school_admission_case",
+            subjectId: caseId,
+            subjectKind: "school_admission_case",
+          });
+          return { replayed: false, value: toCaseRecord(row) };
         });
-        return { replayed: false, value: toCaseRecord(row) };
-      });
+      } catch (error) {
+        let current: unknown = error;
+        for (
+          let depth = 0;
+          depth < 4 && current && typeof current === "object";
+          depth += 1
+        ) {
+          const detail = current as {
+            code?: unknown;
+            constraint?: unknown;
+            constraint_name?: unknown;
+            cause?: unknown;
+          };
+          if (
+            detail.code === "23514" &&
+            (detail.constraint ?? detail.constraint_name) ===
+              "SchoolAdmissionCase_intent_reconcile"
+          ) {
+            fail("state_conflict");
+          }
+          current = detail.cause;
+        }
+        throw error;
+      }
     },
 
     async updateServiceMode(input) {

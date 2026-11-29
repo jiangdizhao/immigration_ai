@@ -71,7 +71,12 @@ export function observeM8PackageTarget(
     // of the application, so a review of it would authorize the wrong thing.
     return { reasonCode: "package_not_current", status: "untrusted" };
   }
-  if (current.version <= 0 || current.manifestSha256.length !== 64) {
+  if (
+    current.version <= 0 ||
+    !Number.isSafeInteger(current.targetVersion) ||
+    current.targetVersion <= 0 ||
+    current.manifestSha256.length !== 64
+  ) {
     return { reasonCode: "package_identity_invalid", status: "untrusted" };
   }
   const identity: ManagedTargetIdentity = {
@@ -79,7 +84,9 @@ export function observeM8PackageTarget(
     targetId: input.targetId,
     targetKind: input.targetKind as ManagedTargetKind,
     targetSha256: current.manifestSha256,
-    targetVersion: current.version,
+    // Managed target identity is the School/Student application revision. The M8
+    // package sequence remains `current.version` and is bound separately by M8.
+    targetVersion: current.targetVersion,
   };
   return {
     identity,

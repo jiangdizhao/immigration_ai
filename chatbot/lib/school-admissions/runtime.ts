@@ -2,10 +2,12 @@
 import "server-only";
 
 import { auth } from "@/app/(auth)/auth";
+import { loadManagedHandoffSnapshot } from "@/lib/db/managed-handoff-snapshot-repository";
 import { schoolAdmissionsSchemaAvailable } from "@/lib/db/school-admissions-schema-availability";
 import { schoolApplicationSchemaAvailable } from "@/lib/db/school-application-schema-availability";
 import { evaluateManagedHandoffReadiness } from "@/lib/managed-handoff/evaluator";
 import { denyAllManagedHandoffPorts } from "@/lib/managed-handoff/ports";
+import { managedHandoffPortsFromSnapshot } from "@/lib/managed-handoff/snapshot";
 import { unavailableManagedTargetProvider } from "@/lib/professional-review/target-provider";
 import { projectChatWritesEnabled } from "@/lib/projects/chat-policy";
 import { SCHOOL_APPLICATION_TARGET_KIND } from "@/lib/school-applications/contracts";
@@ -40,8 +42,8 @@ import { createSchoolAdmissionsService } from "./service";
  *   provenance model exists;
  * - drafting is `disabled` (no approved model provider, no data egress);
  * - exceptions/outcomes cannot be verified (no approved authority);
- * - managed readiness is the M4-007 evaluator composed with deny-all ports, so it
- *   can only answer NOT_READY or UNKNOWN and never submits anything.
+ * - managed readiness reads the exact target when available, but unresolved
+ *   channel, signature, payment and confirmation authorities remain fail-closed.
  *
  * `PHASE13_SCHOOL_ADMISSIONS_ENABLED` defaults OFF, so the whole surface is
  * absent until an explicit owner decision, and the schema probe fails closed
@@ -174,6 +176,27 @@ const educationPort: SchoolAdmissionsEducationPort = {
 
 const managedPort: SchoolAdmissionsManagedPort = {
   async evaluate(input) {
+    let ports = denyAllManagedHandoffPorts(unavailableManagedTargetProvider);
+    try {
+      const snapshot = await loadManagedHandoffSnapshot({
+        actorUserId: input.actorUserId,
+        projectId: input.projectId,
+        targetId: input.applicationId,
+        targetKind: SCHOOL_APPLICATION_TARGET_KIND,
+        credential: "unavailable",
+        resolvedTarget: null,
+      });
+      ports = managedHandoffPortsFromSnapshot(snapshot, {
+        targetProvider: unavailableManagedTargetProvider,
+        policy: {
+          confirmation: { status: "policy_unknown" },
+          signatureAuthority: "unapproved",
+          paymentValidity: "untrusted",
+        },
+      });
+    } catch {
+      // A failed or unauthorized source read is UNKNOWN, never absence or authority.
+    }
     const result = await evaluateManagedHandoffReadiness(
       {
         actorUserId: input.actorUserId,
@@ -186,7 +209,7 @@ const managedPort: SchoolAdmissionsManagedPort = {
         // VIP is context only; it is never a readiness input.
         vipEntitlementActive: false,
       },
-      denyAllManagedHandoffPorts(unavailableManagedTargetProvider)
+      ports
     );
     return {
       checkedAt: new Date(result.checkedAt),

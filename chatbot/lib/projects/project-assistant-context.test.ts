@@ -26,6 +26,7 @@ import type {
   ProjectStateProvenance,
   ProjectStateStudent500,
 } from "@/lib/workspace/project-state";
+import { unavailableCommercialTarget } from "@/lib/workspace/project-state";
 import { buildProjectWorkflowProjection } from "@/lib/workspace/project-workflows";
 import {
   buildProjectAssistantContext,
@@ -159,6 +160,7 @@ const studentRecord = (
     ],
     snapshots: [],
   },
+  commercial: unavailableCommercialTarget(),
   responsibleActor: "unknown",
   provenance: provenance(id, "student500_application"),
 });
@@ -244,6 +246,160 @@ test("bounded Project brief preserves independent schools, action targets, unkno
     true
   );
   assert.equal(packet.omissions.schoolApplications, 0);
+});
+
+test("commercial target context separates intent, exact engagement, route, form and recipient-stage history", () => {
+  const input = state();
+  const school = input.matters.schoolApplications?.[0];
+  assert.ok(school);
+  Object.assign(school, {
+    commercial: {
+      sourceState: "available",
+      reasonCode: null,
+      sourceRevision: 3,
+      intent: {
+        state: "recorded",
+        value: "managed_requested",
+        source: "target_intent",
+        revision: 2,
+      },
+      engagement: {
+        state: "current",
+        lifecycle: "active",
+        agreement: "accepted",
+        targetReservation: "reserved",
+        targetReservationRevision: 1,
+        revision: 4,
+        historyCount: 1,
+      },
+      route: {
+        state: "current",
+        mode: "managed_first_tier",
+        revision: 2,
+        reasonCode: null,
+      },
+      form: {
+        applicability: "required",
+        availability: "available",
+        version: 1,
+      },
+      assignment: {
+        state: "unavailable",
+        purpose: null,
+        revision: null,
+      },
+      handoff: {
+        authorization: "ineffective",
+        lifecycle: "requested",
+        nextAction: "await_handoff",
+        nextParty: "professional",
+        targetVersion: 3,
+        packageVersion: 1,
+        reasonCodes: ["professional_authority_denied"],
+      },
+      externalRecords: [
+        {
+          kind: "external_submission",
+          stage: "first_tier_acknowledgement",
+          recipient: "first_tier",
+          provenance: "customer_reported",
+          verification: "unverified",
+          occurredAt: "2026-11-28T00:00:00Z",
+          recordedAt: "2026-11-28T00:01:00Z",
+          packageVersion: 1,
+        },
+      ],
+      blockers: ["professional_authority_denied"],
+    },
+  });
+  input.matters.student500Applications = [studentRecord("visa-only", null)];
+  const visa = input.matters.student500Applications[0];
+  Object.assign(visa, {
+    commercial: {
+      sourceState: "available",
+      reasonCode: null,
+      sourceRevision: 2,
+      intent: {
+        state: "recorded",
+        value: "managed_requested",
+        source: "target_intent",
+        revision: 1,
+      },
+      engagement: {
+        state: "not_recorded",
+        lifecycle: null,
+        agreement: null,
+        targetReservation: null,
+        targetReservationRevision: null,
+        revision: null,
+        historyCount: 0,
+      },
+      route: {
+        state: "not_applicable",
+        mode: null,
+        revision: null,
+        reasonCode: null,
+      },
+      form: {
+        applicability: "not_applicable",
+        availability: "not_applicable",
+        version: null,
+      },
+      assignment: { state: "not_recorded", purpose: null, revision: null },
+      handoff: {
+        authorization: "not_recorded",
+        lifecycle: null,
+        nextAction: "build_package",
+        nextParty: "customer",
+        targetVersion: null,
+        packageVersion: null,
+        reasonCodes: [],
+      },
+      externalRecords: [],
+      blockers: [],
+    },
+  });
+  const packet = buildProjectAssistantContext(input);
+  const projectedSchoolCommercial =
+    packet.indexes.schoolApplications?.[0]?.commercial;
+  if (
+    !projectedSchoolCommercial ||
+    projectedSchoolCommercial.sourceState !== "available"
+  ) {
+    assert.fail("expected available school commercial state");
+  }
+  assert.equal(projectedSchoolCommercial.intent.value, "managed_requested");
+  assert.equal(projectedSchoolCommercial.route.mode, "managed_first_tier");
+  assert.equal(
+    projectedSchoolCommercial.externalRecords[0]?.stage,
+    "first_tier_acknowledgement"
+  );
+  const projectedVisaCommercial =
+    packet.indexes.student500Applications?.[0]?.commercial;
+  if (
+    !projectedVisaCommercial ||
+    projectedVisaCommercial.sourceState !== "available"
+  ) {
+    assert.fail("expected available Student 500 commercial state");
+  }
+  assert.equal(projectedVisaCommercial.route.state, "not_applicable");
+  const serialized = JSON.stringify(packet);
+  for (const forbidden of [
+    "authorizationId",
+    "engagementId",
+    "handoffId",
+    "evidenceRef",
+    "termsPayload",
+    "termsSha256",
+    "signatureEvidence",
+    "staffUserId",
+    "recipientOrganizationId",
+    "recipientUserId",
+    "agreementVersionId",
+    "formVersionId",
+  ]) {
+    assert.equal(serialized.includes(forbidden), false);
+  }
 });
 
 test("large M1-bounded Projects retain every school, Admissions and Student 500 identity", () => {

@@ -115,6 +115,8 @@ async function readManagedReadiness(input: {
   readonly targetId: string;
   readonly targetVersion: number;
   readonly targetSha256: string;
+  readonly packageVersionId: string;
+  readonly packageVersion: number;
 }): Promise<ManagedHandoffResult | "unavailable"> {
   try {
     const exact = await readExactPackage(input);
@@ -177,6 +179,15 @@ async function readManagedReadiness(input: {
         messagingConsentPresent: false,
         projectId: input.projectId,
         target: { targetId: input.targetId, targetKind: input.targetKind },
+        ...(input.targetKind === "managed_school_application"
+          ? {
+              schoolPackage: {
+                packageVersionId: input.packageVersionId,
+                packageVersion: input.packageVersion,
+                manifestSha256: input.targetSha256,
+              },
+            }
+          : {}),
         vipEntitlementActive: false,
       },
       managedHandoffPortsFromSnapshot(snapshot, {

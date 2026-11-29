@@ -21,7 +21,7 @@ import {
  *
  * Nothing here evaluates a legal criterion. The requirement keys and their legal
  * applicability come from the accepted M6.1 resolver; this module only maps
- * *evidence coverage* onto those dimensions.
+ *evidence coverage* onto those dimensions.
  */
 
 export const STUDENT_500_PREPARATION_SCHEMA =

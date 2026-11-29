@@ -277,7 +277,10 @@ test("the harness implements its scenarios instead of skipping them", () => {
   const exitAssignment = harness.indexOf("exitCode = 1;");
   const exitReturn = harness.indexOf("return exitCode;");
   assert.ok(finallyIndex > 0 && exitAssignment > finallyIndex);
-  assert.ok(exitReturn > exitAssignment, "the success return must follow the finally block");
+  assert.ok(
+    exitReturn > exitAssignment,
+    "the success return must follow the finally block"
+  );
   assert.equal(
     /return\s/u.test(harness.slice(finallyIndex, exitAssignment)),
     false,

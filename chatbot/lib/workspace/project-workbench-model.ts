@@ -1,5 +1,5 @@
-import type { ProjectJourney, ProjectJourneyNode } from "./project-journey";
 import type { ActiveStepSelectionV1 } from "./active-step-context";
+import type { ProjectJourney, ProjectJourneyNode } from "./project-journey";
 import {
   defaultWorkflowTaskForTarget,
   projectGoalTask,
@@ -187,12 +187,8 @@ export function projectWorkbenchEffectiveTask(input: {
   selectedTaskId: string | null;
   selectedTaskSelection: ActiveStepSelectionV1 | null;
 }): ProjectWorkbenchEffectiveTask {
-  const {
-    journey,
-    selectedNodeId,
-    selectedTaskId,
-    selectedTaskSelection,
-  } = input;
+  const { journey, selectedNodeId, selectedTaskId, selectedTaskSelection } =
+    input;
   const selectedNode = projectWorkbenchNodeById(journey, selectedNodeId);
   if (selectedNodeId !== null && !selectedNode) {
     return { status: "unavailable", reason: "selected_target_missing" };

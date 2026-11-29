@@ -17,15 +17,22 @@ import {
   projectMembership,
   projectResourceDisclosureGrant,
   projectStaffAssignment,
+  schoolApplication,
   serviceAgreementAcceptance,
   serviceAgreementVersion,
   serviceEngagement,
+  serviceEngagementTarget,
   servicePaymentCondition,
   servicePaymentEvidence,
   servicePaymentResolution,
   serviceSignatureEvidence,
+  student500Application,
   studyJourneyProject,
+  user,
 } from "./schema";
+import { compatibleServiceEngagementColumns } from "./service-engagement-columns";
+import { exactTargetEngagementSchemaAvailable } from "./service-engagement-schema-availability";
+import { isStudent500SnapshotTargetAuthorized } from "./student500-snapshot-target-access";
 
 type Database = ReturnType<typeof getLazyDatabase>;
 
@@ -60,10 +67,62 @@ export type LoadManagedHandoffSnapshotInput = {
   credential: ProfessionalCredentialObservation;
 };
 
+/** Caller has established actor and schema availability inside the same snapshot. */
+export async function loadExactTargetEngagement(
+  tx: Parameters<Parameters<Database["transaction"]>[0]>[0],
+  input: Pick<
+    LoadManagedHandoffSnapshotInput,
+    "projectId" | "targetId" | "targetKind"
+  >
+) {
+  const targetColumn =
+    input.targetKind === "managed_school_application"
+      ? serviceEngagementTarget.schoolApplicationId
+      : serviceEngagementTarget.student500ApplicationId;
+  const engagements = await tx
+    .select({
+      ...compatibleServiceEngagementColumns,
+      targetReservationId: serviceEngagementTarget.id,
+      targetReservationRevision: serviceEngagementTarget.revision,
+      targetReservationStatus: serviceEngagementTarget.status,
+    })
+    .from(serviceEngagement)
+    .innerJoin(
+      serviceEngagementTarget,
+      and(
+        eq(serviceEngagementTarget.engagementId, serviceEngagement.id),
+        eq(serviceEngagementTarget.projectId, serviceEngagement.projectId)
+      )
+    )
+    .where(
+      and(
+        eq(serviceEngagement.projectId, input.projectId),
+        eq(serviceEngagement.scopeModel, "exact_targets_v2"),
+        ne(serviceEngagement.status, "terminated"),
+        eq(serviceEngagementTarget.targetKind, input.targetKind),
+        eq(targetColumn, input.targetId),
+        eq(serviceEngagementTarget.status, "reserved")
+      )
+    )
+    .limit(2);
+  if (engagements.length > 1) {
+    throw new Error("ambiguous_exact_engagement");
+  }
+  return engagements[0] ?? null;
+}
+
 export async function loadManagedHandoffSnapshot(
   input: LoadManagedHandoffSnapshotInput,
-  options: { database?: Database } = {}
+  options: {
+    database?: Database;
+    schemaAvailable?: () => Promise<boolean>;
+  } = {}
 ): Promise<ManagedHandoffSnapshot> {
+  if (
+    !(await (options.schemaAvailable ?? exactTargetEngagementSchemaAvailable)())
+  ) {
+    throw new Error("exact_target_schema_unavailable");
+  }
   const database = options.database ?? db;
   return database.transaction(
     async (tx) => {
@@ -113,6 +172,67 @@ export async function loadManagedHandoffSnapshot(
           };
         }
       }
+      if (!project || !membership || membership.status === "none") {
+        throw new Error("managed_handoff_project_actor_unavailable");
+      }
+      // School applications are creator-private even inside a shared Project.
+      // A missing or archived target cannot authorize an observation either.
+      if (input.targetKind === "managed_school_application") {
+        const [school] = await tx
+          .select({
+            id: schoolApplication.id,
+            status: schoolApplication.status,
+          })
+          .from(schoolApplication)
+          .where(
+            and(
+              eq(schoolApplication.projectId, input.projectId),
+              eq(schoolApplication.id, input.targetId),
+              eq(schoolApplication.ownerUserId, input.actorUserId)
+            )
+          )
+          .limit(1);
+        if (!school || school.status === "archived") {
+          throw new Error("managed_handoff_target_unavailable");
+        }
+      } else {
+        // Mirror Student 500's service contract before reading any engagement,
+        // signature, payment, review or disclosure metadata: only an eligible
+        // customer who owns this exact, live target may observe its readiness.
+        const [actor] = await tx
+          .select({ email: user.email, role: user.role })
+          .from(user)
+          .where(eq(user.id, input.actorUserId))
+          .limit(1);
+        const [application] = await tx
+          .select({
+            id: student500Application.id,
+            ownerUserId: student500Application.ownerUserId,
+            projectId: student500Application.projectId,
+            status: student500Application.status,
+          })
+          .from(student500Application)
+          .where(
+            and(
+              eq(student500Application.projectId, input.projectId),
+              eq(student500Application.id, input.targetId),
+              eq(student500Application.ownerUserId, input.actorUserId)
+            )
+          )
+          .limit(1);
+        if (
+          !isStudent500SnapshotTargetAuthorized({
+            actor,
+            application: application ?? null,
+            actorUserId: input.actorUserId,
+            projectAccess: membership.status,
+            projectId: input.projectId,
+            targetId: input.targetId,
+          })
+        ) {
+          throw new Error("managed_handoff_target_unavailable");
+        }
+      }
 
       // M4-002: the live named-lawyer assignment for this Project.
       const assignments = await tx
@@ -142,18 +262,9 @@ export async function loadManagedHandoffSnapshot(
                     : "revoked",
             };
 
-      // M4-004: the live engagement, its service mode and accepted scope set.
-      const [engagement] = await tx
-        .select()
-        .from(serviceEngagement)
-        .where(
-          and(
-            eq(serviceEngagement.projectId, input.projectId),
-            ne(serviceEngagement.status, "terminated")
-          )
-        )
-        .orderBy(desc(serviceEngagement.createdAt))
-        .limit(1);
+      // Only an exact, live reservation may identify this application's agreement.
+      // Legacy Project-wide engagements never establish an application target.
+      const engagement = await loadExactTargetEngagement(tx, input);
 
       const engagementState: ManagedHandoffSnapshot["engagement"] = engagement
         ? {
@@ -167,6 +278,9 @@ export async function loadManagedHandoffSnapshot(
                 : engagement.status === "suspended"
                   ? "suspended"
                   : "awaiting_customer_action",
+            targetReservationId: engagement.targetReservationId,
+            targetReservationRevision: engagement.targetReservationRevision,
+            targetReservationStatus: "reserved",
           }
         : { status: "missing" };
 

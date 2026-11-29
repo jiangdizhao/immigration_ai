@@ -96,7 +96,7 @@ test("an unknown configuration falls back to the stricter manifest provider", as
     );
     assert.equal(screening.submissionStatus, "not_submission_ready");
   } finally {
-    delete process.env.STUDENT_500_LEGAL_SOURCE_PROVIDER;
+    process.env.STUDENT_500_LEGAL_SOURCE_PROVIDER = undefined;
   }
 });
 

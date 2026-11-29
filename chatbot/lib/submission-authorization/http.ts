@@ -4,6 +4,7 @@ import {
   EXTERNAL_OUTCOME_CODES,
   EXTERNAL_RECORD_KINDS,
   EXTERNAL_SUBMISSION_CHANNELS,
+  SCHOOL_EXTERNAL_STAGES,
   SubmissionAuthorizationError,
 } from "./contracts";
 import type { SubmissionAuthorizationService } from "./service";
@@ -86,6 +87,8 @@ const recordExternalBody = z
     packageVersionId: z.string().regex(UUID),
     provenance: z.enum(EXTERNAL_EVIDENCE_PROVENANCES),
     reference: z.string().min(1).max(128).nullish(),
+    schoolStage: z.enum(SCHOOL_EXTERNAL_STAGES).nullish(),
+    schoolOutcomeId: z.string().regex(UUID).nullish(),
   })
   .strict();
 
@@ -108,6 +111,7 @@ type HandlerDependencies = {
     | "authorizeManagedService"
     | "authorizeSelfService"
     | "get"
+    | "getForAssignedStaff"
     | "recordExternalRecord"
     | "requestHandoff"
     | "transitionHandoff"
@@ -259,7 +263,15 @@ export function createSubmissionAuthorizationHandlers(
         const url = new URL(request.url);
         const targetKind = url.searchParams.get("targetKind");
         const targetId = url.searchParams.get("targetId") ?? "";
+        const viewMode = url.searchParams.get("view");
         if (
+          [...url.searchParams.keys()].some(
+            (key) => !["targetKind", "targetId", "view"].includes(key)
+          ) ||
+          url.searchParams.getAll("targetKind").length !== 1 ||
+          url.searchParams.getAll("targetId").length !== 1 ||
+          url.searchParams.getAll("view").length > 1 ||
+          (viewMode !== null && viewMode !== "staff") ||
           (targetKind !== "managed_school_application" &&
             targetKind !== "student_500_visa_application") ||
           !UUID.test(targetId)
@@ -270,7 +282,9 @@ export function createSubmissionAuthorizationHandlers(
           );
         }
         return jsonResponse(
-          await deps.service.get({
+          await (viewMode === "staff"
+            ? deps.service.getForAssignedStaff
+            : deps.service.get)({
             actorUserId,
             projectId,
             targetId,
@@ -358,6 +372,8 @@ export function createSubmissionAuthorizationHandlers(
                 projectId,
                 provenance: input.provenance,
                 reference: input.reference ?? null,
+                schoolStage: input.schoolStage ?? null,
+                schoolOutcomeId: input.schoolOutcomeId ?? null,
                 targetId: input.targetId,
                 targetKind: input.targetKind,
               });

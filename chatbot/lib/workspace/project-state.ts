@@ -112,6 +112,111 @@ export type ProjectStateOutcome = {
   superseded: boolean;
 };
 
+/**
+ * Read-only, target-bound commercial facts assembled from the existing M4/M8
+ * authorities. Identifiers for contracts, staff, forms and handoffs are
+ * intentionally omitted; this is a status projection, not an authorization
+ * token or a second workflow record.
+ */
+export type ProjectStateCommercialTarget = {
+  sourceState: "available" | "restricted" | "unavailable" | "disabled";
+  reasonCode: string | null;
+  sourceRevision: number;
+  intent: {
+    state: "recorded" | "not_recorded" | "unavailable";
+    value: "self_service" | "managed_requested" | null;
+    source: "admission_case" | "target_intent" | null;
+    revision: number | null;
+  };
+  engagement: {
+    state: "current" | "historical" | "not_recorded" | "unavailable";
+    lifecycle: string | null;
+    agreement:
+      | "accepted"
+      | "issued_unaccepted"
+      | "not_issued"
+      | "unknown"
+      | null;
+    targetReservation: "reserved" | "released" | null;
+    targetReservationRevision: number | null;
+    revision: number | null;
+    historyCount: number | null;
+  };
+  route: {
+    state:
+      | "not_applicable"
+      | "not_recorded"
+      | "current"
+      | "stale"
+      | "unavailable";
+    mode:
+      | "diy"
+      | "managed_unselected"
+      | "managed_direct"
+      | "managed_first_tier"
+      | null;
+    revision: number | null;
+    reasonCode: string | null;
+  };
+  form: {
+    applicability:
+      | "required"
+      | "not_required"
+      | "unknown"
+      | "unavailable"
+      | "not_applicable";
+    availability: "available" | "unavailable" | "unknown" | "not_applicable";
+    version: number | null;
+  };
+  assignment: {
+    state:
+      | "active"
+      | "pending"
+      | "revoked"
+      | "stale"
+      | "not_recorded"
+      | "unavailable";
+    purpose: "school_preparation" | "school_handoff" | null;
+    revision: number | null;
+  };
+  handoff: {
+    authorization:
+      | "effective"
+      | "ineffective"
+      | "unknown"
+      | "not_recorded"
+      | "unavailable";
+    lifecycle:
+      | "requested"
+      | "accepted"
+      | "declined"
+      | "cancelled"
+      | "superseded"
+      | null;
+    nextAction: string | null;
+    nextParty:
+      | "customer"
+      | "professional"
+      | "first_tier"
+      | "institution"
+      | "unknown";
+    targetVersion: number | null;
+    packageVersion: number | null;
+    reasonCodes: string[];
+  };
+  externalRecords: Array<{
+    kind: "external_submission" | "external_outcome";
+    stage: string | null;
+    recipient: "first_tier" | "institution" | null;
+    provenance: string;
+    verification: "unverified" | "verified";
+    occurredAt: string;
+    recordedAt: string;
+    packageVersion: number;
+  }>;
+  blockers: string[];
+};
+
 export type ProjectStateAdmission = {
   caseId: string;
   originKind:
@@ -176,6 +281,7 @@ export type ProjectStateSchoolApplication = {
     staleReasonCodes: string[];
   } | null;
   linkedAdmissionsCase: ProjectStateAdmission | null;
+  commercial: ProjectStateCommercialTarget;
   responsibleActor: "unknown";
   provenance: ProjectStateProvenance;
 };
@@ -227,6 +333,7 @@ export type ProjectStateStudent500 = {
       createdAt: string;
     }>;
   };
+  commercial: ProjectStateCommercialTarget;
   responsibleActor: "unknown";
   provenance: ProjectStateProvenance;
 };
@@ -311,6 +418,7 @@ export type ProjectStateSchoolApplicationInput = {
   updatedAt: string;
   archivedAt: string | null;
   events: readonly ProjectStateEvent[];
+  commercial?: ProjectStateCommercialTarget;
 };
 
 export type ProjectStateAdmissionInput = {
@@ -361,6 +469,7 @@ export type ProjectStateStudent500Input = {
   updatedAt: string;
   archivedAt: string | null;
   events: readonly ProjectStateEvent[];
+  commercial?: ProjectStateCommercialTarget;
 };
 
 export type ProjectStatePreparationInput = {
@@ -409,6 +518,50 @@ export type ProjectStateInput = {
     | null;
   facts: ProjectState["facts"];
 };
+
+export function unavailableCommercialTarget(
+  sourceState: ProjectStateCommercialTarget["sourceState"] = "unavailable",
+  reasonCode: string | null = "commercial_state_unavailable"
+): ProjectStateCommercialTarget {
+  return {
+    assignment: { purpose: null, revision: null, state: "unavailable" },
+    blockers: reasonCode ? [reasonCode] : [],
+    engagement: {
+      agreement: null,
+      historyCount: null,
+      lifecycle: null,
+      revision: null,
+      state: "unavailable",
+      targetReservation: null,
+      targetReservationRevision: null,
+    },
+    externalRecords: [],
+    form: {
+      applicability: sourceState === "disabled" ? "unavailable" : "unknown",
+      availability: sourceState === "disabled" ? "unavailable" : "unknown",
+      version: null,
+    },
+    handoff: {
+      authorization: "unavailable",
+      lifecycle: null,
+      nextAction: null,
+      nextParty: "unknown",
+      targetVersion: null,
+      packageVersion: null,
+      reasonCodes: reasonCode ? [reasonCode] : [],
+    },
+    intent: { revision: null, source: null, state: "unavailable", value: null },
+    reasonCode,
+    route: {
+      mode: null,
+      revision: null,
+      reasonCode,
+      state: "unavailable",
+    },
+    sourceRevision: 0,
+    sourceState,
+  };
+}
 
 function eventOrder(left: ProjectStateEvent, right: ProjectStateEvent): number {
   const leftTime = Date.parse(left.createdAt);
@@ -657,6 +810,7 @@ function buildStudent500(input: {
   return {
     applicationId: application.applicationId,
     applicationPlace: application.context.applicationPlace,
+    commercial: application.commercial ?? unavailableCommercialTarget(),
     coeStatus: application.context.coeStatus,
     entryRoute: route,
     missingInformationCodes: [...application.screening.missingFactCodes],
@@ -932,6 +1086,7 @@ export function buildProjectState(input: ProjectStateInput): ProjectState {
       intake: { ...application.intake },
       linkedAdmissionsCase:
         byApplication.get(application.applicationId) ?? null,
+      commercial: application.commercial ?? unavailableCommercialTarget(),
       missingInformationCodes: [...application.missingDataCodes],
       package: application.latestPackage
         ? {

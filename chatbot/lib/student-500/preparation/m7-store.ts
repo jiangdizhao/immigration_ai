@@ -197,11 +197,14 @@ export function createInMemoryDeepPreparationStore() {
 
   const store: Student500DeepPreparationStore = {
     listProposals({ applicationId }) {
-      return Promise.resolve([...proposals.values()]
-        .filter((proposal) => proposal.applicationId === applicationId)
-        .sort(
-          (left, right) => left.createdAt.getTime() - right.createdAt.getTime()
-        ));
+      return Promise.resolve(
+        [...proposals.values()]
+          .filter((proposal) => proposal.applicationId === applicationId)
+          .sort(
+            (left, right) =>
+              left.createdAt.getTime() - right.createdAt.getTime()
+          )
+      );
     },
 
     async getProposal({ projectId, applicationId, proposalId }) {

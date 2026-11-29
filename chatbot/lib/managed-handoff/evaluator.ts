@@ -1,5 +1,9 @@
 import type { ManagedTargetKind } from "@/lib/managed-target/policy";
 import { PROFESSIONAL_REVIEW_POLICY_VERSION } from "@/lib/professional-review/policy";
+import {
+  type SchoolChannelBinding,
+  schoolChannelAuthorizationDigest,
+} from "@/lib/school-commercial/binding";
 import { SERVICE_PAYMENT_POLICY_VERSION } from "@/lib/service-payment/policy";
 import {
   MANAGED_HANDOFF_POLICY_VERSION,
@@ -97,6 +101,55 @@ export async function evaluateManagedHandoffReadiness(
     record({ kind: "block", code: "target_not_found" });
   }
 
+  // School-specific policy may waive professional review only when an approved
+  // observation binds the exact target and route. Student 500 never uses it.
+  let professionalRequired = true;
+  let syntheticSchoolChannel = false;
+  let schoolBinding: SchoolChannelBinding | null = null;
+  if (input.target.targetKind === "managed_school_application") {
+    const channel =
+      resolvedTarget && input.schoolPackage && ports.schoolChannel
+        ? ports.schoolChannel.load({
+            actorUserId: input.actorUserId,
+            projectId: input.projectId,
+            targetId: input.target.targetId,
+            targetVersion: resolvedTarget.targetVersion,
+            targetSha256: resolvedTarget.targetSha256,
+            ...input.schoolPackage,
+          })
+        : "unavailable";
+    if (channel === "unavailable") {
+      record({ kind: "unknown", code: "school_channel_unavailable" });
+    } else if (channel.status === "not_ready") {
+      record({ kind: "block", code: "school_channel_not_ready" });
+    } else if (channel.status === "unknown") {
+      record({ kind: "unknown", code: "school_channel_unknown" });
+    } else if (
+      !schoolChannelAuthorizationDigest(channel.binding) ||
+      channel.binding.projectId !== input.projectId ||
+      channel.binding.targetId !== input.target.targetId ||
+      channel.binding.targetVersion !== resolvedTarget?.targetVersion ||
+      channel.binding.targetSha256 !== resolvedTarget?.targetSha256 ||
+      channel.binding.packageVersionId !==
+        input.schoolPackage?.packageVersionId ||
+      channel.binding.packageVersion !== input.schoolPackage?.packageVersion ||
+      channel.binding.manifestSha256 !== input.schoolPackage?.manifestSha256 ||
+      channel.binding.policyVersion !== channel.policyCode ||
+      channel.binding.professionalReview !== channel.professionalReview ||
+      !["required", "not_required"].includes(channel.professionalReview) ||
+      !["synthetic_test", "production"].includes(channel.provenance)
+    ) {
+      record({ kind: "block", code: "school_channel_identity_mismatch" });
+    } else {
+      professionalRequired = channel.professionalReview === "required";
+      schoolBinding = channel.binding;
+      syntheticSchoolChannel = channel.provenance === "synthetic_test";
+      const digest = schoolChannelAuthorizationDigest(channel.binding);
+      observed.schoolChannel = `${channel.policyCode}:${digest}`;
+      evidenceRefs.add(`school-channel:${digest}`);
+    }
+  }
+
   // 2. Project status.
   const project = ports.project.load({ projectId: input.projectId });
   let projectRevision: number | null = null;
@@ -129,7 +182,9 @@ export async function evaluateManagedHandoffReadiness(
 
   // 4. M4-002 named-lawyer assignment.
   const assignment = ports.assignment.load({ projectId: input.projectId });
-  if (assignment === "unavailable") {
+  if (!professionalRequired) {
+    // The school-channel authority, not the target kind, owns this applicability.
+  } else if (assignment === "unavailable") {
     record({ kind: "unknown", code: "lawyer_assignment_unavailable" });
   } else if (assignment.status === "missing") {
     record({ kind: "block", code: "lawyer_assignment_missing" });
@@ -140,7 +195,11 @@ export async function evaluateManagedHandoffReadiness(
   }
 
   // 5. M4-004 engagement + exact service scope.
-  const engagement = ports.engagement.load({ projectId: input.projectId });
+  const engagement = ports.engagement.load({
+    projectId: input.projectId,
+    targetId: input.target.targetId,
+    targetKind: input.target.targetKind,
+  });
   let engagementId: string | null = null;
   let engagementRevision: number | null = null;
   if (engagement === "unavailable") {
@@ -259,9 +318,51 @@ export async function evaluateManagedHandoffReadiness(
     record({ kind: "block", code: "payment_void" });
   }
 
+  // The channel observation and independently read M4 predicates must describe
+  // the same agreement, payment, disclosure and signature, not merely the same
+  // package. The transaction revalidates all of them again before a write.
+  if (schoolBinding) {
+    if (
+      (engagement !== "unavailable" &&
+        engagement.status === "current" &&
+        (engagement.engagementId !== schoolBinding.engagementId ||
+          engagement.targetReservationId !==
+            schoolBinding.targetReservationId ||
+          engagement.targetReservationRevision !==
+            schoolBinding.targetReservationRevision ||
+          engagement.targetReservationStatus !==
+            schoolBinding.targetReservationStatus)) ||
+      (agreement !== "unavailable" &&
+        agreement.status === "accepted" &&
+        (agreement.agreementVersionId !== schoolBinding.agreementVersionId ||
+          agreement.termsSha256 !== schoolBinding.agreementTermsSha256)) ||
+      (disclosure !== "unavailable" &&
+        disclosure.status === "granted" &&
+        disclosure.disclosureId !== schoolBinding.disclosureId) ||
+      (payment !== "unavailable" &&
+        payment.status !== "missing" &&
+        payment.conditionId !== schoolBinding.paymentConditionId) ||
+      (signature !== "unavailable" &&
+        signature.status === "verified" &&
+        signature.signatureEvidenceId &&
+        signature.signatureEvidenceId !== schoolBinding.signatureEvidenceId)
+    ) {
+      record({ kind: "block", code: "school_channel_identity_mismatch" });
+    }
+    if (
+      signature !== "unavailable" &&
+      signature.status === "verified" &&
+      !signature.signatureEvidenceId
+    ) {
+      record({ kind: "unknown", code: "school_channel_unknown" });
+    }
+  }
+
   // 10. Current M4-006 review for exactly this immutable target.
   let reviewRevision: number | null = null;
-  if (resolvedTarget) {
+  if (!professionalRequired) {
+    // An explicitly approved school-channel policy made this review inapplicable.
+  } else if (resolvedTarget) {
     const validity = await ports.review.evaluate({
       assignment: {
         reviewerUserId:
@@ -344,7 +445,11 @@ export async function evaluateManagedHandoffReadiness(
 
   // 12. Concurrency: re-read the authoritative revisions that gate a handoff.
   const projectAfter = ports.project.load({ projectId: input.projectId });
-  const engagementAfter = ports.engagement.load({ projectId: input.projectId });
+  const engagementAfter = ports.engagement.load({
+    projectId: input.projectId,
+    targetId: input.target.targetId,
+    targetKind: input.target.targetKind,
+  });
   const projectRevisionAfter =
     projectAfter === "unavailable" || projectAfter.status === "missing"
       ? null
@@ -404,7 +509,8 @@ export async function evaluateManagedHandoffReadiness(
     checkedRevisions,
     engagementId,
     evidenceProvenance:
-      ports.targetProvider.provenance === "synthetic_test"
+      ports.targetProvider.provenance === "synthetic_test" ||
+      syntheticSchoolChannel
         ? "synthetic_test"
         : "production",
     evidenceRefs: [...evidenceRefs].sort(),

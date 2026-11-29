@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ServiceOperatorAuthorityRequest } from "./authority";
 import { ServiceEngagementError } from "./errors";
+import {
+  EXACT_TARGET_TERMS_SCHEMA_VERSION,
+  parseExactTargetAgreementTerms,
+} from "./exact-target-terms";
 import { createServiceEngagementHandlers } from "./http";
 import {
   hashServiceOperatorAuthorityRequest,
@@ -100,6 +104,16 @@ function noopRepository() {
     },
     getEngagement() {
       return { scope: "owner", engagement: { engagementId } };
+    },
+    getEngagementForTarget() {
+      return { engagement: null };
+    },
+    releaseEngagementTarget() {
+      return {
+        replayed: false,
+        projectRevision: 12,
+        engagement: { engagementId },
+      };
     },
     createAgreementVersion() {
       return { replayed: false, projectRevision: 10, agreementVersion: {} };
@@ -490,6 +504,116 @@ test("agreement issuance is authority-gated and canonicalizes terms", async () =
     operatorAuthorityRequest().requestSha256
   );
   assert.equal(issueCall?.input.agreementVersionId, agreementVersionId);
+});
+
+test("legacy agreement HTTP route refuses v2 target terms before any authority or write", async () => {
+  const { handlers, calls } = makeHandlers();
+  const exactTerms = {
+    ...terms,
+    schemaVersion: EXACT_TARGET_TERMS_SCHEMA_VERSION,
+    projectId,
+    targets: [
+      {
+        targetKind: "managed_school_application",
+        targetId: resourceId,
+        scopeCode: "school_admissions",
+      },
+    ],
+  };
+  assert.ok(parseExactTargetAgreementTerms(exactTerms));
+  const response = await handlers.createAgreement(
+    request("POST", "/", {
+      terms: exactTerms,
+      expectedProjectRevision: 5,
+      operationId: "agreement-draft-v2",
+    }),
+    projectId,
+    engagementId
+  );
+  assert.equal(response.status, 503);
+  assert.deepEqual(calls, []);
+});
+
+test("v2 HTTP commands pass canonical target scope and bind release identity", async () => {
+  const { handlers, calls } = makeHandlers({
+    exactTargetsEnabled: () => true,
+    exactTargetsSchemaAvailable: async () => true,
+  });
+  const targets = [
+    {
+      targetKind: "student_500_visa_application",
+      targetId: assignmentId,
+      scopeCode: "student_500_visa",
+    },
+    {
+      targetKind: "managed_school_application",
+      targetId: resourceId,
+      scopeCode: "school_admissions",
+    },
+  ];
+  const created = await handlers.createEngagement(
+    request("POST", "/", {
+      serviceMode: "managed",
+      scopeCodes: ["student_500_visa", "school_admissions"],
+      targets,
+      expectedProjectRevision: 4,
+      operationId: "v2-create",
+    }),
+    projectId
+  );
+  assert.equal(created.status, 201);
+  assert.deepEqual(calls[0]?.input.targets, [targets[1], targets[0]]);
+  const termsV2 = {
+    ...terms,
+    projectId,
+    schemaVersion: EXACT_TARGET_TERMS_SCHEMA_VERSION,
+    scopeCodes: ["school_admissions", "student_500_visa"],
+    targets,
+  };
+  const drafted = await handlers.createAgreement(
+    request("POST", "/", {
+      terms: termsV2,
+      expectedProjectRevision: 5,
+      operationId: "v2-draft",
+    }),
+    projectId,
+    engagementId
+  );
+  assert.equal(drafted.status, 201);
+  const contextCall = calls.find(
+    (call) => call.method === "loadServiceOperatorContext"
+  );
+  assert.equal(
+    (contextCall?.input.draft as { termsSchemaVersion: string })
+      .termsSchemaVersion,
+    EXACT_TARGET_TERMS_SCHEMA_VERSION
+  );
+  const release = await handlers.releaseTarget(
+    request("POST", "/", {
+      targetKind: "managed_school_application",
+      targetId: resourceId,
+      expectedProjectRevision: 6,
+      expectedEngagementRevision: 2,
+      operationId: "v2-release",
+    }),
+    projectId,
+    engagementId
+  );
+  assert.equal(release.status, 200);
+  const releaseCall = calls.find(
+    (call) => call.method === "releaseEngagementTarget"
+  );
+  assert.equal(releaseCall?.input.targetId, resourceId);
+  assert.equal(releaseCall?.input.expectedEngagementRevision, 2);
+  const resolved = await handlers.engagementForTarget(
+    request(
+      "GET",
+      `/?targetKind=managed_school_application&targetId=${resourceId}`
+    ),
+    projectId
+  );
+  assert.equal(resolved.status, 200);
+  assert.ok(calls.some((call) => call.method === "getEngagementForTarget"));
 });
 
 test("acceptance is bound to the exact version, hash and notice version", async () => {

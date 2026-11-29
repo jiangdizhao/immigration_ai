@@ -1,6 +1,12 @@
 import { randomUUID } from "node:crypto";
 import type { ManagedTargetKind } from "@/lib/managed-target/policy";
 import {
+  type SchoolChannelBinding,
+  schoolChannelAuthorizationDigest,
+  schoolChannelBindingDigest,
+  schoolChannelBindingSchema,
+} from "@/lib/school-commercial/binding";
+import {
   type AuthorizationValidityReason,
   type AuthorizationValidityStatus,
   authorizationDigest,
@@ -18,6 +24,8 @@ import {
   isSubmissionPackageUuid,
   isSubmissionTargetKind,
   normalizeSubmissionOperationId,
+  SCHOOL_EXTERNAL_STAGES,
+  type SchoolExternalStage,
   SUBMISSION_AUTHORIZATION_DISCLOSURE_POLICY_VERSION,
   SUBMISSION_AUTHORIZATION_LIMITS,
   SUBMISSION_AUTHORIZATION_POLICY_VERSION,
@@ -53,6 +61,8 @@ import type {
   HandoffAuthorityPort,
   ManagedReadinessReader,
   NewSubmissionAuthorizationValues,
+  SchoolChannelBindingReader,
+  SchoolStaffObservationReader,
   SubmissionAuthorizationRecord,
   SubmissionAuthorizationStore,
   SubmissionExternalRecord,
@@ -130,6 +140,10 @@ export type SubmissionHandoffSummary = {
 };
 
 export type SubmissionExternalRecordSummary = {
+  readonly schoolStage: SchoolExternalStage | null;
+  readonly schoolRecipientKind: "first_tier" | "institution" | null;
+  readonly schoolRecipientId: string | null;
+  readonly schoolOutcomeId: string | null;
   readonly recordId: string;
   readonly kind: ExternalRecordKind;
   readonly channel: ExternalSubmissionChannel | null;
@@ -255,6 +269,11 @@ export type SubmissionAuthorizationView = {
     readonly reasonCodes: readonly AuthorizationValidityReason[];
   };
   readonly externalRecords: readonly SubmissionExternalRecordSummary[];
+  /** Present only for a server-authorized assigned-staff read. */
+  readonly staffCapabilities?: {
+    readonly canAcceptHandoff: boolean;
+    readonly canRecordExternalEvidence: boolean;
+  };
   readonly submissionState: DerivedSubmissionState;
   readonly nextAction: SubmissionNextAction;
   readonly limits: {
@@ -268,6 +287,8 @@ export type SubmissionAuthorizationServiceOptions = {
   readonly store: SubmissionAuthorizationStore;
   readonly readExactPackage: ExactPackageReader;
   readonly readManagedReadiness: ManagedReadinessReader;
+  readonly readSchoolBinding?: SchoolChannelBindingReader;
+  readonly observeSchoolStaff?: SchoolStaffObservationReader;
   readonly handoffAuthority: HandoffAuthorityPort;
   readonly externalVerifier: ExternalVerifier;
   readonly now?: () => Date;
@@ -472,9 +493,23 @@ export function createSubmissionAuthorizationService(
     readonly targetId: string;
     readonly targetVersion: number;
     readonly targetSha256: string;
+    readonly packageVersionId: string;
+    readonly packageVersion: number;
   }): Promise<ManagedGateAssessment> {
     try {
-      return assessManagedGate(await readManagedReadiness(input));
+      const observed = await readManagedReadiness(input);
+      if (
+        observed !== "unavailable" &&
+        (observed.projectId !== input.projectId ||
+          observed.actorUserId !== input.actorUserId ||
+          observed.target.targetKind !== input.targetKind ||
+          observed.target.targetId !== input.targetId ||
+          observed.target.targetVersion !== input.targetVersion ||
+          observed.target.targetSha256 !== input.targetSha256)
+      ) {
+        return assessManagedGate("unavailable");
+      }
+      return assessManagedGate(observed);
     } catch {
       return assessManagedGate("unavailable");
     }
@@ -508,7 +543,7 @@ export function createSubmissionAuthorizationService(
     assessment: ExactPackageAssessment,
     gate: ManagedGateAssessment
   ) {
-    return assessAuthorizationValidity({
+    const validity = assessAuthorizationValidity({
       assessment,
       authorization: {
         acknowledgedDisclosures: record.acknowledgedDisclosures,
@@ -525,6 +560,38 @@ export function createSubmissionAuthorizationService(
           ? gate
           : null,
     });
+    if (
+      validity.status !== "effective" ||
+      record.targetKind !== "managed_school_application" ||
+      record.authorizationType !== "managed_service_professional_handoff"
+    ) {
+      return validity;
+    }
+    if (!gate.schoolChannelBinding) {
+      return {
+        status: "unknown" as const,
+        reasonCodes: ["managed_readiness_unknown" as const],
+      };
+    }
+    const expected = authorizationBindingSha256({
+      actorUserId: record.actorUserId,
+      authorizationType: record.authorizationType,
+      disclosurePolicyVersion: record.disclosurePolicyVersion,
+      manifestSha256: record.manifestSha256,
+      packageVersion: record.packageVersion,
+      packageVersionId: record.packageVersionId,
+      projectId: record.projectId,
+      targetId: record.targetId,
+      targetKind: record.targetKind,
+      targetVersion: record.targetVersion,
+      schoolChannelBinding: gate.schoolChannelBinding,
+    });
+    return expected === record.bindingSha256
+      ? validity
+      : {
+          status: "ineffective" as const,
+          reasonCodes: ["school_channel_binding_changed" as const],
+        };
   }
 
   function handoffSummary(
@@ -559,6 +626,10 @@ export function createSubmissionAuthorizationService(
     packageVersions: ReadonlyMap<string, number>
   ): SubmissionExternalRecordSummary {
     return {
+      schoolStage: record.schoolStage ?? null,
+      schoolRecipientKind: record.schoolRecipientKind ?? null,
+      schoolRecipientId: record.schoolRecipientId ?? null,
+      schoolOutcomeId: record.schoolOutcomeId ?? null,
       channel: record.channel,
       handoffId: record.handoffId,
       kind: record.kind,
@@ -610,9 +681,15 @@ export function createSubmissionAuthorizationService(
    */
   function guard(
     actorUserId: string,
-    allowAssignedStaff = false
+    allowAssignedStaff = false,
+    schoolAssignment?: AuthorizationWriteGuard["schoolAssignment"]
   ): AuthorizationWriteGuard {
-    return { actorUserId, allowAssignedStaff, requireActiveProject: true };
+    return {
+      actorUserId,
+      allowAssignedStaff,
+      requireActiveProject: true,
+      ...(schoolAssignment ? { schoolAssignment } : {}),
+    };
   }
 
   function authorizationsFor(
@@ -630,14 +707,21 @@ export function createSubmissionAuthorizationService(
    * authorization history with live validity, the handoff state and every external
    * record with its provenance. No write happens here.
    */
-  async function get(
-    scope: AuthorizationScope
+  async function getWorkspace(
+    scope: AuthorizationScope,
+    audience: "customer" | "assigned_staff"
   ): Promise<SubmissionAuthorizationView> {
     requireScope(scope);
-    await requireCustomer(scope, "read");
+    if (audience === "assigned_staff") {
+      if (scope.targetKind !== "managed_school_application") {
+        throw new SubmissionAuthorizationError("actor_not_eligible");
+      }
+    } else {
+      await requireCustomer(scope, "read");
+    }
     const [state, authorizationRecords, handoffRecords, externalRecords] =
       await Promise.all([
-        readPackageState(scope),
+        audience === "customer" ? readPackageState(scope) : null,
         authorizationsFor(scope),
         store.listHandoffs({ ...scope }),
         store.listExternalRecords({ ...scope }),
@@ -657,6 +741,8 @@ export function createSubmissionAuthorizationService(
             targetKind: scope.targetKind,
             targetSha256: pkg.manifestSha256,
             targetVersion: pkg.targetVersion,
+            packageVersionId: pkg.packageVersionId,
+            packageVersion: pkg.version,
           });
     const validity = new Map(
       authorizationRecords.map((record) => [
@@ -692,24 +778,118 @@ export function createSubmissionAuthorizationService(
       ) ??
       byRecency.at(0) ??
       null;
+    let authorizedStaffHandoff: SubmissionAuthorizationView["handoff"] = null;
+    if (audience === "assigned_staff") {
+      if (
+        !primaryHandoff ||
+        (primaryHandoff.status !== "requested" &&
+          primaryHandoff.status !== "accepted") ||
+        primaryHandoff.recipientUserId !== scope.actorUserId
+      ) {
+        throw new SubmissionAuthorizationError("handoff_not_current");
+      }
+      let observed: Awaited<ReturnType<SchoolStaffObservationReader>> =
+        "unavailable";
+      try {
+        observed =
+          (await options.observeSchoolStaff?.({
+            actorUserId: scope.actorUserId,
+            projectId: scope.projectId,
+            targetId: scope.targetId,
+            handoffId: primaryHandoff.handoffId,
+            authorizationId: primaryHandoff.authorizationId,
+            packageVersionId: primaryHandoff.packageVersionId,
+            manifestSha256: primaryHandoff.manifestSha256,
+            action:
+              primaryHandoff.status === "requested"
+                ? "accept"
+                : "record_external_evidence",
+          })) ?? "unavailable";
+      } catch {
+        /* A failed private-state check is unavailable, never a partial read. */
+      }
+      if (observed === "unavailable") {
+        throw new SubmissionAuthorizationError("readiness_unknown");
+      }
+      if (
+        observed === "not_current" ||
+        observed.status !== "current" ||
+        observed.projectId !== scope.projectId ||
+        observed.targetId !== scope.targetId ||
+        observed.handoffId !== primaryHandoff.handoffId ||
+        observed.authorizationId !== primaryHandoff.authorizationId ||
+        observed.packageVersionId !== primaryHandoff.packageVersionId ||
+        observed.manifestSha256 !== primaryHandoff.manifestSha256 ||
+        observed.actorUserId !== scope.actorUserId ||
+        !isSubmissionPackageUuid(observed.assignmentId) ||
+        !Number.isSafeInteger(observed.assignmentRevision) ||
+        observed.assignmentRevision < 1 ||
+        (state?.currentPackageVersionId !== undefined &&
+          state.currentPackageVersionId !== null &&
+          state.currentPackageVersionId !== primaryHandoff.packageVersionId)
+      ) {
+        throw new SubmissionAuthorizationError("handoff_not_current");
+      }
+      const parsedBinding = schoolChannelBindingSchema.safeParse(
+        observed.binding
+      );
+      const binding = parsedBinding.success ? parsedBinding.data : null;
+      const bindingDigest = binding
+        ? schoolChannelBindingDigest(binding)
+        : null;
+      if (
+        !binding ||
+        !bindingDigest ||
+        binding.projectId !== scope.projectId ||
+        binding.targetId !== scope.targetId ||
+        binding.recipientUserId !== scope.actorUserId ||
+        binding.packageVersionId !== primaryHandoff.packageVersionId ||
+        binding.packageVersion !== primaryHandoff.packageVersion ||
+        binding.manifestSha256 !== primaryHandoff.manifestSha256 ||
+        binding.assignmentId !== observed.assignmentId ||
+        binding.assignmentRevision !== observed.assignmentRevision
+      ) {
+        throw new SubmissionAuthorizationError("readiness_unknown");
+      }
+      authorizedStaffHandoff = primaryHandoff;
+    }
     const eligibility = assessHandoffEligibility({
       authorization: primaryValidity,
       authorizationType: primaryAuthorization?.authorizationType ?? null,
       managed: gate,
     });
+    const staffCapabilities = authorizedStaffHandoff
+      ? {
+          canAcceptHandoff: authorizedStaffHandoff.status === "requested",
+          canRecordExternalEvidence:
+            authorizedStaffHandoff.status === "accepted",
+        }
+      : undefined;
     const packageVersions = new Map(
       (state?.packages ?? []).map((entry) => [
         entry.packageVersionId,
         entry.version,
       ])
     );
+    for (const handoff of handoffRecords) {
+      packageVersions.set(handoff.packageVersionId, handoff.packageVersion);
+    }
+    const currentPackageVersionId =
+      authorizedStaffHandoff?.packageVersionId ??
+      state?.currentPackageVersionId ??
+      null;
+    const currentPackageVersion =
+      authorizedStaffHandoff?.packageVersion ?? pkg?.version ?? null;
+    const currentManifestSha256 =
+      authorizedStaffHandoff?.manifestSha256 ?? pkg?.manifestSha256 ?? null;
     const submissionState = derivedSubmissionState(
       externalRecords.map((record) => ({
         kind: record.kind,
+        schoolStage: record.schoolStage,
         packageVersionId: record.packageVersionId,
         verification: record.verification,
       })),
-      state?.currentPackageVersionId ?? null
+      currentPackageVersionId
     );
     const unknownValidity = { reasonCodes: [], status: "unknown" as const };
     return {
@@ -724,9 +904,9 @@ export function createSubmissionAuthorizationService(
         .map((record) =>
           summary(record, validity.get(record.id) ?? unknownValidity)
         ),
-      currentManifestSha256: pkg?.manifestSha256 ?? null,
-      currentPackageVersion: pkg?.version ?? null,
-      currentPackageVersionId: pkg?.packageVersionId ?? null,
+      currentManifestSha256,
+      currentPackageVersion,
+      currentPackageVersionId,
       disclosurePolicyVersion:
         SUBMISSION_AUTHORIZATION_DISCLOSURE_POLICY_VERSION,
       externalRecords: externalRecords
@@ -780,6 +960,7 @@ export function createSubmissionAuthorizationService(
       policyVersion: SUBMISSION_AUTHORIZATION_POLICY_VERSION,
       projectId: scope.projectId,
       schemaVersion: SUBMISSION_AUTHORIZATION_SCHEMA,
+      ...(staffCapabilities ? { staffCapabilities } : {}),
       submissionState,
       targetId: scope.targetId,
       targetKind: scope.targetKind,
@@ -845,6 +1026,8 @@ export function createSubmissionAuthorizationService(
             targetKind: input.targetKind,
             targetSha256: pkg.manifestSha256,
             targetVersion: pkg.targetVersion,
+            packageVersionId: pkg.packageVersionId,
+            packageVersion: pkg.version,
           })
         : assessManagedGate("unavailable");
     if (
@@ -852,6 +1035,51 @@ export function createSubmissionAuthorizationService(
       gate.status !== "effective"
     ) {
       throw managedError(gate);
+    }
+    if (
+      input.targetKind === "managed_school_application" &&
+      input.authorizationType === "managed_service_professional_handoff" &&
+      !gate.schoolChannelBinding
+    ) {
+      throw new SubmissionAuthorizationError("readiness_unknown");
+    }
+    let schoolBinding: SchoolChannelBinding | undefined;
+    if (
+      input.targetKind === "managed_school_application" &&
+      input.authorizationType === "managed_service_professional_handoff"
+    ) {
+      let observed: SchoolChannelBinding | "unavailable" = "unavailable";
+      try {
+        observed =
+          (await options.readSchoolBinding?.({
+            actorUserId: input.actorUserId,
+            projectId: input.projectId,
+            targetId: input.targetId,
+            targetVersion: pkg.targetVersion,
+            packageVersionId: pkg.packageVersionId,
+            packageVersion: pkg.version,
+            manifestSha256: pkg.manifestSha256,
+          })) ?? "unavailable";
+      } catch {
+        /* unreadable is unavailable */
+      }
+      if (observed === "unavailable") {
+        throw new SubmissionAuthorizationError("readiness_unknown");
+      }
+      const digest = schoolChannelAuthorizationDigest(observed);
+      if (
+        !digest ||
+        gate.schoolChannelBinding !== `${observed.policyVersion}:${digest}` ||
+        observed.projectId !== input.projectId ||
+        observed.targetId !== input.targetId ||
+        observed.targetVersion !== pkg.targetVersion ||
+        observed.packageVersionId !== pkg.packageVersionId ||
+        observed.packageVersion !== pkg.version ||
+        observed.manifestSha256 !== pkg.manifestSha256
+      ) {
+        throw new SubmissionAuthorizationError("readiness_unknown");
+      }
+      schoolBinding = observed;
     }
     const binding: SubmissionAuthorizationBinding = {
       actorUserId: input.actorUserId,
@@ -865,6 +1093,10 @@ export function createSubmissionAuthorizationService(
       targetId: input.targetId,
       targetKind: input.targetKind,
       targetVersion: pkg.targetVersion,
+      ...(input.targetKind === "managed_school_application" &&
+      input.authorizationType === "managed_service_professional_handoff"
+        ? { schoolChannelBinding: gate.schoolChannelBinding ?? undefined }
+        : {}),
     };
     const bindingSha256 = authorizationBindingSha256(binding);
     const requestSha256 = authorizationDigest({
@@ -924,6 +1156,7 @@ export function createSubmissionAuthorizationService(
       targetId: input.targetId,
       targetKind: input.targetKind,
       targetVersion: pkg.targetVersion,
+      ...(schoolBinding ? { schoolBinding } : {}),
     };
     let written: Awaited<
       ReturnType<SubmissionAuthorizationStore["insertAuthorization"]>
@@ -978,6 +1211,8 @@ export function createSubmissionAuthorizationService(
             targetKind: input.targetKind,
             targetSha256: pkg.manifestSha256,
             targetVersion: pkg.targetVersion,
+            packageVersionId: pkg.packageVersionId,
+            packageVersion: pkg.version,
           })
         : assessManagedGate("unavailable");
     return {
@@ -1040,6 +1275,8 @@ export function createSubmissionAuthorizationService(
             targetKind: scope.targetKind,
             targetSha256: pkg.manifestSha256,
             targetVersion: pkg.targetVersion,
+            packageVersionId: pkg.packageVersionId,
+            packageVersion: pkg.version,
           });
     const records = await authorizationsFor(scope);
     const validity = new Map(
@@ -1084,7 +1321,7 @@ export function createSubmissionAuthorizationService(
     ) {
       throw new SubmissionAuthorizationError("invalid_request");
     }
-    const recipient = input.recipientUserId ?? null;
+    let recipient = input.recipientUserId ?? null;
     if (recipient !== null && !isSubmissionPackageUuid(recipient)) {
       throw new SubmissionAuthorizationError("invalid_request");
     }
@@ -1122,6 +1359,45 @@ export function createSubmissionAuthorizationService(
       throw context.gate.status === "effective"
         ? new SubmissionAuthorizationError("authorization_not_current")
         : managedError(context.gate);
+    }
+    if (input.targetKind === "managed_school_application") {
+      let observed: SchoolChannelBinding | "unavailable" = "unavailable";
+      try {
+        observed =
+          (await options.readSchoolBinding?.({
+            actorUserId: input.actorUserId,
+            projectId: input.projectId,
+            targetId: input.targetId,
+            targetVersion: pkg.targetVersion,
+            packageVersionId: pkg.packageVersionId,
+            packageVersion: pkg.version,
+            manifestSha256: pkg.manifestSha256,
+          })) ?? "unavailable";
+      } catch {
+        /* fail closed */
+      }
+      const digest =
+        observed === "unavailable"
+          ? null
+          : schoolChannelAuthorizationDigest(observed);
+      if (
+        observed === "unavailable" ||
+        !digest ||
+        context.gate.schoolChannelBinding !==
+          `${observed.policyVersion}:${digest}` ||
+        observed.projectId !== input.projectId ||
+        observed.targetId !== input.targetId ||
+        observed.targetVersion !== pkg.targetVersion ||
+        observed.packageVersionId !== pkg.packageVersionId ||
+        observed.packageVersion !== pkg.version ||
+        observed.manifestSha256 !== pkg.manifestSha256 ||
+        (recipient !== null && recipient !== observed.recipientUserId)
+      ) {
+        throw new SubmissionAuthorizationError("handoff_not_current");
+      }
+      // Resolve the named recipient from the server-owned exact binding. The
+      // customer may omit it; a supplied value is accepted only as an exact match.
+      recipient = observed.recipientUserId;
     }
     const requestSha256 = authorizationDigest({
       action: "request_handoff",
@@ -1250,6 +1526,7 @@ export function createSubmissionAuthorizationService(
     if (!handoff) {
       throw new SubmissionAuthorizationError("handoff_not_found");
     }
+    let schoolAssignment: AuthorizationWriteGuard["schoolAssignment"];
     if (input.action === "cancel") {
       const context = await requireCustomer(input, "write");
       if (
@@ -1258,6 +1535,50 @@ export function createSubmissionAuthorizationService(
       ) {
         throw new SubmissionAuthorizationError("handoff_actor_not_authorized");
       }
+    } else if (input.targetKind === "managed_school_application") {
+      if (handoff.recipientUserId !== input.actorUserId) {
+        throw new SubmissionAuthorizationError("handoff_actor_not_authorized");
+      }
+      let observed: Awaited<ReturnType<SchoolStaffObservationReader>> =
+        "unavailable";
+      try {
+        observed =
+          (await options.observeSchoolStaff?.({
+            actorUserId: input.actorUserId,
+            projectId: input.projectId,
+            targetId: input.targetId,
+            handoffId: handoff.id,
+            authorizationId: handoff.authorizationId,
+            packageVersionId: handoff.packageVersionId,
+            manifestSha256: handoff.manifestSha256,
+            action: input.action,
+          })) ?? "unavailable";
+      } catch {
+        /* fail closed */
+      }
+      if (observed === "unavailable") {
+        throw new SubmissionAuthorizationError("readiness_unknown");
+      }
+      if (
+        observed === "not_current" ||
+        observed.projectId !== input.projectId ||
+        observed.targetId !== input.targetId ||
+        observed.handoffId !== handoff.id ||
+        observed.authorizationId !== handoff.authorizationId ||
+        observed.packageVersionId !== handoff.packageVersionId ||
+        observed.manifestSha256 !== handoff.manifestSha256 ||
+        observed.actorUserId !== input.actorUserId ||
+        !isSubmissionPackageUuid(observed.assignmentId) ||
+        !Number.isSafeInteger(observed.assignmentRevision) ||
+        observed.assignmentRevision < 1
+      ) {
+        throw new SubmissionAuthorizationError("handoff_not_current");
+      }
+      schoolAssignment = {
+        assignmentId: observed.assignmentId,
+        revision: observed.assignmentRevision,
+        targetId: input.targetId,
+      };
     } else {
       await requireStaff(input, "accept_handoff");
       if (
@@ -1293,7 +1614,10 @@ export function createSubmissionAuthorizationService(
     if (!handoffTransitionAllowed(handoff.status, toStatus)) {
       throw new SubmissionAuthorizationError("handoff_state_conflict");
     }
-    if (input.action === "accept") {
+    if (
+      input.action === "accept" &&
+      input.targetKind !== "managed_school_application"
+    ) {
       // The exact package and the M4 engagement belong to the customer who requested the
       // handoff. The M8.1 package view is customer-authorized and deliberately refuses a
       // staff actor, so reading it under the staff identity always failed closed and no
@@ -1353,7 +1677,11 @@ export function createSubmissionAuthorizationService(
       actorUserId: input.actorUserId,
       eventId: randomUUID(),
       expectedRevision: input.expectedRevision,
-      guard: guard(input.actorUserId, input.action !== "cancel"),
+      guard: guard(
+        input.actorUserId,
+        input.action !== "cancel",
+        schoolAssignment
+      ),
       handoffId: handoff.id,
       projectId: input.projectId,
       reasonCode: input.reasonCode ?? null,
@@ -1397,6 +1725,8 @@ export function createSubmissionAuthorizationService(
     readonly provenance: unknown;
     readonly occurredAt?: string | null;
     readonly handoffId?: string | null;
+    readonly schoolStage?: unknown;
+    readonly schoolOutcomeId?: string | null;
     readonly operationId: string;
   }): Promise<{
     readonly replayed: boolean;
@@ -1428,6 +1758,21 @@ export function createSubmissionAuthorizationService(
       throw new SubmissionAuthorizationError("invalid_request");
     }
     const operationId = normalizeSubmissionOperationId(input.operationId);
+    const schoolStage = input.schoolStage ?? null;
+    if (
+      schoolStage !== null &&
+      (typeof schoolStage !== "string" ||
+        !(SCHOOL_EXTERNAL_STAGES as readonly string[]).includes(schoolStage))
+    ) {
+      throw new SubmissionAuthorizationError("invalid_request");
+    }
+    const schoolOutcomeId = input.schoolOutcomeId ?? null;
+    if (
+      (schoolOutcomeId !== null && !isSubmissionPackageUuid(schoolOutcomeId)) ||
+      (schoolStage === "school_outcome") !== (schoolOutcomeId !== null)
+    ) {
+      throw new SubmissionAuthorizationError("invalid_request");
+    }
     const occurredAt = input.occurredAt ?? now().toISOString();
     if (Number.isNaN(Date.parse(occurredAt))) {
       throw new SubmissionAuthorizationError("invalid_request");
@@ -1438,6 +1783,220 @@ export function createSubmissionAuthorizationService(
       targetId: input.targetId,
       targetKind: input.targetKind,
     };
+    if (schoolStage !== null) {
+      if (
+        input.targetKind !== "managed_school_application" ||
+        handoffId === null ||
+        input.provenance === "customer_reported"
+      ) {
+        throw new SubmissionAuthorizationError("invalid_request");
+      }
+      const dispatch =
+        schoolStage === "first_tier_dispatch" ||
+        schoolStage === "school_dispatch";
+      const acknowledgement =
+        schoolStage === "first_tier_acknowledgement" ||
+        schoolStage === "school_acknowledgement";
+      if (
+        (dispatch &&
+          (input.kind !== "external_submission" ||
+            channel === null ||
+            outcomeCode !== null)) ||
+        (!dispatch &&
+          (input.kind !== "external_outcome" || channel !== null)) ||
+        (acknowledgement &&
+          outcomeCode !== "acknowledgement_received" &&
+          outcomeCode !== "receipt_received") ||
+        (schoolStage === "school_outcome" &&
+          outcomeCode !== "decision_received")
+      ) {
+        throw new SubmissionAuthorizationError("invalid_request");
+      }
+      const handoff = (await store.listHandoffs(scope)).find(
+        (entry) => entry.id === handoffId
+      );
+      if (!handoff) {
+        throw new SubmissionAuthorizationError("handoff_not_found");
+      }
+      if (
+        handoff.status !== "accepted" ||
+        handoff.recipientUserId !== input.actorUserId ||
+        handoff.packageVersionId !== input.packageVersionId
+      ) {
+        throw new SubmissionAuthorizationError("handoff_not_current");
+      }
+      let observed: Awaited<ReturnType<SchoolStaffObservationReader>> =
+        "unavailable";
+      try {
+        observed =
+          (await options.observeSchoolStaff?.({
+            actorUserId: input.actorUserId,
+            projectId: input.projectId,
+            targetId: input.targetId,
+            handoffId,
+            authorizationId: handoff.authorizationId,
+            packageVersionId: handoff.packageVersionId,
+            manifestSha256: handoff.manifestSha256,
+            action: "record_external_evidence",
+            schoolOutcomeId,
+          })) ?? "unavailable";
+      } catch {
+        /* unavailable */
+      }
+      if (observed === "unavailable") {
+        throw new SubmissionAuthorizationError("readiness_unknown");
+      }
+      if (
+        observed === "not_current" ||
+        observed.projectId !== input.projectId ||
+        observed.targetId !== input.targetId ||
+        observed.handoffId !== handoffId ||
+        observed.authorizationId !== handoff.authorizationId ||
+        observed.packageVersionId !== handoff.packageVersionId ||
+        observed.manifestSha256 !== handoff.manifestSha256 ||
+        observed.actorUserId !== input.actorUserId ||
+        !isSubmissionPackageUuid(observed.assignmentId) ||
+        !Number.isSafeInteger(observed.assignmentRevision) ||
+        observed.assignmentRevision < 1 ||
+        (schoolOutcomeId !== null &&
+          observed.schoolOutcomeId !== schoolOutcomeId)
+      ) {
+        throw new SubmissionAuthorizationError("handoff_not_current");
+      }
+      const parsed = schoolChannelBindingSchema.safeParse(observed.binding);
+      if (!parsed.success) {
+        throw new SubmissionAuthorizationError("readiness_unknown");
+      }
+      const binding = parsed.data;
+      const bindingSha256 = schoolChannelBindingDigest(binding);
+      const firstTier =
+        schoolStage === "first_tier_dispatch" ||
+        schoolStage === "first_tier_acknowledgement";
+      if (
+        !bindingSha256 ||
+        binding.projectId !== input.projectId ||
+        binding.targetId !== input.targetId ||
+        binding.packageVersionId !== handoff.packageVersionId ||
+        binding.packageVersion !== handoff.packageVersion ||
+        binding.manifestSha256 !== handoff.manifestSha256 ||
+        binding.recipientUserId !== input.actorUserId ||
+        binding.assignmentId !== observed.assignmentId ||
+        binding.assignmentRevision !== observed.assignmentRevision ||
+        (firstTier && binding.routeMode !== "managed_first_tier")
+      ) {
+        throw new SubmissionAuthorizationError("handoff_not_current");
+      }
+      const recipientKind = firstTier
+        ? ("first_tier" as const)
+        : ("institution" as const);
+      const recipientId = firstTier
+        ? binding.recipientOrganizationId
+        : binding.institutionId;
+      let trustedVerifierCode: string | null = null;
+      if (input.provenance === "provider_verified") {
+        if (reference === null) {
+          throw new SubmissionAuthorizationError("evidence_provenance_invalid");
+        }
+        const verified = externalVerifier.verify({
+          kind: input.kind,
+          reference,
+        });
+        if (verified.status !== "verified") {
+          throw new SubmissionAuthorizationError(
+            "evidence_verifier_unavailable"
+          );
+        }
+        trustedVerifierCode = verified.verifierCode;
+      }
+      const evidence = assessExternalEvidence({
+        channel,
+        kind: input.kind,
+        outcomeCode,
+        provenance: input.provenance,
+        reference,
+        trustedVerifierCode,
+      });
+      if (evidence.status === "reject") {
+        throw new SubmissionAuthorizationError(evidence.reasonCode);
+      }
+      const requestSha256 = authorizationDigest({
+        action: "record_external_action",
+        channel,
+        handoffId,
+        kind: input.kind,
+        occurredAt,
+        operationId,
+        outcomeCode,
+        packageVersionId: handoff.packageVersionId,
+        provenance: input.provenance,
+        reference,
+        schoolStage,
+        schoolOutcomeId,
+        bindingSha256,
+        recipientKind,
+        recipientId,
+      });
+      const records = await store.listExternalRecords(scope);
+      const previous = records.find(
+        (record) => record.operationId === operationId
+      );
+      if (
+        !previous &&
+        records.length >=
+          SUBMISSION_AUTHORIZATION_LIMITS.maxExternalRecordsPerTarget
+      ) {
+        throw new SubmissionAuthorizationError("limit_exceeded");
+      }
+      const written = await store.insertExternalRecord({
+        projectId: input.projectId,
+        guard: {
+          ...guard(input.actorUserId, true),
+          schoolAssignment: {
+            assignmentId: observed.assignmentId,
+            revision: observed.assignmentRevision,
+            targetId: input.targetId,
+          },
+        },
+        operation: {
+          actorUserId: input.actorUserId,
+          operationId,
+          requestSha256,
+        },
+        values: {
+          id: randomUUID(),
+          targetKind: input.targetKind,
+          targetId: input.targetId,
+          handoffId,
+          packageVersionId: handoff.packageVersionId,
+          kind: input.kind,
+          channel,
+          outcomeCode,
+          reference,
+          provenance: input.provenance,
+          verification: evidence.verification,
+          verifierCode: evidence.verifierCode,
+          occurredAt: new Date(occurredAt).toISOString(),
+          schoolStage: schoolStage as SchoolExternalStage,
+          schoolRecipientKind: recipientKind,
+          schoolRecipientId: recipientId,
+          schoolBindingSha256: bindingSha256,
+          schoolOutcomeId,
+        },
+      });
+      return {
+        replayed: written.replayed,
+        record: externalSummary(
+          written.value,
+          new Map([[handoff.packageVersionId, handoff.packageVersion]])
+        ),
+      };
+    }
+    if (
+      input.targetKind === "managed_school_application" &&
+      handoffId !== null
+    ) {
+      throw new SubmissionAuthorizationError("readiness_unknown");
+    }
     const context = await store.readActorContext({
       actorUserId: input.actorUserId,
       projectId: input.projectId,
@@ -1445,6 +2004,9 @@ export function createSubmissionAuthorizationService(
     const isStaff = context.staff;
     if (isStaff) {
       await requireStaff(input, "record_external_evidence");
+      if (handoffId === null) {
+        throw new SubmissionAuthorizationError("handoff_not_found");
+      }
       if (input.provenance === "customer_reported") {
         // A staff record must carry staff provenance; mislabelling it would let an
         // internal note masquerade as the customer's own report.
@@ -1590,7 +2152,9 @@ export function createSubmissionAuthorizationService(
   return {
     authorizeManagedService,
     authorizeSelfService,
-    get,
+    get: (scope: AuthorizationScope) => getWorkspace(scope, "customer"),
+    getForAssignedStaff: (scope: AuthorizationScope) =>
+      getWorkspace(scope, "assigned_staff"),
     recordExternalRecord,
     requestHandoff,
     transitionHandoff,
