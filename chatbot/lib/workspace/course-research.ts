@@ -345,6 +345,24 @@ const candidateSchema = z
     }
   });
 
+/** The existing exact School scope and the exploratory Project scope. */
+export function isCourseResearchScope(scope: {
+  workflowKind: string;
+  stepKey: string;
+  targetKind: string;
+  targetId: string;
+  projectId: string;
+}): boolean {
+  return (
+    scope.stepKey === "school_discovery" &&
+    ((scope.workflowKind === "school_application" &&
+      scope.targetKind === "school_application") ||
+      (scope.workflowKind === "project_planning" &&
+        scope.targetKind === "project" &&
+        scope.targetId === scope.projectId))
+  );
+}
+
 const wireResultBase = z
   .object({
     schemaVersion: z.literal(COURSE_RESEARCH_RESULT_VERSION),
@@ -352,9 +370,9 @@ const wireResultBase = z
     chatId: z.string().uuid(),
     taskId: z.string().min(1).max(512),
     definitionVersion: z.literal("phase15.project-workflows.v1"),
-    workflowKind: z.literal("school_application"),
+    workflowKind: z.enum(["school_application", "project_planning"]),
     stepKey: z.literal("school_discovery"),
-    targetKind: z.literal("school_application"),
+    targetKind: z.enum(["school_application", "project"]),
     targetId: z.string().uuid(),
     sourceRevisions: z.array(revisionSchema).max(8),
     observedAt: canonicalUtcTimestamp(),
@@ -372,6 +390,9 @@ const wireResultBase = z
   .strict();
 
 const wireResultSchema = wireResultBase.superRefine((result, context) => {
+  if (!isCourseResearchScope(result)) {
+    context.addIssue({ code: "custom", message: "Invalid research scope" });
+  }
   if (
     new Set(result.candidates.map((candidate) => candidate.candidateId))
       .size !== result.candidates.length
@@ -433,67 +454,143 @@ export const courseResearchDiagnosticsSchema = z
       .default(null),
     scope_match: z.boolean().nullable().default(null),
     client_requested_workflow_kind: z
-      .enum(["project_planning", "school_application", "school_admissions", "student_500"])
+      .enum([
+        "project_planning",
+        "school_application",
+        "school_admissions",
+        "student_500",
+      ])
       .nullable()
       .default(null),
     client_requested_step_key: z
       .enum([
-        "project_goal", "workflow_scope", "source_coverage", "planning",
-        "school_discovery", "academic_readiness", "language_preparation",
-        "finance_documents", "statements_materials", "pre_submission",
-        "admissions_planning", "admissions_requirements", "offer_coe_evidence",
-        "external_handoff", "visa_planning", "study_evidence_coe",
-        "genuine_student_preparation", "financial_capacity",
-        "conditional_supporting_requirements", "pre_lodgement", "lodgement_events",
+        "project_goal",
+        "workflow_scope",
+        "source_coverage",
+        "planning",
+        "school_discovery",
+        "academic_readiness",
+        "language_preparation",
+        "finance_documents",
+        "statements_materials",
+        "pre_submission",
+        "admissions_planning",
+        "admissions_requirements",
+        "offer_coe_evidence",
+        "external_handoff",
+        "visa_planning",
+        "study_evidence_coe",
+        "genuine_student_preparation",
+        "financial_capacity",
+        "conditional_supporting_requirements",
+        "pre_lodgement",
+        "lodgement_events",
       ])
       .nullable()
       .default(null),
     client_requested_target_kind: z
-      .enum(["project", "school_application", "school_admission_case", "student500_application"])
+      .enum([
+        "project",
+        "school_application",
+        "school_admission_case",
+        "student500_application",
+      ])
       .nullable()
       .default(null),
     server_resolved_workflow_kind: z
-      .enum(["project_planning", "school_application", "school_admissions", "student_500"])
+      .enum([
+        "project_planning",
+        "school_application",
+        "school_admissions",
+        "student_500",
+      ])
       .nullable()
       .default(null),
     server_resolved_step_key: z
       .enum([
-        "project_goal", "workflow_scope", "source_coverage", "planning",
-        "school_discovery", "academic_readiness", "language_preparation",
-        "finance_documents", "statements_materials", "pre_submission",
-        "admissions_planning", "admissions_requirements", "offer_coe_evidence",
-        "external_handoff", "visa_planning", "study_evidence_coe",
-        "genuine_student_preparation", "financial_capacity",
-        "conditional_supporting_requirements", "pre_lodgement", "lodgement_events",
+        "project_goal",
+        "workflow_scope",
+        "source_coverage",
+        "planning",
+        "school_discovery",
+        "academic_readiness",
+        "language_preparation",
+        "finance_documents",
+        "statements_materials",
+        "pre_submission",
+        "admissions_planning",
+        "admissions_requirements",
+        "offer_coe_evidence",
+        "external_handoff",
+        "visa_planning",
+        "study_evidence_coe",
+        "genuine_student_preparation",
+        "financial_capacity",
+        "conditional_supporting_requirements",
+        "pre_lodgement",
+        "lodgement_events",
       ])
       .nullable()
       .default(null),
     server_resolved_target_kind: z
-      .enum(["project", "school_application", "school_admission_case", "student500_application"])
+      .enum([
+        "project",
+        "school_application",
+        "school_admission_case",
+        "student500_application",
+      ])
       .nullable()
       .default(null),
     python_received_workflow_kind: z
-      .enum(["project_planning", "school_application", "school_admissions", "student_500"])
+      .enum([
+        "project_planning",
+        "school_application",
+        "school_admissions",
+        "student_500",
+      ])
       .nullable()
       .default(null),
     python_received_step_key: z
       .enum([
-        "project_goal", "workflow_scope", "source_coverage", "planning",
-        "school_discovery", "academic_readiness", "language_preparation",
-        "finance_documents", "statements_materials", "pre_submission",
-        "admissions_planning", "admissions_requirements", "offer_coe_evidence",
-        "external_handoff", "visa_planning", "study_evidence_coe",
-        "genuine_student_preparation", "financial_capacity",
-        "conditional_supporting_requirements", "pre_lodgement", "lodgement_events",
+        "project_goal",
+        "workflow_scope",
+        "source_coverage",
+        "planning",
+        "school_discovery",
+        "academic_readiness",
+        "language_preparation",
+        "finance_documents",
+        "statements_materials",
+        "pre_submission",
+        "admissions_planning",
+        "admissions_requirements",
+        "offer_coe_evidence",
+        "external_handoff",
+        "visa_planning",
+        "study_evidence_coe",
+        "genuine_student_preparation",
+        "financial_capacity",
+        "conditional_supporting_requirements",
+        "pre_lodgement",
+        "lodgement_events",
       ])
       .nullable()
       .default(null),
     python_received_target_kind: z
-      .enum(["project", "school_application", "school_admission_case", "student500_application"])
+      .enum([
+        "project",
+        "school_application",
+        "school_admission_case",
+        "student500_application",
+      ])
       .nullable()
       .default(null),
     activation_failed_condition: z
-      .enum(["workflow_kind_mismatch", "step_key_mismatch", "target_kind_mismatch"])
+      .enum([
+        "workflow_kind_mismatch",
+        "step_key_mismatch",
+        "target_kind_mismatch",
+      ])
       .nullable()
       .default(null),
     course_research_enabled: z.boolean(),
@@ -587,6 +684,9 @@ export const boundCourseResearchResultSchema = z
   })
   .strict()
   .superRefine((result, context) => {
+    if (!isCourseResearchScope(result)) {
+      context.addIssue({ code: "custom", message: "Invalid research scope" });
+    }
     const sourceIds = new Set(
       result.candidates.flatMap((candidate) =>
         candidate.sources.map((source) => source.sourceId)

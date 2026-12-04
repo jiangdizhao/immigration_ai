@@ -37,6 +37,7 @@ export async function projectFoundationSchemaStatus(): Promise<ProjectFoundation
         ('StudyJourneyProject', 'createdAt'),
         ('StudyJourneyProject', 'updatedAt'),
         ('StudyJourneyProject', 'closedAt'),
+        ('StudyJourneyProject', 'goal'),
         ('ProjectMembership', 'id'),
         ('ProjectMembership', 'projectId'),
         ('ProjectMembership', 'userId'),
@@ -100,7 +101,7 @@ export async function projectFoundationSchemaStatus(): Promise<ProjectFoundation
       row.conversationTable &&
       row.operationTable &&
       row.eventTable &&
-      row.requiredColumns === 37 &&
+      row.requiredColumns === 38 &&
       row.requiredIndexes === 3
   );
   if (ready) {
@@ -116,7 +117,7 @@ export async function projectFoundationSchemaStatus(): Promise<ProjectFoundation
     : "absent";
 }
 
-/** Fail closed unless the complete additive M1.1 schema is already present. */
+/** Fail closed unless the Project Foundation schema used by this application is present. */
 export async function projectFoundationSchemaAvailable(): Promise<boolean> {
   return (await projectFoundationSchemaStatus()) === "ready";
 }

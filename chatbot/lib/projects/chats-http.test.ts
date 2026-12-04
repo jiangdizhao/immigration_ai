@@ -33,6 +33,7 @@ function harness(
             id: projectId,
             ownerUserId: actorUserId,
             displayName: null,
+            goal: null,
             status: "active" as const,
             revision: 2,
             createdAt: at,

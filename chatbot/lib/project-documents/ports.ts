@@ -208,3 +208,9 @@ export type ProjectDocumentClock = () => string;
 export type ProjectDocumentIdFactory = (
   kind: "asset" | "version" | "grant" | "run"
 ) => string;
+
+/** The immutable operations required by the Project application and evidence service. */
+export type ExactProjectDocumentObjectStore = Pick<
+  import("./aws/s3-object-store").ProjectDocumentS3ObjectStore,
+  "putNew" | "readVersion"
+>;

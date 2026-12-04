@@ -5,17 +5,21 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   ProjectArtifactKind,
   ProjectArtifactOwnerView,
+  ProjectArtifactReference,
   ProjectArtifactsSummary,
 } from "@/lib/workspace/project-artifacts";
 import {
   DEFAULT_DOCUMENT_FILTER,
   filterProjectDocuments,
+  formatProjectDocumentSize,
   type ProjectDocumentFilter,
   type ProjectDocumentOriginKind,
   type ProjectDocumentRow,
   type ProjectDocumentSelection,
   parseProjectDocumentRows,
+  projectDocumentAddedLabel,
   projectDocumentDownloadUrl,
+  projectDocumentTypeLabel,
   projectDocumentVersionKey,
   selectProjectDocumentVersion,
 } from "@/lib/workspace/project-documents-view";
@@ -60,6 +64,8 @@ export function ProjectDocumentsCenter({
   copy,
   centreCopy,
   enabled,
+  local = false,
+  locale = "en",
   projectId,
   artifacts = null,
   artifactSourceState = "ready",
@@ -70,6 +76,8 @@ export function ProjectDocumentsCenter({
   copy: DocumentsCopy;
   centreCopy: CentreCopy;
   enabled: boolean;
+  local?: boolean;
+  locale?: string;
   projectId: string;
   projectRevision?: number;
   /** Read-only generated-artifact references (metadata only, no content). */
@@ -88,7 +96,10 @@ export function ProjectDocumentsCenter({
   onReturnToPrevious?: () => void;
   returnLabel?: string;
   /** Navigation into the existing workspace view that owns an artifact. */
-  onOpenArtifactOwner?: (view: ProjectWorkspaceView) => void;
+  onOpenArtifactOwner?: (
+    view: ProjectWorkspaceView,
+    reference: ProjectArtifactReference
+  ) => void;
 }) {
   const [rows, setRows] = useState<ProjectDocumentRow[]>([]);
   const [filter, setFilter] = useState<ProjectDocumentFilter>(
@@ -330,13 +341,17 @@ export function ProjectDocumentsCenter({
                     >
                       <span className="min-w-0">
                         <span className="block truncate text-sm font-semibold text-slate-900">
-                          {row.canonicalMime} ·{" "}
+                          {projectDocumentTypeLabel(row.canonicalMime, locale)}{" "}
+                          · {formatProjectDocumentSize(row.byteSize, locale)} ·{" "}
                           {centreCopy.documentsVersionLabel(row.versionNumber)}
                         </span>
                         <span className="block text-sm text-slate-500">
                           {row.originKind === "direct_upload"
                             ? centreCopy.sourceDirectUpload
                             : centreCopy.sourceChatImport}
+                          {row.createdAt
+                            ? ` · ${projectDocumentAddedLabel(row.createdAt, locale)}`
+                            : null}
                         </span>
                       </span>
                       <span className="text-[11px] font-semibold text-slate-600">
@@ -393,15 +408,23 @@ export function ProjectDocumentsCenter({
                     {centreCopy.documentsProvenance}
                   </dt>
                   <dd className="break-all font-mono">
-                    asset {selectedRow.assetId.slice(0, 8)} · version{" "}
-                    {selectedRow.versionId.slice(0, 8)}
+                    {centreCopy.documentsVersionLabel(
+                      selectedRow.versionNumber
+                    )}
                   </dd>
                 </div>
                 <div className="flex gap-2">
                   <dt className="font-semibold">{copy.title}</dt>
-                  <dd>{selectedRow.canonicalMime}</dd>
+                  <dd>
+                    {projectDocumentTypeLabel(
+                      selectedRow.canonicalMime,
+                      locale
+                    )}{" "}
+                    · {formatProjectDocumentSize(selectedRow.byteSize, locale)}
+                  </dd>
                 </div>
-                {selectedRow.storageStatus === "stored" &&
+                {!local &&
+                selectedRow.storageStatus === "stored" &&
                 selectedRow.securityStatus === "clean" &&
                 selectedRow.lifecycle === "active" ? (
                   <a
@@ -415,7 +438,7 @@ export function ProjectDocumentsCenter({
                   >
                     {copy.download}
                   </a>
-                ) : (
+                ) : local ? null : (
                   <p
                     className="font-semibold text-amber-800"
                     data-testid="project-documents-download-blocked"
@@ -509,7 +532,8 @@ export function ProjectDocumentsCenter({
                     data-testid={`project-artifact-open-${reference.kind}-${reference.referenceId}`}
                     onClick={() =>
                       onOpenArtifactOwner(
-                        ARTIFACT_OWNER_VIEWS[reference.ownerView]
+                        ARTIFACT_OWNER_VIEWS[reference.ownerView],
+                        reference
                       )
                     }
                     type="button"

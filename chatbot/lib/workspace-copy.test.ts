@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { getWorkspaceCopy } from "./workspace-copy";
+import { getWorkspaceCopy, submissionPackageCopy } from "./workspace-copy";
 
 test("workspace copy provides Chinese-first and English chrome", () => {
   assert.equal(getWorkspaceCopy("zh-CN").history.newConversation, "新建对话");
@@ -106,5 +106,31 @@ test("Domestic Staff Copilot disclosures and actions are localized", () => {
   assert.match(
     en.sourceStatuses.synthetic_catalog_match,
     /Synthetic catalog data/u
+  );
+});
+
+test("package and support preference wording does not assert submission or an activated agreement", () => {
+  const en = getWorkspaceCopy("en");
+  const zh = getWorkspaceCopy("zh-CN");
+  assert.match(
+    en.schoolApplications.statusPackagePrepared,
+    /does not establish submission/u
+  );
+  assert.match(zh.schoolApplications.statusPackagePrepared, /不代表已递交/u);
+  assert.match(
+    submissionPackageCopy.en.disclosure.not_submitted_to_any_authority,
+    /does not establish submission/u
+  );
+  assert.match(
+    submissionPackageCopy["zh-Hans"].disclosure.not_submitted_to_any_authority,
+    /不证明已/u
+  );
+  assert.match(
+    en.projectEntry.projectWorkbench.commercialIntentValue.managed_requested,
+    /Request professional support/u
+  );
+  assert.match(
+    en.projectEntry.projectWorkbench.intentSaved,
+    /does not create an agreement or authorization/iu
   );
 });

@@ -415,8 +415,12 @@ export function buildSchoolApplicationReferenceBody(input: {
   expectedRevision: number;
   kind: "fact" | "requirement" | "document";
   referenceId: string;
+  expectedReferenceVersion?: number;
 }) {
   return {
+    ...(input.expectedReferenceVersion === undefined
+      ? {}
+      : { expectedReferenceVersion: input.expectedReferenceVersion }),
     expectedRevision: input.expectedRevision,
     kind: input.kind,
     operationId: input.operationId,
@@ -476,6 +480,7 @@ export function createSchoolApplicationsController(
     selectedApplicationId: null,
   };
   const listeners = new Set<() => void>();
+  let detailRequestSeq = 0;
 
   function set(patch: Partial<SchoolApplicationsSnapshot>) {
     snapshot = { ...snapshot, ...patch };
@@ -623,7 +628,9 @@ export function createSchoolApplicationsController(
       projectId: string,
       applicationId: string
     ): Promise<SchoolApplicationErrorKind | null> {
+      const requestId = ++detailRequestSeq;
       set({
+        detail: null,
         error: null,
         loadingDetail: true,
         selectedApplicationId: applicationId,
@@ -631,12 +638,19 @@ export function createSchoolApplicationsController(
       const result = await request(
         `${basePath(projectId)}/${encodeURIComponent(applicationId)}`
       );
+      if (requestId !== detailRequestSeq) {
+        return null;
+      }
       if (!result.ok) {
         set({ error: result.error, loadingDetail: false });
         return result.error;
       }
       const detail = detailFrom(result.body);
-      if (!detail) {
+      if (
+        !detail ||
+        detail.applicationId !== applicationId ||
+        detail.projectId !== projectId
+      ) {
         set({ error: "request_failed", loadingDetail: false });
         return "request_failed";
       }
@@ -731,7 +745,11 @@ export function createSchoolApplicationsController(
     async bindReference(
       projectId: string,
       current: SchoolApplicationDetail,
-      input: { kind: "fact" | "requirement" | "document"; referenceId: string }
+      input: {
+        kind: "fact" | "requirement" | "document";
+        referenceId: string;
+        expectedReferenceVersion?: number;
+      }
     ): Promise<SchoolApplicationErrorKind | null> {
       set({ error: null, pendingAction: "reference" });
       return applyDetail(
@@ -744,6 +762,7 @@ export function createSchoolApplicationsController(
                 kind: input.kind,
                 operationId: newOperationId(),
                 referenceId: input.referenceId,
+                expectedReferenceVersion: input.expectedReferenceVersion,
               })
             ),
             method: "POST",

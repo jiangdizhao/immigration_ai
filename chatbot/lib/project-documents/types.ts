@@ -1,4 +1,5 @@
 import type { MatterDocumentFormatId } from "@/lib/matter-documents/formats";
+import type { ProjectEvidenceLocator } from "./evidence";
 
 export const PROJECT_DOCUMENT_PURPOSES = [
   "metadata_read",
@@ -11,6 +12,43 @@ export const PROJECT_DOCUMENT_IMPORT_NOTICE_VERSION =
   "project-document-import-v1" as const;
 
 export type ProjectDocumentPurpose = (typeof PROJECT_DOCUMENT_PURPOSES)[number];
+
+export type ProjectDocumentProcessingSummary = {
+  status:
+    | "not_started"
+    | "in_progress"
+    | "complete"
+    | "partial"
+    | "unsupported"
+    | "failed";
+  candidateCount: number;
+  runId: string | null;
+};
+
+export const MAX_PROJECT_EVIDENCE_CANDIDATES = 500;
+export const MAX_PROJECT_EVIDENCE_EXCERPT_CHARS = 2000;
+export const PROJECT_DOCUMENT_CONTENT_PAGE_SIZE = 20;
+export const MAX_PROJECT_DOCUMENT_CONTENT_PAGES = Math.ceil(
+  MAX_PROJECT_EVIDENCE_CANDIDATES / PROJECT_DOCUMENT_CONTENT_PAGE_SIZE
+);
+
+export type ProjectDocumentContentPage = {
+  versionId: string;
+  runId: string;
+  status: "complete" | "partial";
+  page: number;
+  totalSections: number;
+  sections: Array<{
+    ordinal: number;
+    locator: ProjectEvidenceLocator;
+    excerpt: string;
+  }>;
+};
+
+export type ProjectDocumentFactRecognition =
+  | "no_supported_fields"
+  | "already_recorded"
+  | "recognized";
 
 export type ProjectDocumentActor =
   | { kind: "registered_customer"; userId: string }

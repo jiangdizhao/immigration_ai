@@ -61,16 +61,16 @@ function loadState() {
     projectId,
     status: application.archivedAt
       ? "archived"
-      : application.currentPackage.status,
+      : application.currentPackage?.status,
     revision: application.revision,
     institution: application.institution,
     course: application.course,
     intake: application.intake,
     source: { status: application.source.status },
     missingDataCodes: application.missingDataCodes,
-    packageStale: application.currentPackage.status !== "current",
+    packageStale: application.currentPackage?.status !== "current",
     latestPackage: application.currentPackage,
-    staleReasonCodes: application.currentPackage.staleReasonCodes,
+    staleReasonCodes: application.currentPackage?.staleReasonCodes ?? [],
     createdAt: application.createdAt,
     updatedAt: application.updatedAt,
     archivedAt: application.archivedAt,
@@ -114,7 +114,8 @@ function loadState() {
     generatedAt: stamp,
     project: {
       id: projectId,
-      revision: 1,
+      revision: f.__e3Runtime.projectRevision ?? 1,
+      canEditGoal: true,
       status: f.__e3Runtime.closed ? "closed" : "active",
     },
     schoolApplications: schools,
@@ -138,6 +139,21 @@ const dependencyModules: Record<string, string> = {
     "export const getMessageById = async ({ id }) => { const row = globalThis.__e3Runtime.messages.get(id); return row ? [structuredClone(row)] : []; };",
   "@/lib/school-applications/runtime": `
     export const schoolApplicationHandlers = {
+      create: async (request, projectId) => {
+        const runtime = globalThis.__e3Runtime;
+        if (projectId !== runtime.projectId || runtime.writeGateClosed) return Response.json({}, { status: 403 });
+        const body = await request.json();
+        const prior = runtime.operations.get(body.operationId);
+        if (prior) return Response.json({ application: structuredClone(prior.application), replayed: true });
+        const application = runtime.makeSchool(runtime.newTargetId, body.institutionName, body.intakeLabel);
+        application.course.title = body.courseTitle;
+        application.currentPackage = null;
+        application.revision = 1;
+        runtime.writes += 1;
+        runtime.schoolRows.set(application.applicationId, application);
+        runtime.operations.set(body.operationId, { body: JSON.stringify(body), application: structuredClone(application) });
+        return Response.json({ application, replayed: false }, { status: 201 });
+      },
       get: async (_request, projectId, targetId) => {
         const runtime = globalThis.__e3Runtime;
         runtime.reads += 1;
@@ -809,6 +825,7 @@ test("course candidate selection previews atomically, clears incompatible identi
     selection,
     assistantMessageId: candidate.assistantMessageId,
     candidateId: candidate.candidateId,
+    intendedIntake: " July  2027 ",
   };
   const forgedCandidate = await runtime.createActionProposal(
     request("action-proposals", {
@@ -1067,4 +1084,124 @@ test("course replacement is refused when a Student 500 application is linked to 
   assert.equal((await response.json()).error, "linked_matter_conflict");
   assert.equal(f.__e3Runtime.writes, 0);
   assert.equal(f.__e3Runtime.updateAttempts, 0);
+});
+
+test("Project course research creates a first School only on confirmation and keeps intended intake separate", async () => {
+  process.env.AUTH_SECRET = "synthetic-e3-route-test-secret";
+  schoolRows.clear();
+  student500Rows.clear();
+  operations.clear();
+  messages.clear();
+  f.__e3Runtime = {
+    projectId,
+    chatId,
+    session: { user: { id: "synthetic-owner", type: "regular" } },
+    schoolRows,
+    student500Rows,
+    operations,
+    messages,
+    makeSchool,
+    newTargetId: schoolAId,
+    reads: 0,
+    writes: 0,
+    updateAttempts: 0,
+    loadState,
+  };
+  const mod = (await import(
+    "./project-action-proposal-runtime"
+  )) as unknown as ActionProposalRuntimeTestHandlers & {
+    default?: ActionProposalRuntimeTestHandlers;
+  };
+  const runtime = mod.default ?? mod;
+  const task = buildProjectWorkflowProjection(loadState()).tasks.find(
+    (item) =>
+      item.targetKind === "project" && item.stepKey === "school_discovery"
+  );
+  assert.ok(task);
+  assert.equal(schoolRows.size, 0);
+  const candidate = persistCourseResearch(task);
+  const selection = {
+    schemaVersion: "phase15.active-step-selection.v1",
+    projectId,
+    taskId: task.taskId,
+    workflowKind: task.workflowKind,
+    definitionVersion: task.definitionVersion,
+    stepKey: task.stepKey,
+    targetKind: task.targetKind,
+    targetId: task.targetId,
+    sourceRevisions: task.sourceRevisions,
+  };
+  const body = {
+    operation: "select_school_course_candidate",
+    chatId,
+    selection,
+    assistantMessageId: candidate.assistantMessageId,
+    candidateId: candidate.candidateId,
+  };
+  const noDestination = await runtime.createActionProposal(
+    request("action-proposals", body),
+    projectId
+  );
+  assert.equal(noDestination.status, 409);
+  const preview = await runtime.createActionProposal(
+    request("action-proposals", {
+      ...body,
+      destination: { kind: "new" },
+    }),
+    projectId
+  );
+  assert.equal(preview.status, 200);
+  const { display, confirmationToken } = await preview.json();
+  assert.equal(display.targetLabel, "New School Application");
+  assert.equal(
+    display.changes.find(
+      (change: { field: string }) => change.field === "Intake"
+    ).proposedValue,
+    null
+  );
+  assert.equal(schoolRows.size, 0);
+  const confirm = (token: string) =>
+    runtime.confirmActionProposal(
+      request("action-proposals/confirm", {
+        confirmationToken: token,
+      }),
+      projectId
+    );
+  f.__e3Runtime.projectRevision = 2;
+  assert.equal((await confirm(confirmationToken)).status, 409);
+  assert.equal(schoolRows.size, 0);
+  f.__e3Runtime.projectRevision = 1;
+  const applied = await confirm(confirmationToken);
+  assert.equal(applied.status, 200, await applied.clone().text());
+  const created = await applied.json();
+  assert.equal(created.readback, "verified");
+  assert.equal(created.targetId, schoolAId);
+  assert.equal(created.application.intake.label, null);
+  assert.equal(
+    (await (await confirm(confirmationToken)).json()).replayed,
+    true
+  );
+  assert.equal(f.__e3Runtime.writes, 1);
+
+  schoolRows.set(
+    schoolBId,
+    makeSchool(schoolBId, "Parallel School", "July 2027")
+  );
+  const replacement = persistCourseResearch(task, {
+    courseTitle: "Another course",
+  });
+  const updatePreview = await runtime.createActionProposal(
+    request("action-proposals", {
+      ...body,
+      candidateId: replacement.candidateId,
+      destination: { kind: "existing", targetId: schoolAId },
+      intendedIntake: "October 2027",
+    }),
+    projectId
+  );
+  assert.equal(updatePreview.status, 200);
+  const updated = await confirm((await updatePreview.json()).confirmationToken);
+  assert.equal(updated.status, 200, await updated.clone().text());
+  assert.equal((await updated.json()).application.intake.label, "October 2027");
+  assert.equal(schoolRows.get(schoolBId)?.intake.label, "July 2027");
 });

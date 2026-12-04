@@ -197,25 +197,36 @@ function fakeFetch(
 }
 
 test("the controller drives the real journey: create, list, reopen, update", async () => {
-  const payload = await serverPayload();
+  const createDraft = normalizeStudent500Context(fullContext);
+  const editDraft = normalizeStudent500Context({
+    ...fullContext,
+    dependants: "one_or_more",
+    financialEvidence: "reported_not_held",
+    currentVisaSubclass: "485",
+    asOfDate: "2026-11-04",
+  });
+  const payload = await serverPayload(createDraft);
+  const updatedPayload = await serverPayload(editDraft);
   let revision = 1;
+  let stored = payload;
   const { calls, fetchImpl } = fakeFetch((request) => {
     if (request.method === "GET") {
       // Detail reads address one application; the list read addresses the Project.
       return request.url.endsWith(applicationId)
-        ? { body: { application: { ...payload, revision } }, status: 200 }
-        : { body: { applications: [{ ...payload, revision }] }, status: 200 };
+        ? { body: { application: { ...stored, revision } }, status: 200 }
+        : { body: { applications: [{ ...stored, revision }] }, status: 200 };
     }
     if (request.method === "POST") {
       return {
-        body: { application: { ...payload, revision }, replayed: false },
+        body: { application: { ...stored, revision }, replayed: false },
         status: 201,
       };
     }
     if (request.method === "PATCH") {
+      stored = updatedPayload;
       revision += 1;
       return {
-        body: { application: { ...payload, revision }, replayed: false },
+        body: { application: { ...stored, revision }, replayed: false },
         status: 200,
       };
     }
@@ -231,28 +242,34 @@ test("the controller drives the real journey: create, list, reopen, update", asy
     `/api/projects/${projectId}/student-500-applications`
   );
 
-  assert.equal(
-    await controller.create(projectId, EMPTY_STUDENT_500_DRAFT),
-    null
-  );
+  assert.equal(await controller.create(projectId, createDraft), null);
   assert.equal(controller.getSnapshot().detail?.applicationId, applicationId);
+  assert.deepEqual(controller.getSnapshot().detail?.context, createDraft);
   const createCall = calls.find((call) => call.method === "POST");
   assert.deepEqual(Object.keys(createCall?.body as object).sort(), [
     "context",
     "operationId",
   ]);
 
+  assert.deepEqual(
+    (createCall?.body as { context: Student500Draft }).context,
+    createDraft
+  );
   const current = controller.getSnapshot().detail;
   assert.ok(current);
   assert.equal(await controller.open(projectId, applicationId), null);
   assert.equal(controller.getSnapshot().loadingDetail, false);
 
-  assert.equal(
-    await controller.update(projectId, current, EMPTY_STUDENT_500_DRAFT),
-    null
-  );
+  assert.equal(await controller.update(projectId, current, editDraft), null);
   assert.equal(controller.getSnapshot().detail?.revision, 2);
+  assert.deepEqual(controller.getSnapshot().detail?.context, editDraft);
+  assert.equal(await controller.open(projectId, applicationId), null);
+  assert.deepEqual(controller.getSnapshot().detail?.context, editDraft);
   const patchCall = calls.find((call) => call.method === "PATCH");
+  assert.deepEqual(
+    (patchCall?.body as { context: Student500Draft }).context,
+    editDraft
+  );
   assert.equal(
     (patchCall?.body as { expectedRevision: number }).expectedRevision,
     1
@@ -515,10 +532,7 @@ test("the link selector offers only the authorized records and no free-text id",
   });
   assert.match(markup, /data-testid="test-link-school-application-field"/u);
   assert.match(markup, /<select/u);
-  assert.match(
-    markup,
-    /Example University · Bachelor of Nursing \(preparing\)/u
-  );
+  assert.match(markup, /Example University · Bachelor of Nursing<\/option>/u);
   assert.match(markup, new RegExp(schoolApplicationId, "u"));
   // No text input: the customer cannot type an arbitrary (possibly foreign) id.
   assert.doesNotMatch(markup, /<input/u);

@@ -1,7 +1,7 @@
 import "server-only";
 
 import { createHash, randomUUID } from "node:crypto";
-import { and, eq, isNotNull, isNull } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import { guestRegex } from "@/lib/constants";
 import {
   hashProjectOperationRequest,
@@ -173,6 +173,7 @@ export type ProjectDocumentPostgresTestHooks = {
 export type ProjectDocumentPostgresRepositoryOptions = {
   database: Database;
   trustedPorts: ProjectDocumentTrustedPersistencePorts;
+  privatePreparationAvailable?: () => Promise<boolean>;
   testHooks?: ProjectDocumentPostgresTestHooks;
 };
 
@@ -222,7 +223,9 @@ export type ProjectDocumentPostgresMetadata = {
   versionNumber: number;
   lifecycle: "active" | "withdrawn" | "deletion_pending" | "deleted";
   canonicalMime: string;
+  displayName?: string;
   byteSize: number;
+  createdAt?: Date;
   sha256: string;
   originKind: "direct_upload" | "explicit_chat_import";
   storageStatus: "pending" | "stored" | "failed" | "cleanup_pending";
@@ -880,11 +883,13 @@ export class PostgresProjectDocumentRepository {
   private readonly database: Database;
   private readonly trustedPorts: ProjectDocumentTrustedPersistencePorts;
   private readonly testHooks: ProjectDocumentPostgresTestHooks;
+  private readonly privatePreparationAvailable?: () => Promise<boolean>;
 
   constructor(options: ProjectDocumentPostgresRepositoryOptions) {
     this.database = options.database;
     this.trustedPorts = options.trustedPorts;
     this.testHooks = options.testHooks ?? {};
+    this.privatePreparationAvailable = options.privatePreparationAvailable;
   }
 
   private async inTransaction<T>(
@@ -897,12 +902,13 @@ export class PostgresProjectDocumentRepository {
     }
   }
 
-  createDirectUploadIntent(input: {
+  async createDirectUploadIntent(input: {
     actorUserId: string;
     projectId: string;
     operationId: string;
     expectedProjectRevision: number;
     metadata: ValidatedProjectDocumentMetadata;
+    filename?: string;
   }): Promise<ProjectDocumentIntentOutcome> {
     const actorUserId = requireUuid(input.actorUserId);
     const projectId = requireUuid(input.projectId);
@@ -916,6 +922,13 @@ export class PostgresProjectDocumentRepository {
     }
     const assetId = randomUUID();
     const versionId = randomUUID();
+    const displayName = (await this.privatePreparationAvailable?.())
+      ? input.filename
+          ?.normalize("NFC")
+          .replace(/[\p{Cc}\p{Cf}/\\]/gu, "")
+          .trim()
+          .slice(0, 255)
+      : undefined;
     const requestHash = hashProjectOperationRequest({
       actorUserId,
       projectId,
@@ -936,6 +949,7 @@ export class PostgresProjectDocumentRepository {
       metadata: input.metadata,
       assetId,
       versionId,
+      displayName,
       requestHash,
     });
   }
@@ -1033,6 +1047,7 @@ export class PostgresProjectDocumentRepository {
     assetId: string;
     versionId: string;
     requestHash: string;
+    displayName?: string;
     source?: {
       sourceChatId: string;
       sourceDocumentId: string;
@@ -1183,6 +1198,10 @@ export class PostgresProjectDocumentRepository {
         securityStatus: "pending",
         processingGeneration: 1,
       });
+      if (input.displayName) {
+        await tx.execute(sql`insert into "ProjectDocumentDisplayName" ("projectId", "versionId", "displayName")
+          values (${input.projectId}, ${input.versionId}, ${input.displayName})`);
+      }
       await afterWrite(this.testHooks, "version_created");
       await tx.insert(projectDocumentIntent).values({
         operationRecordId: operation.id,
@@ -2178,12 +2197,13 @@ export class PostgresProjectDocumentRepository {
     });
   }
 
-  listGrantedMetadata(input: {
+  async listGrantedMetadata(input: {
     actorUserId: string;
     projectId: string;
   }): Promise<ProjectDocumentPostgresMetadata[]> {
     const actorUserId = requireUuid(input.actorUserId);
     const projectId = requireUuid(input.projectId);
+    const namesAvailable = await this.privatePreparationAvailable?.();
     return this.inTransaction(async (tx) => {
       const project = await lockProject(tx, projectId);
       await assertUserProjectAuthority(tx, project, actorUserId);
@@ -2195,7 +2215,16 @@ export class PostgresProjectDocumentRepository {
           versionNumber: projectDocumentVersion.versionNumber,
           lifecycle: projectDocumentAsset.lifecycle,
           canonicalMime: projectDocumentVersion.canonicalMime,
+          displayName: namesAvailable
+            ? sql<
+                string | null
+              >`case when ${projectDocumentVersion.uploadedByUserId} = ${actorUserId} then (
+                select "displayName" from "ProjectDocumentDisplayName" as label
+                where label."projectId" = ${projectDocumentVersion.projectId} and label."versionId" = ${projectDocumentVersion.versionId}
+              ) else null end`
+            : sql<null>`null`,
           byteSize: projectDocumentVersion.byteSize,
+          createdAt: projectDocumentVersion.createdAt,
           sha256: projectDocumentVersion.sha256,
           originKind: projectDocumentVersion.originKind,
           storageStatus: projectDocumentVersion.storageStatus,
@@ -2230,7 +2259,10 @@ export class PostgresProjectDocumentRepository {
             eq(projectDocumentAsset.lifecycle, "active")
           )
         );
-      return rows;
+      return rows.map((row) => ({
+        ...row,
+        displayName: row.displayName ?? undefined,
+      }));
     });
   }
 

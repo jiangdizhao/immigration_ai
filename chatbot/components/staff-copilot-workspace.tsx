@@ -8,7 +8,7 @@ import {
   RefreshCw,
   Sparkles,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   CommercialPreparationRequestView,
   CommercialPreparationSuggestion,
@@ -22,6 +22,11 @@ import type {
   StaffCopilotQueue,
   StaffCopilotQueueItem,
 } from "@/lib/staff-copilot/contracts";
+import {
+  assignmentScopedValue,
+  isCurrentStaffAssignment,
+  staffAssignmentMayChange,
+} from "@/lib/staff-copilot/presentation";
 import type { WorkspaceCopy } from "@/lib/workspace-copy";
 
 type Copy = WorkspaceCopy["staffCopilot"];
@@ -102,14 +107,25 @@ export function StaffCopilotWorkspace({
   );
   const [draft, setDraft] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const [preparation, setPreparation] =
+  const [loadedPreparation, setPreparation] =
     useState<CommercialPreparationWorkerView | null>(null);
-  const [suggestion, setSuggestion] =
+  const [preparationOwner, setPreparationOwner] = useState<string | null>(null);
+  const [loadedSuggestion, setSuggestion] =
     useState<CommercialPreparationSuggestion | null>(null);
+  const [suggestionOwner, setSuggestionOwner] = useState<string | null>(null);
   const [requestText, setRequestText] = useState("");
   const [preparationBusy, setPreparationBusy] = useState(false);
   const [preparationLoading, setPreparationLoading] = useState(false);
   const [_preparationRevision, setPreparationRevision] = useState(0);
+  const selectedIdRef = useRef<string | null>(null);
+  selectedIdRef.current = selectedId;
+  const draftInProgress = draft !== null || loadedSuggestion !== null;
+  const mayChangeAssignment = staffAssignmentMayChange({
+    loading,
+    busy,
+    preparationBusy,
+    draftOpen: draftInProgress,
+  });
 
   const loadQueue = useCallback(async () => {
     setLoading(true);
@@ -137,18 +153,28 @@ export function StaffCopilotWorkspace({
         setError(copy.requestFailed);
         return;
       }
+      setPreparation(null);
+      setPreparationOwner(null);
       setQueue(next);
-      setSelectedId((current) =>
-        current && next.items.some((item) => item.assignmentId === current)
-          ? current
-          : (next.items.find((item) => item.kind === "application")
-              ?.assignmentId ??
-            next.items.find((item) => item.kind === "restricted")
-              ?.assignmentId ??
-            next.items.find((item) => item.kind === "invitation")
-              ?.assignmentId ??
-            null)
-      );
+      const nextSelection =
+        next.items.find(
+          (item) => item.assignmentId === selectedIdRef.current
+        ) ??
+        next.items.find((item) => item.kind === "application") ??
+        next.items.find((item) => item.kind === "restricted") ??
+        next.items.find((item) => item.kind === "invitation") ??
+        null;
+      if (nextSelection?.assignmentId !== selectedIdRef.current) {
+        setSuggestion(null);
+        setSuggestionOwner(null);
+        setRequestText("");
+      }
+      selectedIdRef.current = nextSelection?.assignmentId ?? null;
+      setSelectedId(nextSelection?.assignmentId ?? null);
+      const nextLane = nextSelection ? itemLane(nextSelection) : null;
+      if (nextLane) {
+        setActiveLane(nextLane);
+      }
       setDraft(null);
       setPreparationRevision((revision) => revision + 1);
     } catch {
@@ -169,6 +195,16 @@ export function StaffCopilotWorkspace({
     () => queue?.items.find((item) => item.assignmentId === selectedId) ?? null,
     [queue, selectedId]
   );
+  const preparation = assignmentScopedValue(
+    preparationOwner,
+    selected?.assignmentId ?? null,
+    loadedPreparation
+  );
+  const suggestion = assignmentScopedValue(
+    suggestionOwner,
+    selected?.assignmentId ?? null,
+    loadedSuggestion
+  );
   const invitationItems = useMemo(
     () => queue?.items.filter((item) => item.kind === "invitation") ?? [],
     [queue]
@@ -182,6 +218,10 @@ export function StaffCopilotWorkspace({
   );
 
   const selectItem = (item: StaffCopilotQueueItem) => {
+    if (!mayChangeAssignment) {
+      return;
+    }
+    selectedIdRef.current = item.assignmentId;
     setSelectedId(item.assignmentId);
     const lane = itemLane(item);
     if (lane) {
@@ -189,6 +229,7 @@ export function StaffCopilotWorkspace({
     }
     setDraft(null);
     setPreparation(null);
+    setPreparationOwner(null);
     setSuggestion(null);
     setRequestText("");
     setError(null);
@@ -204,6 +245,8 @@ export function StaffCopilotWorkspace({
     }
     const assignmentId = selected.assignmentId;
     const controller = new AbortController();
+    setPreparation(null);
+    setPreparationOwner(null);
     setPreparationLoading(true);
     async function loadPreparation() {
       try {
@@ -216,10 +259,17 @@ export function StaffCopilotWorkspace({
           }
         );
         const body: unknown = await response.json();
+        if (
+          controller.signal.aborted ||
+          !isCurrentStaffAssignment(assignmentId, selectedIdRef.current)
+        ) {
+          return;
+        }
         if (!response.ok || !isRecord(body) || !isRecord(body.preparation)) {
           setPreparation(null);
           return;
         }
+        setPreparationOwner(assignmentId);
         setPreparation(
           body.preparation as unknown as CommercialPreparationWorkerView
         );
@@ -263,7 +313,6 @@ export function StaffCopilotWorkspace({
         return;
       }
       await loadQueue();
-      setActiveLane("needs_verification");
     } catch {
       setError(copy.requestFailed);
     } finally {
@@ -275,6 +324,7 @@ export function StaffCopilotWorkspace({
     if (!selected || selected.kind !== "application") {
       return;
     }
+    const assignmentId = selected.assignmentId;
     setBusy(true);
     setError(null);
     setDraft(null);
@@ -291,6 +341,9 @@ export function StaffCopilotWorkspace({
         }),
       });
       const body: unknown = await response.json();
+      if (!isCurrentStaffAssignment(assignmentId, selectedIdRef.current)) {
+        return;
+      }
       if (!response.ok || !isRecord(body) || typeof body.draft !== "string") {
         setError(copy.requestFailed);
         return;
@@ -319,6 +372,7 @@ export function StaffCopilotWorkspace({
     if (!selected || selected.kind !== "application") {
       return;
     }
+    const assignmentId = selected.assignmentId;
     setPreparationBusy(true);
     setError(null);
     setSuggestion(null);
@@ -331,6 +385,9 @@ export function StaffCopilotWorkspace({
         body: JSON.stringify({ assignmentId: selected.assignmentId, language }),
       });
       const body: unknown = await response.json();
+      if (!isCurrentStaffAssignment(assignmentId, selectedIdRef.current)) {
+        return;
+      }
       if (
         !response.ok ||
         !isRecord(body) ||
@@ -343,6 +400,7 @@ export function StaffCopilotWorkspace({
       }
       const result =
         body.suggestion as unknown as CommercialPreparationSuggestion;
+      setSuggestionOwner(assignmentId);
       setSuggestion(result);
       setRequestText(result.requestText);
     } catch {
@@ -363,6 +421,7 @@ export function StaffCopilotWorkspace({
     ) {
       return;
     }
+    const assignmentId = selected.assignmentId;
     setPreparationBusy(true);
     setError(null);
     try {
@@ -379,6 +438,9 @@ export function StaffCopilotWorkspace({
         }),
       });
       const _body: unknown = await response.json();
+      if (!isCurrentStaffAssignment(assignmentId, selectedIdRef.current)) {
+        return;
+      }
       if (!response.ok) {
         setError(
           response.status === 409 ? copy.duplicateRequest : copy.requestFailed
@@ -411,7 +473,6 @@ export function StaffCopilotWorkspace({
     );
     const summary = [
       `${copy.selectedApplication}: ${selected.institutionName} — ${selected.courseTitle}`,
-      `${copy.revision}: ${selected.targetRevision}`,
       `${copy.intake}: ${selected.intakeLabel ?? copy.intakeMissing}`,
       `${copy.sourceStatus}: ${sourceLabel(copy, selected.sourceStatus)}`,
       ...requestSummary,
@@ -449,7 +510,7 @@ export function StaffCopilotWorkspace({
           </div>
           <button
             className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-            disabled={loading}
+            disabled={!mayChangeAssignment}
             onClick={() => loadQueue().catch(() => undefined)}
             type="button"
           >
@@ -457,9 +518,12 @@ export function StaffCopilotWorkspace({
             {copy.retry}
           </button>
         </div>
-        <p className="mt-4 rounded-xl bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-950">
-          {copy.notice}
-        </p>
+        <details className="mt-4 rounded-xl bg-slate-50 px-3 py-2 text-xs leading-5 text-slate-700">
+          <summary className="cursor-pointer font-semibold">
+            {locale === "zh-CN" ? "工作范围" : "Work scope"}
+          </summary>
+          <p className="mt-2">{copy.notice}</p>
+        </details>
       </header>
 
       {error ? (
@@ -495,13 +559,10 @@ export function StaffCopilotWorkspace({
                   >
                     <div className="text-xs leading-5 text-slate-700">
                       <p>{copy.selectedApplication}</p>
-                      <p>
-                        {copy.revision}: {item.targetRevision}
-                      </p>
                     </div>
                     <button
                       className="rounded-lg bg-sky-800 px-3 py-2 text-xs font-semibold text-white hover:bg-sky-900 disabled:opacity-50"
-                      disabled={busy}
+                      disabled={!mayChangeAssignment}
                       onClick={() => acceptInvitation(item)}
                       type="button"
                     >
@@ -526,9 +587,11 @@ export function StaffCopilotWorkspace({
                     <button
                       aria-pressed={activeLane === lane}
                       className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2.5 text-left text-sm font-medium ${activeLane === lane ? "border-sky-700 bg-sky-50 text-sky-950" : "border-slate-200 text-slate-700 hover:bg-slate-50"}`}
+                      disabled={!mayChangeAssignment}
                       key={lane}
                       onClick={() => {
                         setActiveLane(lane);
+                        selectedIdRef.current = null;
                         setSelectedId(null);
                         setDraft(null);
                       }}
@@ -559,6 +622,7 @@ export function StaffCopilotWorkspace({
                           selectedId === item.assignmentId ? "true" : undefined
                         }
                         className={`w-full rounded-xl border p-3 text-left ${selectedId === item.assignmentId ? "border-sky-700 bg-sky-50" : "border-slate-200 hover:bg-slate-50"}`}
+                        disabled={!mayChangeAssignment}
                         onClick={() => selectItem(item)}
                         type="button"
                       >
@@ -590,8 +654,8 @@ export function StaffCopilotWorkspace({
                       <h2 className="font-semibold text-slate-950">
                         {copy.selectedApplication}
                       </h2>
-                      <p className="mt-1 text-xs text-slate-600">
-                        {copy.revision}: {selected.targetRevision}
+                      <p className="mt-1 text-sm text-slate-600">
+                        {selected.institutionName} · {selected.courseTitle}
                       </p>
                     </div>
                   </header>
@@ -617,6 +681,17 @@ export function StaffCopilotWorkspace({
                       </p>
                     )}
                   </div>
+                  <p className="rounded-lg bg-sky-50 p-3 text-sm text-sky-950">
+                    {selected.customerAuthorization !== "active"
+                      ? copy.consentRequired
+                      : selected.openRequestCount > 0
+                        ? copy.waitingCustomer
+                        : selected.responseReceivedCount > 0
+                          ? copy.responseReceived
+                          : locale === "zh-CN"
+                            ? "准备并确认一项行政请求。"
+                            : "Prepare and confirm an administrative request."}
+                  </p>
                   <dl className="grid gap-3 sm:grid-cols-2">
                     <div className="rounded-xl bg-slate-50 p-3">
                       <dt className="text-xs font-medium text-slate-500">
@@ -667,17 +742,14 @@ export function StaffCopilotWorkspace({
                       ? copy.packagePreparedRecorded
                       : ""}
                   </p>
-                  <section
-                    aria-label={copy.unavailableTitle}
-                    className="rounded-xl border border-slate-200 p-3"
-                  >
-                    <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                  <details className="rounded-xl border border-slate-200 p-3">
+                    <summary className="flex cursor-pointer items-center gap-2 text-sm font-semibold text-slate-900">
                       <AlertTriangle
                         aria-hidden="true"
                         className="size-4 text-amber-700"
                       />
                       {copy.unavailableTitle}
-                    </h3>
+                    </summary>
                     <ul className="mt-2 grid gap-2 text-xs leading-5 text-slate-600 sm:grid-cols-2">
                       <li>{copy.documentsUnavailable}</li>
                       <li>{copy.factsUnavailable}</li>
@@ -687,7 +759,7 @@ export function StaffCopilotWorkspace({
                       <li>{copy.messagesUnavailable}</li>
                       <li>{copy.externalStatusUnavailable}</li>
                     </ul>
-                  </section>
+                  </details>
                   <section
                     className="space-y-3 rounded-xl border border-sky-200 p-3"
                     data-testid="staff-preparation-requests"
@@ -699,7 +771,8 @@ export function StaffCopilotWorkspace({
                       <button
                         className="rounded-lg border border-sky-700 px-3 py-2 text-xs font-semibold text-sky-900 disabled:opacity-50"
                         disabled={
-                          preparationBusy || preparation?.consent !== "active"
+                          !mayChangeAssignment ||
+                          preparation?.consent !== "active"
                         }
                         onClick={suggestRequest}
                         type="button"
@@ -782,6 +855,18 @@ export function StaffCopilotWorkspace({
                           {copy.humanConfirmNotice}
                         </p>
                         <button
+                          className="text-xs font-semibold underline"
+                          onClick={() => {
+                            setSuggestion(null);
+                            setRequestText("");
+                          }}
+                          type="button"
+                        >
+                          {locale === "zh-CN"
+                            ? "放弃此草稿"
+                            : "Discard this draft"}
+                        </button>
+                        <button
                           className="rounded-lg bg-sky-800 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
                           disabled={
                             preparationBusy ||
@@ -822,7 +907,9 @@ export function StaffCopilotWorkspace({
                     {copy.invitationTitle}
                   </h2>
                   <p className="mt-2">
-                    {copy.revision}: {selected.targetRevision}
+                    {locale === "zh-CN"
+                      ? "请先接受任务以查看授权的申请信息。"
+                      : "Accept the assignment to view its authorized application details."}
                   </p>
                 </article>
               ) : (
@@ -878,7 +965,9 @@ export function StaffCopilotWorkspace({
                   </label>
                   <button
                     className="self-end rounded-lg bg-violet-800 px-4 py-2.5 text-sm font-semibold text-white hover:bg-violet-900 disabled:cursor-not-allowed disabled:opacity-50"
-                    disabled={busy || selected?.kind !== "application"}
+                    disabled={
+                      !mayChangeAssignment || selected?.kind !== "application"
+                    }
                     onClick={generateDraft}
                     type="button"
                   >
@@ -890,6 +979,13 @@ export function StaffCopilotWorkspace({
                 </p>
                 {draft ? (
                   <div className="space-y-2">
+                    <button
+                      className="text-xs font-semibold underline"
+                      onClick={() => setDraft(null)}
+                      type="button"
+                    >
+                      {locale === "zh-CN" ? "关闭草稿" : "Close draft"}
+                    </button>
                     <pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-xl bg-slate-50 p-4 text-sm leading-6 text-slate-800">
                       {draft}
                     </pre>

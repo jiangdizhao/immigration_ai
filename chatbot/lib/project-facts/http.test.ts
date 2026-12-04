@@ -147,6 +147,17 @@ test("unauthenticated, unregistered, disabled and closed Projects are denied", a
   );
 
   const closed = setup({ authorizeStatus: "closed" });
+  assert.equal(
+    (await closed.handlers.list(listRequest(), "project-a")).status,
+    200
+  );
+  assert.deepEqual(closed.calls[0], {
+    authorize: {
+      actorUserId: "customer-1",
+      projectId: "project-a",
+      intent: "project_read",
+    },
+  });
   const closedWrite = await closed.handlers.apply(
     post({
       action: "confirm",

@@ -11,6 +11,11 @@ test("registry editor starts fail-closed and shows bilingual maintenance copy", 
     </SiteLocaleProvider>
   );
   assert.match(english, /Commercial registry maintenance/u);
+  assert.match(
+    english,
+    /support preference does not create representation or a staff assignment/u
+  );
+  assert.match(english, /first-tier acknowledgement is not school receipt/u);
   assert.match(english, /all maintenance actions are disabled/u);
   assert.match(
     english,

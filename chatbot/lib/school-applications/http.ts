@@ -52,6 +52,7 @@ const transitionBody = z
 const bindReferenceBody = z
   .object({
     expectedRevision: ExpectedRevision,
+    expectedReferenceVersion: ExpectedRevision.optional(),
     kind: z.enum(SCHOOL_APPLICATION_REFERENCE_KINDS),
     operationId: OperationId,
     referenceId: UUID,

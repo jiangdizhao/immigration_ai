@@ -2,8 +2,10 @@
 
 import { GraduationCap, Loader2, RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { interpretationFieldLabels } from "@/lib/project-documents/interpretation";
 import type { SiteLocale } from "@/lib/site-locale";
 import { presentAdmissionsDraft } from "@/lib/workspace/admissions-draft-presentation";
+import type { BusinessSave } from "@/lib/workspace/project-guidance";
 import {
   createSchoolAdmissionsController,
   type SchoolAdmissionsCase,
@@ -74,11 +76,23 @@ export function SchoolAdmissionsWorkflowPanel({
   copy,
   projectId,
   enabled = false,
+  initialTargetId = null,
+  onChanged,
+  onDirtyChange,
+  onSaved,
+  onSelectedTargetChange,
+  linkedSchoolToPrepare,
   locale = "en",
 }: {
   copy: PanelCopy;
   projectId: string;
   enabled?: boolean;
+  initialTargetId?: string | null;
+  onChanged?: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
+  onSaved?: (save: BusinessSave) => void;
+  onSelectedTargetChange?: (id: string | null) => boolean | undefined;
+  linkedSchoolToPrepare?: string;
   /** Site locale; the stored M5.2 draft body stays English and is presented per locale. */
   locale?: SiteLocale;
 }) {
@@ -86,8 +100,14 @@ export function SchoolAdmissionsWorkflowPanel({
     <SchoolAdmissionsWorkflowPanelInstance
       copy={copy}
       enabled={enabled}
-      key={`${projectId}:${enabled ? "on" : "off"}:${locale}`}
+      initialTargetId={initialTargetId}
+      key={`${projectId}:${enabled ? "on" : "off"}:${locale}:${initialTargetId ?? "new"}:${linkedSchoolToPrepare ?? ""}`}
+      linkedSchoolToPrepare={linkedSchoolToPrepare}
       locale={locale}
+      onChanged={onChanged}
+      onDirtyChange={onDirtyChange}
+      onSaved={onSaved}
+      onSelectedTargetChange={onSelectedTargetChange}
       projectId={projectId}
     />
   );
@@ -97,11 +117,23 @@ function SchoolAdmissionsWorkflowPanelInstance({
   copy,
   projectId,
   enabled,
+  initialTargetId,
+  onChanged,
+  onDirtyChange,
+  onSaved,
+  onSelectedTargetChange,
+  linkedSchoolToPrepare,
   locale,
 }: {
   copy: PanelCopy;
   projectId: string;
   enabled: boolean;
+  initialTargetId: string | null;
+  onChanged?: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
+  onSaved?: (save: BusinessSave) => void;
+  onSelectedTargetChange?: (id: string | null) => boolean | undefined;
+  linkedSchoolToPrepare?: string;
   locale: SiteLocale;
 }) {
   const [controller] = useState(() => createSchoolAdmissionsController());
@@ -110,9 +142,11 @@ function SchoolAdmissionsWorkflowPanelInstance({
     controller.getSnapshot,
     controller.getSnapshot
   );
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState(Boolean(linkedSchoolToPrepare));
   const [originKind, setOriginKind] = useState("school_application");
-  const [selectedApplicationId, setSelectedApplicationId] = useState("");
+  const [selectedApplicationId, setSelectedApplicationId] = useState(
+    linkedSchoolToPrepare ?? ""
+  );
   const [institutionName, setInstitutionName] = useState("");
   const [courseTitle, setCourseTitle] = useState("");
   const [intakeLabel, setIntakeLabel] = useState("");
@@ -128,8 +162,35 @@ function SchoolAdmissionsWorkflowPanelInstance({
       return;
     }
     loadedProject.current = projectId;
-    controller.load(projectId).catch(() => undefined);
-  }, [controller, enabled, projectId]);
+    controller
+      .load(projectId)
+      .then((error) => {
+        if (error === null && initialTargetId) {
+          return controller.open(projectId, initialTargetId);
+        }
+        return null;
+      })
+      .catch(() => undefined);
+  }, [controller, enabled, initialTargetId, projectId]);
+
+  useEffect(() => {
+    onDirtyChange?.(
+      creating ||
+        Boolean(exceptionText.trim()) ||
+        snapshot.pendingAction !== null
+    );
+    return () => onDirtyChange?.(false);
+  }, [onDirtyChange, creating, exceptionText, snapshot.pendingAction]);
+
+  const wasPending = useRef(false);
+  useEffect(() => {
+    if (snapshot.pendingAction !== null) {
+      wasPending.current = true;
+    } else if (wasPending.current) {
+      wasPending.current = false;
+      onChanged?.();
+    }
+  }, [onChanged, snapshot.pendingAction]);
 
   if (!enabled) {
     return null;
@@ -142,6 +203,13 @@ function SchoolAdmissionsWorkflowPanelInstance({
     (entry) => !(entry.archived || entry.hasCase)
   );
 
+  function reportSuccess(caseId: string, operation: BusinessSave["operation"]) {
+    const detail = controller.getSnapshot().detail;
+    if (detail?.caseId === caseId) {
+      onSaved?.({ kind: "school_admission_case", targetId: caseId, operation });
+    }
+  }
+
   async function submitCreate() {
     const standalone = originKind !== "school_application";
     const error = await controller.create(projectId, {
@@ -152,6 +220,11 @@ function SchoolAdmissionsWorkflowPanelInstance({
       originKind,
     });
     if (error === null) {
+      const saved = controller.getSnapshot().detail;
+      if (saved) {
+        onSelectedTargetChange?.(saved.caseId);
+        reportSuccess(saved.caseId, "details");
+      }
       setCreating(false);
       setSelectedApplicationId("");
       setInstitutionName("");
@@ -230,9 +303,25 @@ function SchoolAdmissionsWorkflowPanelInstance({
       </header>
 
       {message ? (
-        <p className="text-sm text-red-700" role="alert">
-          {message}
-        </p>
+        <div className="space-y-1">
+          <p className="text-sm text-red-700" role="alert">
+            {message}
+          </p>
+          {detail && snapshot.error === "state_changed" ? (
+            <button
+              className="rounded border border-blue-500 px-3 py-1.5 text-sm font-semibold text-blue-900"
+              disabled={busy}
+              onClick={() =>
+                controller.open(projectId, detail.caseId).catch(() => undefined)
+              }
+              type="button"
+            >
+              {locale.startsWith("zh")
+                ? "重新加载此入学记录"
+                : "Reload this Admissions case"}
+            </button>
+          ) : null}
+        </div>
       ) : null}
 
       <div className="flex flex-wrap items-center gap-2">
@@ -240,7 +329,12 @@ function SchoolAdmissionsWorkflowPanelInstance({
           className="rounded-lg bg-[#001736] px-2.5 py-1.5 text-sm font-semibold text-white disabled:opacity-50"
           data-testid="admissions-create-open"
           disabled={busy}
-          onClick={() => setCreating((value) => !value)}
+          onClick={() => {
+            onSelectedTargetChange?.(
+              creating ? (detail?.caseId ?? null) : null
+            );
+            setCreating(!creating);
+          }}
           type="button"
         >
           {copy.createTitle}
@@ -353,7 +447,10 @@ function SchoolAdmissionsWorkflowPanelInstance({
             </button>
             <button
               className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm font-semibold text-slate-700"
-              onClick={() => setCreating(false)}
+              onClick={() => {
+                onSelectedTargetChange?.(detail?.caseId ?? null);
+                setCreating(false);
+              }}
               type="button"
             >
               ✕
@@ -381,10 +478,19 @@ function SchoolAdmissionsWorkflowPanelInstance({
                 : "border-slate-200 bg-white/60"
             }`}
             data-testid="admissions-case"
-            key={entry.caseId}
-            onClick={() =>
-              controller.open(projectId, entry.caseId).catch(() => undefined)
+            disabled={
+              busy ||
+              snapshot.loading ||
+              creating ||
+              Boolean(exceptionText.trim())
             }
+            key={entry.caseId}
+            onClick={() => {
+              if (onSelectedTargetChange?.(entry.caseId) === false) {
+                return;
+              }
+              controller.open(projectId, entry.caseId).catch(() => undefined);
+            }}
             type="button"
           >
             <span className="flex items-center justify-between gap-2">
@@ -414,7 +520,7 @@ function SchoolAdmissionsWorkflowPanelInstance({
             </p>
             <p className="text-sm text-slate-600">
               {label(copy.origin, detail.originKind)} ·{" "}
-              {detail.intakeLabel ?? "—"} · rev {detail.revision}
+              {detail.intakeLabel ?? "—"}
             </p>
             <div className="mt-1 flex flex-wrap gap-1">
               {(["self_service", "managed_service"] as const).map((mode) => (
@@ -430,6 +536,11 @@ function SchoolAdmissionsWorkflowPanelInstance({
                   onClick={() =>
                     controller
                       .setServiceMode(projectId, detail, mode)
+                      .then((error) => {
+                        if (error === null) {
+                          reportSuccess(detail.caseId, "details");
+                        }
+                      })
                       .catch(() => undefined)
                   }
                   type="button"
@@ -445,30 +556,52 @@ function SchoolAdmissionsWorkflowPanelInstance({
             </p>
           </div>
 
-          <div className="rounded-lg bg-white p-2">
-            <p className="text-sm font-semibold text-slate-900">
+          <details
+            className="rounded-lg bg-white p-3"
+            data-testid="admissions-requirements"
+          >
+            <summary className="cursor-pointer text-sm font-semibold text-slate-900">
               {copy.checklistHeading}
-            </p>
+            </summary>
             <ul className="mt-1 space-y-1">
-              {detail.requirements.map((requirement) => (
-                <li
-                  className="flex items-center justify-between gap-2 text-sm"
-                  key={requirement.code}
-                >
-                  <span className="text-slate-700">
-                    {label(copy.requirement, requirement.code)}
-                  </span>
-                  <span
-                    className={`rounded-full px-1.5 py-0.5 ${statusTone(requirement.status)}`}
+              {[...detail.requirements]
+                .sort((first, second) => {
+                  const order = [
+                    "missing",
+                    "conflicting",
+                    "unverified",
+                    "unknown",
+                    "satisfied",
+                    "not_applicable",
+                  ];
+                  return (
+                    order.indexOf(first.status) - order.indexOf(second.status)
+                  );
+                })
+                .map((requirement) => (
+                  <li
+                    className="flex items-center justify-between gap-2 text-sm"
+                    key={requirement.code}
                   >
-                    {label(copy.requirementStatus, requirement.status)}
-                  </span>
-                </li>
-              ))}
+                    <span className="text-slate-700">
+                      {copy.requirement[requirement.code] ??
+                        copy.draftUnknownRequirement}
+                    </span>
+                    <span
+                      className={`rounded-full px-1.5 py-0.5 ${statusTone(requirement.status)}`}
+                    >
+                      {copy.requirementStatus[requirement.status] ??
+                        copy.requirementStatus.unknown}
+                    </span>
+                  </li>
+                ))}
             </ul>
-          </div>
+          </details>
 
-          <div className="rounded-lg bg-white p-2">
+          <div
+            className="rounded-lg bg-white p-2"
+            data-testid="admissions-draft"
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-sm font-semibold text-slate-900">
                 {copy.draftHeading}
@@ -479,11 +612,22 @@ function SchoolAdmissionsWorkflowPanelInstance({
                   data-testid="admissions-prepare"
                   disabled={busy}
                   onClick={() =>
-                    controller.prepare(projectId, detail).catch(() => undefined)
+                    controller
+                      .prepare(projectId, detail)
+                      .then((error) => {
+                        if (error === null) {
+                          reportSuccess(detail.caseId, "preparation");
+                        }
+                      })
+                      .catch(() => undefined)
                   }
                   type="button"
                 >
-                  {copy.draftHeading}
+                  {detail.preparationStale
+                    ? locale.startsWith("zh")
+                      ? "重新生成草稿"
+                      : "Regenerate draft"
+                    : copy.draftHeading}
                 </button>
                 <button
                   className="rounded-md bg-slate-900 px-2 py-1 text-sm font-semibold text-white disabled:opacity-50"
@@ -497,6 +641,11 @@ function SchoolAdmissionsWorkflowPanelInstance({
                   onClick={() =>
                     controller
                       .confirmPreparation(projectId, detail)
+                      .then((error) => {
+                        if (error === null) {
+                          reportSuccess(detail.caseId, "preparation");
+                        }
+                      })
                       .catch(() => undefined)
                   }
                   type="button"
@@ -505,6 +654,20 @@ function SchoolAdmissionsWorkflowPanelInstance({
                 </button>
               </div>
             </div>
+            {detail.preparation ? (
+              <output className="block text-sm text-slate-700">
+                {locale.startsWith("zh")
+                  ? `当前第 ${detail.preparation.version} 版`
+                  : `Current version ${detail.preparation.version}`}
+              </output>
+            ) : null}
+            {snapshot.pendingAction === "prepare" ? (
+              <output className="block">
+                {locale.startsWith("zh")
+                  ? "正在根据当前资料生成草稿…"
+                  : "Preparing a draft from current information…"}
+              </output>
+            ) : null}
             <p className="mt-1 text-sm leading-4 text-amber-900">
               {detail.preparationStale
                 ? copy.staleNotice
@@ -512,8 +675,50 @@ function SchoolAdmissionsWorkflowPanelInstance({
                   ? copy.confirmedNotice
                   : copy.provisionalNotice}
             </p>
+            {detail.reviewedInformation?.length ? (
+              <details className="mt-2 rounded border border-blue-200 bg-blue-50 p-2">
+                <summary className="cursor-pointer text-sm font-semibold">
+                  {locale.startsWith("zh")
+                    ? "已核对的学历与英语资料"
+                    : "Reviewed education and English information"}
+                </summary>
+                <p className="text-sm">
+                  {locale.startsWith("zh")
+                    ? "以下是关联学校申请的当前支持材料中您已核对的资料。院校尚未核实这些内容。"
+                    : "These are the details you reviewed from current supporting materials on the linked School Application. They have not been verified by the institution."}
+                </p>
+                <ul className="mt-1 space-y-1 text-sm">
+                  {detail.reviewedInformation.map(
+                    ({ key, value, document }) => (
+                      <li
+                        key={`${document.versionId}:${document.ordinal}:${key}:${value}`}
+                      >
+                        <strong>
+                          {
+                            interpretationFieldLabels[key][
+                              locale.startsWith("zh") ? 1 : 0
+                            ]
+                          }
+                        </strong>{" "}
+                        · {value}
+                        {document.displayName ? (
+                          <span className="block text-xs text-slate-600">
+                            {document.displayName}
+                          </span>
+                        ) : null}
+                      </li>
+                    )
+                  )}
+                </ul>
+              </details>
+            ) : null}
             {detail.preparation ? (
-              <div className="mt-1 space-y-1">
+              <details className="mt-2 space-y-1">
+                <summary className="cursor-pointer font-semibold">
+                  {locale.startsWith("zh")
+                    ? "查看草稿正文与尚缺资料"
+                    : "Read the draft and outstanding information"}
+                </summary>
                 {(() => {
                   /**
                    * Correction 3: the stored M5.2 body is immutable English. Chinese
@@ -600,7 +805,7 @@ function SchoolAdmissionsWorkflowPanelInstance({
                     </>
                   );
                 })()}
-              </div>
+              </details>
             ) : null}
           </div>
         </div>
@@ -630,7 +835,14 @@ function SchoolAdmissionsWorkflowPanelInstance({
               data-testid="admissions-record-offer"
               disabled={busy}
               onClick={() =>
-                controller.recordOffer(projectId, detail).catch(() => undefined)
+                controller
+                  .recordOffer(projectId, detail)
+                  .then((error) => {
+                    if (error === null) {
+                      reportSuccess(detail.caseId, "evidence");
+                    }
+                  })
+                  .catch(() => undefined)
               }
               type="button"
             >
@@ -681,9 +893,12 @@ function SchoolAdmissionsWorkflowPanelInstance({
                   value={selectedDocumentId}
                 >
                   <option value="">{copy.selectDocumentPlaceholder}</option>
-                  {snapshot.documents.map((entry) => (
+                  {snapshot.documents.map((entry, index) => (
                     <option key={entry.referenceId} value={entry.referenceId}>
-                      {entry.label ?? entry.referenceId}
+                      {entry.label ??
+                        (locale.startsWith("zh")
+                          ? `早期文件 ${index + 1} · 版本 ${entry.version}`
+                          : `Earlier document ${index + 1} · Version ${entry.version}`)}
                     </option>
                   ))}
                 </select>
@@ -700,7 +915,14 @@ function SchoolAdmissionsWorkflowPanelInstance({
               data-testid="admissions-record-coe"
               disabled={busy}
               onClick={() =>
-                controller.recordCoe(projectId, detail).catch(() => undefined)
+                controller
+                  .recordCoe(projectId, detail)
+                  .then((error) => {
+                    if (error === null) {
+                      reportSuccess(detail.caseId, "evidence");
+                    }
+                  })
+                  .catch(() => undefined)
               }
               type="button"
             >
@@ -828,9 +1050,6 @@ function SchoolAdmissionsWorkflowPanelInstance({
                 data-testid="admissions-readiness"
               >
                 {label(copy.readinessStatus, detail.managedReadiness.status)}
-                {detail.managedReadiness.reasonCodes.length > 0
-                  ? ` · ${detail.managedReadiness.reasonCodes.join(", ")}`
-                  : ""}
               </p>
               <p className="mt-1 text-sm leading-4 text-slate-600">
                 {copy.submissionNotice}
@@ -851,18 +1070,22 @@ function SchoolAdmissionsWorkflowPanelInstance({
             </div>
           ) : null}
 
-          <div className="rounded-lg bg-white p-2">
-            <p className="text-sm font-semibold text-slate-900">
-              {copy.nextStepsHeading}
-            </p>
+          <details className="rounded-lg bg-white p-2">
+            <summary className="cursor-pointer text-sm font-semibold text-slate-900">
+              {locale.startsWith("zh")
+                ? "其他入学准备事项"
+                : "Other Admissions preparation items"}
+            </summary>
             <ul className="mt-1 list-disc pl-4">
-              {detail.nextStepCodes.map((step) => (
-                <li className="text-sm text-slate-700" key={step}>
-                  {label(copy.nextStep, step)}
-                </li>
-              ))}
+              {detail.nextStepCodes.map((step) =>
+                copy.nextStep[step] ? (
+                  <li className="text-sm text-slate-700" key={step}>
+                    {copy.nextStep[step]}
+                  </li>
+                ) : null
+              )}
             </ul>
-          </div>
+          </details>
 
           <div className="rounded-lg bg-slate-900/5 p-2">
             <p className="text-sm font-semibold text-slate-900">

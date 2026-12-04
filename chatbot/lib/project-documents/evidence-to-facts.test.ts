@@ -9,7 +9,12 @@ import {
   type VerifiedEvidenceSource,
 } from "./evidence";
 import { createProjectFactEvidenceProposalService } from "./evidence-to-facts";
-import { buildDocx, buildPdf } from "./synthetic-fixtures";
+import {
+  buildDocx,
+  buildPdf,
+  FINAL_ACCEPTANCE_ACADEMIC_RECORD,
+  FINAL_ACCEPTANCE_RESUME,
+} from "./synthetic-fixtures";
 
 /**
  * Phase 14-B B1/B2 integration: genuinely parsed PDF/DOCX/TXT project documents produce
@@ -142,7 +147,11 @@ async function proposeFrom(
     review: {
       proposeExtracted: async (input) => {
         captured.push(input.extraction);
-        return { proposed: input.extraction.drafts, conflictKeys: [] };
+        return {
+          proposed: input.extraction.drafts,
+          failures: [],
+          conflictKeys: [],
+        };
       },
     },
     existingFacts: async () => existing,
@@ -187,6 +196,39 @@ test("a DOCX CoE is parsed, evidenced and proposed as Project Facts", async () =
   assert.equal(byKey.get("study.coe_reference")?.value, "9F7A2C1B44");
   for (const draft of result.proposedDrafts) {
     assert.match(draft.sourceEvidenceRef, /^evidence-ref-\d+$/u);
+  }
+});
+
+test("native resume and academic record preserve text but propose only explicitly labelled identity", async () => {
+  for (const fixture of [
+    {
+      bytes: buildDocx(FINAL_ACCEPTANCE_RESUME),
+      canonicalMime: DOCX_MIME,
+      marker: "campus software projects",
+    },
+    {
+      bytes: buildPdf(FINAL_ACCEPTANCE_ACADEMIC_RECORD),
+      canonicalMime: "application/pdf",
+      marker: "open source software",
+    },
+  ]) {
+    const { run, result } = await proposeFrom({
+      ...fixture,
+      assetId: "synthetic-final",
+      versionId: "known-final",
+    });
+    assert.equal(run.status, "complete");
+    assert.ok(
+      run.candidates.some(({ excerpt }) => excerpt.includes(fixture.marker))
+    );
+    assert.deepEqual(result.extraction.documentKinds, ["unknown"]);
+    assert.deepEqual(
+      result.proposedDrafts.map(({ key, value }) => ({ key, value })),
+      [
+        { key: "applicant.full_name", value: "Alex Chen" },
+        { key: "applicant.date_of_birth", value: "2002-05-12" },
+      ]
+    );
   }
 });
 
@@ -258,7 +300,7 @@ test("a run status other than complete/partial proposes nothing", async () => {
     review: {
       proposeExtracted: async (input) => {
         persisted.push(input);
-        return { proposed: [], conflictKeys: [] };
+        return { proposed: [], failures: [], conflictKeys: [] };
       },
     },
     existingFacts: async () => [],

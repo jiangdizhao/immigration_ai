@@ -1,3 +1,7 @@
+import {
+  localProjectDocuments,
+  projectDocumentReadiness,
+} from "@/lib/project-documents/local-runtime";
 import "server-only";
 
 import { auth } from "@/app/(auth)/auth";
@@ -22,6 +26,7 @@ import {
   type Student500PreparationArtifactInput,
 } from "./project-artifacts";
 import {
+  summarizeProjectDocuments,
   summarizeSchoolApplications,
   summarizeStudent500,
 } from "./project-workspace-summaries";
@@ -65,20 +70,35 @@ function blocked<T>(
   return { state, summary: null };
 }
 
-/**
- * Project documents stay blocked in this environment.
- *
- * `PHASE13_PROJECT_DOCUMENTS_ENABLED` is the ordinary feature flag, but the accepted
- * runtime additionally requires an approved production document adapter
- * (`trustedLiveReadiness`/`application`) that is intentionally `null`. The overview
- * therefore reports "disabled" or "unavailable" and never a document count it could
- * not have read.
- */
-function documentsCapability(): WorkspaceCapability<ProjectDocumentsSummary> {
-  const featureEnabled =
-    process.env.PHASE13_PROJECT_DOCUMENTS_ENABLED?.trim().toLowerCase() ===
-    "true";
-  return blocked(featureEnabled ? "unavailable" : "disabled");
+async function documentsCapability(input: {
+  actorUserId: string;
+  actorType: "guest" | "regular";
+  projectId: string;
+}): Promise<WorkspaceCapability<ProjectDocumentsSummary>> {
+  const status = await projectDocumentReadiness();
+  if (status === "disabled") {
+    return blocked("disabled");
+  }
+  if (!localProjectDocuments || status !== "available") {
+    return blocked("unavailable");
+  }
+  try {
+    if (
+      input.actorType !== "regular" ||
+      !(await projectFoundationRepository.isRegisteredCustomer(
+        input.actorUserId
+      ))
+    ) {
+      return blocked("restricted");
+    }
+    const rows = await localProjectDocuments.application.listMetadata({
+      ...input,
+      limit: 50,
+    });
+    return { state: "available", summary: summarizeProjectDocuments(rows) };
+  } catch {
+    return blocked("unavailable");
+  }
 }
 
 export type WorkspaceSummaryResult =
@@ -191,7 +211,7 @@ export async function loadWorkspaceSummaryForActor(input: {
     kind: "ok",
     summary: {
       artifacts,
-      documents: documentsCapability(),
+      documents: await documentsCapability(input),
       projectId: project.id,
       projectStatus: project.status,
       revision: project.revision,

@@ -5,6 +5,7 @@ import { projectFoundationRepository } from "@/lib/db/project-foundation";
 import { projectFoundationSchemaAvailable } from "@/lib/db/project-foundation-schema-availability";
 import { getLazyDatabase } from "@/lib/db/runtime-client";
 import { createDatabaseProjectFactEvidenceVerifier } from "@/lib/project-documents/fact-capabilities";
+import { verifyLocalProjectDocumentScan } from "@/lib/project-documents/local-runtime";
 import { createProjectFactManagementService } from "./facts";
 import { createProjectFactHandlers, type ProjectFactProjection } from "./http";
 import { PostgresProjectFactRepository } from "./postgres-repository";
@@ -25,13 +26,19 @@ import { createProjectFactReviewService } from "./review";
  * and no dependency on whether an unrelated route happened to be imported first.
  */
 const database = getLazyDatabase();
-const verifyFactEvidence = createDatabaseProjectFactEvidenceVerifier({
-  database,
-});
+export const verifyProjectFactEvidence =
+  createDatabaseProjectFactEvidenceVerifier({
+    database,
+    verifyAuthenticatedScan: verifyLocalProjectDocumentScan,
+  });
 
 const factService = createProjectFactManagementService({
-  repository: new PostgresProjectFactRepository(database, verifyFactEvidence),
-  verifyEvidence: verifyFactEvidence,
+  repository: new PostgresProjectFactRepository(
+    database,
+    verifyProjectFactEvidence
+  ),
+  verifyEvidence: verifyProjectFactEvidence,
+  resolveEvidenceVersion: verifyProjectFactEvidence.resolveReferenceVersion,
 });
 
 const reviewService = createProjectFactReviewService({
@@ -73,6 +80,18 @@ function toProjection(
   if (!projection.available) {
     return null;
   }
+  const documentVersion = (assertion: {
+    originKind: string;
+    sourceEvidenceRef: string | null;
+  }) =>
+    assertion.originKind === "document_extracted" && assertion.sourceEvidenceRef
+      ? projection.evidenceVersions.get(assertion.sourceEvidenceRef)
+      : undefined;
+  const candidates = projection.unresolvedCandidates.filter(
+    (assertion) =>
+      assertion.originKind !== "document_extracted" ||
+      (!assertion.stale && !!documentVersion(assertion))
+  );
   const conflicted = new Set(
     projection.conflicts
       .filter((conflict) => conflict.resolvedAt === null)
@@ -82,7 +101,7 @@ function toProjection(
       ])
   );
   return {
-    candidates: projection.unresolvedCandidates.map((assertion) => ({
+    candidates: candidates.map((assertion) => ({
       assertionId: assertion.id,
       assertionVersion: assertion.version,
       key: assertion.key,
@@ -90,6 +109,7 @@ function toProjection(
       value: assertion.value,
       originKind: assertion.originKind,
       sourceEvidenceRef: assertion.sourceEvidenceRef,
+      sourceDocumentVersionId: documentVersion(assertion),
       state: assertion.state,
       conflicts: conflicted.has(assertion.id),
     })),
@@ -102,6 +122,7 @@ function toProjection(
       effectiveFrom: assertion.effectiveFrom,
       effectiveTo: assertion.effectiveTo,
       sourceEvidenceRef: assertion.sourceEvidenceRef,
+      sourceDocumentVersionId: documentVersion(assertion),
     })),
     conflictCount: projection.conflicts.filter(
       (conflict) => conflict.resolvedAt === null
@@ -122,11 +143,17 @@ export const projectFactHandlers = createProjectFactHandlers({
   featureEnabled: () =>
     process.env.PHASE14_PROJECT_FACTS_ENABLED?.trim().toLowerCase() === "true",
   async authorize({ actorUserId, projectId, intent }) {
-    const decision = await projectFoundationRepository.authorizeProjectAccess({
-      actorUserId,
-      projectId,
-      intent,
-    });
+    const decision =
+      intent === "project_read"
+        ? await projectFoundationRepository.authorizeProjectRead({
+            actorUserId,
+            projectId,
+          })
+        : await projectFoundationRepository.authorizeProjectAccess({
+            actorUserId,
+            projectId,
+            intent,
+          });
     return {
       id: decision.id,
       status: decision.status,

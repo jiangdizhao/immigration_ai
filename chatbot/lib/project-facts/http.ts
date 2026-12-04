@@ -29,6 +29,7 @@ export type ProjectFactProjection = {
     value: unknown;
     originKind: string;
     sourceEvidenceRef: string | null;
+    sourceDocumentVersionId?: string;
     state: string;
     conflicts: boolean;
   }>;
@@ -41,6 +42,7 @@ export type ProjectFactProjection = {
     effectiveFrom: string | null;
     effectiveTo: string | null;
     sourceEvidenceRef: string | null;
+    sourceDocumentVersionId?: string;
   }>;
   conflictCount: number;
 };
@@ -53,7 +55,7 @@ export type ProjectFactHttpDependencies = {
   authorize: (input: {
     actorUserId: string;
     projectId: string;
-    intent: "project_write" | "chat_history";
+    intent: "project_write" | "project_read";
   }) => Promise<{ id: string; status: string; revision: number }>;
   projection: (input: {
     actorUserId: string;
@@ -127,7 +129,7 @@ function fail(code: string, status: number): Response {
 export function createProjectFactHandlers(deps: ProjectFactHttpDependencies) {
   const resolveActor = async (
     projectId: string,
-    intent: "project_write" | "chat_history"
+    intent: "project_write" | "project_read"
   ) => {
     const actor = await deps.authenticate();
     if (!actor?.userId || actor.type === "guest") {
@@ -203,7 +205,7 @@ export function createProjectFactHandlers(deps: ProjectFactHttpDependencies) {
 
   return {
     async list(_request: Request, projectId: string): Promise<Response> {
-      const actor = await resolveActor(projectId, "chat_history");
+      const actor = await resolveActor(projectId, "project_read");
       if (actor.kind === "unauthenticated") {
         return fail("unauthenticated", 401);
       }

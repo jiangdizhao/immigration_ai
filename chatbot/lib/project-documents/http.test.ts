@@ -7,8 +7,10 @@ import {
   PROJECT_DOCUMENT_IMPORT_NOTICE_VERSION,
   ProjectDocumentApplicationError,
   type ProjectDocumentCustomerApplication,
+  type ProjectDocumentHttpDependencies,
   type ProjectDocumentPublicMetadata,
 } from "./http";
+import { DOCUMENT_INTERPRETATION_NOTICE } from "./interpretation";
 
 const PROJECT_ID = "11111111-1111-4111-8111-111111111111";
 const ASSET_ID = "22222222-2222-4222-8222-222222222222";
@@ -16,6 +18,76 @@ const VERSION_ID = "33333333-3333-4333-8333-333333333333";
 const CHAT_ID = "44444444-4444-4444-8444-444444444444";
 const SOURCE_ID = "55555555-5555-4555-8555-555555555555";
 const ACTOR_ID = "66666666-6666-4666-8666-666666666666";
+
+test("AI interpretation requires a selected exact run and fresh explicit processing consent", async () => {
+  const recorded: unknown[] = [];
+  const { app } = makeApplication({
+    async interpretation(input) {
+      recorded.push(input);
+      return { status: "not_started" };
+    },
+  });
+  const { handlers } = makeHandlers({ application: app });
+  const payload = { versionId: VERSION_ID, runId: SOURCE_ID };
+  const url = `http://127.0.0.1:3000/api/projects/${PROJECT_ID}/documents/${ASSET_ID}/interpretation`;
+  const post = (body: object, origin = "http://127.0.0.1:3000") =>
+    handlers.interpretDocument(
+      new Request(url, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin },
+        body: JSON.stringify(body),
+      }),
+      PROJECT_ID,
+      ASSET_ID
+    );
+  assert.equal((await post(payload)).status, 400);
+  assert.equal(
+    (
+      await post(
+        { ...payload, consent: DOCUMENT_INTERPRETATION_NOTICE },
+        "https://outside.example.test"
+      )
+    ).status,
+    403
+  );
+  assert.equal(
+    (
+      await post({
+        ...payload,
+        runId: "incorrect",
+        consent: DOCUMENT_INTERPRETATION_NOTICE,
+      })
+    ).status,
+    400
+  );
+  assert.deepEqual(recorded, []);
+  assert.equal(
+    (
+      await handlers.interpretDocument(
+        new Request(`${url}?${new URLSearchParams(payload)}`),
+        PROJECT_ID,
+        ASSET_ID
+      )
+    ).status,
+    200
+  );
+  assert.equal(
+    (await post({ ...payload, consent: DOCUMENT_INTERPRETATION_NOTICE }))
+      .status,
+    200
+  );
+  assert.deepEqual(
+    recorded,
+    [false, true].map((interpret) => ({
+      actorUserId: ACTOR_ID,
+      projectId: PROJECT_ID,
+      assetId: ASSET_ID,
+      ...payload,
+      interpret,
+      review: undefined,
+    }))
+  );
+});
 const SAMPLE = new TextEncoder().encode("Synthetic project document\n");
 const DIGEST = createHash("sha256").update(SAMPLE).digest("hex");
 
@@ -118,9 +190,11 @@ function makeHandlers(
     session?: { userId: string; type: "guest" | "regular" } | null;
     registered?: boolean;
     feature?: boolean;
+    localNoticeVersion?: string;
     trust?: boolean;
     schema?: boolean;
     application?: ProjectDocumentCustomerApplication | null;
+    onEvidenceRunCompleted?: ProjectDocumentHttpDependencies["onEvidenceRunCompleted"];
     rateLimit?: () => Promise<boolean>;
   } = {}
 ) {
@@ -140,8 +214,10 @@ function makeHandlers(
       return options.schema ?? true;
     },
     featureEnabled: () => options.feature ?? true,
+    localNoticeVersion: options.localNoticeVersion,
     trustedLiveReadiness: async () => options.trust ?? true,
     application: options.application ?? makeApplication().app,
+    onEvidenceRunCompleted: options.onEvidenceRunCompleted,
     rateLimit: options.rateLimit
       ? async () => options.rateLimit?.() ?? false
       : undefined,
@@ -175,6 +251,52 @@ test("disabled flag or absent trusted readiness fails closed before customer/sch
     assert.equal(calls.length, 0);
     assert.match(response.headers.get("cache-control") ?? "", /no-store/u);
   }
+});
+
+test("successful extraction reports Fact proposal failures without claiming the drafts were written", async () => {
+  const { app } = makeApplication({
+    async extractEvidence() {
+      return {
+        runId: SOURCE_ID,
+        status: "complete",
+        candidateCount: 4,
+        generation: 1,
+        projectRevision: 8,
+      };
+    },
+  });
+  const { handlers } = makeHandlers({
+    application: app,
+    async onEvidenceRunCompleted(input) {
+      assert.equal(input.runId, SOURCE_ID);
+      assert.equal(input.expectedProjectRevision, 8);
+      return {
+        proposedCount: 1,
+        failedCount: 2,
+        skippedBecauseRunIncomplete: false,
+      };
+    },
+  });
+  const response = await handlers.extractEvidence(
+    jsonRequest("https://local.test", {
+      action: "extract",
+      operationId: "proposal-results",
+      versionId: VERSION_ID,
+      expectedProjectRevision: 7,
+    }),
+    PROJECT_ID,
+    ASSET_ID
+  );
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    evidence: {
+      runId: SOURCE_ID,
+      status: "complete",
+      candidateCount: 4,
+      generation: 1,
+    },
+    proposedFacts: { proposedCount: 1, failedCount: 2, skipped: false },
+  });
 });
 
 test("unauthenticated, guest, and unregistered callers are rejected before application access", async () => {
@@ -214,6 +336,127 @@ test("metadata list is actor-scoped, bounded, private, and strips storage identi
     name: "listMetadata",
     input: { actorUserId: ACTOR_ID, projectId: PROJECT_ID, limit: 50 },
   });
+});
+
+test("processing metadata projects counts for a usable version and excludes excerpts and revoked summaries", async () => {
+  const summary = {
+    status: "partial" as const,
+    runId: SOURCE_ID,
+    candidateCount: 2,
+    excerpt: "private fixture",
+  };
+  const stored = {
+    ...metadata,
+    storageStatus: "stored" as const,
+    securityStatus: "clean" as const,
+    processingAvailable: true,
+    processing: summary,
+  };
+  const { app } = makeApplication({
+    listMetadata: async () => [
+      stored,
+      { ...stored, processingAvailable: false },
+      { ...stored, lifecycle: "withdrawn" },
+    ],
+  });
+  const { handlers } = makeHandlers({ application: app });
+  const response = await handlers.list(
+    request("https://local.test"),
+    PROJECT_ID
+  );
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.deepEqual(
+    body.documents.map((row: ProjectDocumentPublicMetadata) => row.processing),
+    [
+      { status: "partial", runId: SOURCE_ID, candidateCount: 2 },
+      undefined,
+      undefined,
+    ]
+  );
+});
+
+test("extracted content reads only the requested version, run and bounded page for the authenticated actor", async () => {
+  const requests: unknown[] = [];
+  let allowed = true;
+  const { app } = makeApplication({
+    async readExtractedContent(input) {
+      requests.push(input);
+      return allowed
+        ? {
+            versionId: VERSION_ID,
+            runId: SOURCE_ID,
+            status: "partial",
+            page: 1,
+            totalSections: 1,
+            sections: [
+              {
+                ordinal: 1,
+                locator: { kind: "page", page: 2 },
+                excerpt: "Actual <script> text",
+                storageKey: "must not leave the server",
+              },
+            ],
+          }
+        : null;
+    },
+  });
+  const { handlers } = makeHandlers({ application: app });
+  const read = (runId = SOURCE_ID, page = "1") =>
+    handlers.readExtractedContent(
+      request(
+        `https://local.test?versionId=${VERSION_ID}&runId=${runId}&page=${page}`
+      ),
+      PROJECT_ID,
+      ASSET_ID
+    );
+  assert.equal((await read(SOURCE_ID, "0")).status, 400);
+  assert.equal((await read("not-a-run")).status, 400);
+  assert.equal(requests.length, 0);
+  const response = await read();
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(requests, [
+    {
+      actorUserId: ACTOR_ID,
+      projectId: PROJECT_ID,
+      assetId: ASSET_ID,
+      versionId: VERSION_ID,
+      runId: SOURCE_ID,
+      page: 1,
+    },
+  ]);
+  assert.deepEqual(await response.json(), {
+    content: {
+      versionId: VERSION_ID,
+      runId: SOURCE_ID,
+      status: "partial",
+      page: 1,
+      totalSections: 1,
+      sections: [
+        {
+          ordinal: 1,
+          locator: { kind: "page", page: 2 },
+          excerpt: "Actual <script> text",
+        },
+      ],
+    },
+  });
+  allowed = false;
+  assert.equal((await read()).status, 404);
+  const closed = makeHandlers({ application: app, trust: false });
+  assert.equal(
+    (
+      await closed.handlers.readExtractedContent(
+        request(
+          `https://local.test?versionId=${VERSION_ID}&runId=${SOURCE_ID}`
+        ),
+        PROJECT_ID,
+        ASSET_ID
+      )
+    ).status,
+    503
+  );
 });
 
 test("list does not reveal private documents when the current grant-scoped adapter returns none", async () => {
@@ -748,4 +991,61 @@ test("malformed project and asset identifiers do not reach application methods",
     404
   );
   assert.equal(calls.length, 0);
+});
+
+test("local notice and runtime readiness govern upload and exact-version scan dispatch", async () => {
+  const scanned: Array<{
+    assetId: string;
+    versionId: string;
+    projectId: string;
+  }> = [];
+  const { app, calls } = makeApplication({
+    async scanDocument(input) {
+      scanned.push(input);
+      return { securityStatus: "rejected", projectRevision: 4 };
+    },
+  });
+  const options = {
+    application: app,
+    localNoticeVersion: "local-synthetic-files-v1",
+  };
+  const { handlers } = makeHandlers(options);
+  const noConsent = await handlers.upload(
+    request("https://local.test", {
+      method: "POST",
+      body: SAMPLE,
+    }),
+    PROJECT_ID
+  );
+  assert.equal(noConsent.status, 400);
+  assert.equal(calls.length, 0);
+  const scan = () =>
+    request("https://local.test", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        action: "scan",
+        versionId: VERSION_ID,
+        operationId: "test-local-scan",
+        expectedProjectRevision: 3,
+      }),
+    });
+  const unavailable = makeHandlers({ ...options, trust: false }).handlers;
+  assert.equal(
+    (await unavailable.extractEvidence(scan(), PROJECT_ID, ASSET_ID)).status,
+    503
+  );
+  assert.deepEqual(scanned, []);
+  const response = await handlers.extractEvidence(scan(), PROJECT_ID, ASSET_ID);
+  assert.deepEqual(await response.json(), {
+    scan: { securityStatus: "rejected", projectRevision: 4 },
+  });
+  assert.deepEqual(scanned, [
+    {
+      actorUserId: ACTOR_ID,
+      projectId: PROJECT_ID,
+      assetId: ASSET_ID,
+      versionId: VERSION_ID,
+    },
+  ]);
 });

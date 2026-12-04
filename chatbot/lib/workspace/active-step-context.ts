@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { ProjectGoal } from "../projects/project-goal";
 import type { ProjectState, ProjectStateStudent500 } from "./project-state";
 import {
   buildProjectWorkflowProjection,
@@ -50,7 +51,8 @@ type ActiveStepMatterV1 =
   | {
       kind: "project";
       status: "active" | "closed";
-      purposeState: "unknown";
+      purposeState: ProjectState["project"]["purpose"]["state"];
+      goal?: ProjectGoal;
       revision: number;
     }
   | {
@@ -118,17 +120,66 @@ export function activeStepSelectionForTask(
   };
 }
 
-export class ActiveStepContextError extends Error {
-  readonly code:
-    | "active_step_selection_invalid"
-    | "active_step_context_unavailable";
+/** Compares the task identity independently of its revision snapshot. */
+export function activeStepSelectionMatchesTask(
+  selection: ActiveStepSelectionV1,
+  task: WorkflowTaskProjectionV1
+): boolean {
+  return (
+    selection.projectId === task.projectId &&
+    selection.taskId === task.taskId &&
+    selection.workflowKind === task.workflowKind &&
+    selection.definitionVersion === task.definitionVersion &&
+    selection.stepKey === task.stepKey &&
+    selection.targetKind === task.targetKind &&
+    selection.targetId === task.targetId
+  );
+}
 
-  constructor(
-    code: "active_step_selection_invalid" | "active_step_context_unavailable"
-  ) {
+const activeStepContextErrorCodes = [
+  "active_step_selection_invalid",
+  "active_step_selection_stale",
+  "active_step_context_unavailable",
+] as const;
+
+export type ActiveStepContextErrorCode =
+  (typeof activeStepContextErrorCodes)[number];
+
+export function isActiveStepContextErrorCode(
+  value: unknown
+): value is ActiveStepContextErrorCode {
+  return activeStepContextErrorCodes.some((code) => code === value);
+}
+
+export class ActiveStepContextError extends Error {
+  readonly code: ActiveStepContextErrorCode;
+
+  constructor(code: ActiveStepContextErrorCode) {
     super(code);
     this.name = "ActiveStepContextError";
     this.code = code;
+  }
+}
+
+export function activeStepContextErrorMessage(
+  code: ActiveStepContextErrorCode,
+  language: "en" | "zh"
+): string {
+  switch (code) {
+    case "active_step_selection_stale":
+      return language === "zh"
+        ? "项目状态已更新，请刷新当前工作区后重试。"
+        : "The Project state has changed. Refresh the workspace and try again.";
+    case "active_step_selection_invalid":
+      return language === "zh"
+        ? "无法验证所选任务。请打开正确的项目和任务后重试。"
+        : "The selected task could not be verified. Open the correct Project and task, then try again.";
+    case "active_step_context_unavailable":
+      return language === "zh"
+        ? "暂时无法加载任务上下文。请刷新工作区后重试。"
+        : "Task context is unavailable. Refresh the workspace and try again.";
+    default:
+      return code satisfies never;
   }
 }
 
@@ -179,6 +230,9 @@ function activeMatter(
       kind: "project",
       status: state.project.status,
       purposeState: state.project.purpose.state,
+      ...(state.project.purpose.state === "recorded"
+        ? { goal: state.project.purpose.goal }
+        : {}),
       revision: state.project.revision,
     };
   }
@@ -260,17 +314,28 @@ export function resolveActiveStepContext(input: {
   const task = buildProjectWorkflowProjection(state).tasks.find(
     (entry) => entry.taskId === parsed.data.taskId
   );
-  if (
-    !task ||
-    task.projectId !== parsed.data.projectId ||
-    task.workflowKind !== parsed.data.workflowKind ||
-    task.definitionVersion !== parsed.data.definitionVersion ||
-    task.stepKey !== parsed.data.stepKey ||
-    task.targetKind !== parsed.data.targetKind ||
-    task.targetId !== parsed.data.targetId ||
-    !sameRevisions(task.sourceRevisions, parsed.data.sourceRevisions)
-  ) {
+  if (!task || !activeStepSelectionMatchesTask(parsed.data, task)) {
     throw new ActiveStepContextError("active_step_selection_invalid");
+  }
+  const currentRevisions = task.sourceRevisions;
+  const offeredRevisions = parsed.data.sourceRevisions;
+  if (!sameRevisions(currentRevisions, offeredRevisions)) {
+    const olderSnapshot =
+      currentRevisions.length === offeredRevisions.length &&
+      currentRevisions.every((current, index) => {
+        const offered = offeredRevisions[index];
+        return (
+          offered &&
+          offered.targetKind === current.targetKind &&
+          offered.targetId === current.targetId &&
+          offered.revision <= current.revision
+        );
+      });
+    throw new ActiveStepContextError(
+      olderSnapshot
+        ? "active_step_selection_stale"
+        : "active_step_selection_invalid"
+    );
   }
   const matter = activeMatter(state, task.targetKind, task.targetId);
   if (task.targetKind !== "project" && !matter) {

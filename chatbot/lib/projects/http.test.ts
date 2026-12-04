@@ -522,7 +522,7 @@ test("Project rename rejects malformed requests before any repository call", asy
 });
 
 test("Project rename surfaces truthful conflict, forbidden and validation responses", async () => {
-  const cases: Array<[string, number]> = [
+  const cases: [string, number][] = [
     ["revision_conflict", 409],
     ["idempotency_conflict", 409],
     ["project_closed", 409],
@@ -555,4 +555,62 @@ test("Project rename surfaces truthful conflict, forbidden and validation respon
       /project/iu
     );
   }
+});
+
+test("Project Goal PATCH validates the choice and returns authorized repository readback", async () => {
+  const body = {
+    operationId: "goal-1",
+    expectedRevision: 1,
+    goal: "undecided",
+  };
+  const calls: unknown[] = [];
+  const { handlers } = testHandlers({
+    repository: {
+      setProjectGoal: (input: unknown) => {
+        calls.push(input);
+        return {
+          replayed: false,
+          project: { id: projectId, revision: 2, goal: "undecided" },
+        };
+      },
+    },
+  });
+  for (const invalid of [
+    { ...body, goal: "existing_coe" },
+    { ...body, goal: null },
+    { ...body, expectedRevision: 0 },
+    { ...body, actorUserId: targetId },
+  ]) {
+    assert.equal(
+      (await handlers.setProjectGoal(patchRequest(invalid), projectId)).status,
+      400
+    );
+  }
+  assert.deepEqual(calls, []);
+  assert.equal(
+    (
+      await testHandlers({ session: null }).handlers.setProjectGoal(
+        patchRequest(body),
+        projectId
+      )
+    ).status,
+    401
+  );
+  assert.equal(
+    (
+      await testHandlers({ writesEnabled: false }).handlers.setProjectGoal(
+        patchRequest(body),
+        projectId
+      )
+    ).status,
+    503
+  );
+
+  const response = await handlers.setProjectGoal(patchRequest(body), projectId);
+  assert.equal(response.status, 200);
+  assert.deepEqual(calls, [{ ...body, projectId, actorUserId: actorId }]);
+  assert.deepEqual(await response.json(), {
+    project: { id: projectId, revision: 2, goal: "undecided" },
+    replayed: false,
+  });
 });

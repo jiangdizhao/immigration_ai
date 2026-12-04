@@ -1,4 +1,5 @@
 import type { ProjectFactAssertion } from "@/lib/project-facts/facts";
+import type { ProjectPlatformAction } from "@/lib/workspace/project-platform-actions";
 import type { ProjectAssistantContext } from "./project-assistant-context";
 
 export type AuthorizedProjectFact = {
@@ -63,6 +64,7 @@ export type ProjectContextPacket = {
   }>;
   documentEvidence: AuthorizedProjectDocumentEvidence[];
   assistantContext?: ProjectAssistantContext;
+  navigationCandidates?: readonly ProjectPlatformAction[];
   factSourceState?: "available" | "unavailable";
   omittedFacts?: number;
 };

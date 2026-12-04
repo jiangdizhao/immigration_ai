@@ -391,3 +391,33 @@ def test_explicit_empty_container_distinguishes_not_performed_from_completed_emp
             if status == "not_performed"
             else "research_completed_without_candidates"
         )
+
+
+def test_project_discovery_binds_without_a_school_and_checks_exact_revision():
+    context = _context()
+    context.project["revision"] = 4
+    context.indexes["schoolApplications"] = []
+    active = context.activeStep
+    active.workflowKind = "project_planning"
+    active.targetKind = "project"
+    active.targetId = PROJECT_ID
+    active.taskId = f"phase15.project-workflows.v1:project_planning:school_discovery:project:{PROJECT_ID}"
+    active.sourceCoverage = "complete"
+    active.task = NS(applicability="applicable", actionability="read_only")
+    active.sourceRevisions = [
+        ActiveStepSourceRevisionPacket(targetKind="project", targetId=PROJECT_ID, revision=4),
+    ]
+    assert course_research_task_available(context, CHAT_ID)
+    registry, _ = _registry()
+    result = bind_course_research_suggestion(
+        raw=_suggestion(),
+        context=context,
+        frontend_chat_id=CHAT_ID,
+        registry=registry,
+    )
+    assert result is not None
+    assert result["targetKind"] == "project"
+    assert result["targetId"] == PROJECT_ID
+
+    context.project["revision"] = 5
+    assert not course_research_task_available(context, CHAT_ID)

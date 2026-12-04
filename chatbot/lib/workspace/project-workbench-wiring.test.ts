@@ -62,6 +62,24 @@ test("the Project workspace uses one shared M1 read for workflow navigation, pro
   assert.match(workspace, /onRefresh=\{projectJourneyResource\.refresh\}/u);
 });
 
+test("explicit task selection clears save guidance and automatic exact-target reconciliation preserves it", () => {
+  const selectTask = section(
+    "const handleSelectProjectWorkflowTask",
+    "const handleBusinessFocus"
+  );
+  assert.match(
+    selectTask,
+    /if \(!task\) \{\s*return;\s*\}[\s\S]*?setBusinessSave\(null\);[\s\S]*?setSelectedProjectWorkflowTaskId\(selection\.taskId\)/u
+  );
+  const reconcile = section(
+    "// A created record may only appear",
+    "const recordBusinessSave"
+  );
+  assert.match(reconcile, /setSelectedProjectTargetId\(node\.id\)/u);
+  assert.doesNotMatch(reconcile, /setBusinessSave/u);
+  assert.match(workspace, /businessSave=\{guidanceSave\}/u);
+});
+
 test("changing target or Project section does not reset the active chat, while a real Project switch clears it", () => {
   const target = section(
     "const handleSelectProjectTarget",

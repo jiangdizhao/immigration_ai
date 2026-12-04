@@ -147,3 +147,26 @@ export function buildPdf(lines: string[]): Uint8Array {
   body += `${xref}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF\n`;
   return new TextEncoder().encode(body);
 }
+
+export const FINAL_ACCEPTANCE_RESUME = [
+  "Synthetic resume for local product testing",
+  "Applicant name: Alex Chen",
+  "Applicant date of birth: 12/05/2002",
+  "Previous qualification: Bachelor of Computer Science",
+  "Institution: Fictional Harbour Institute",
+  "Course: Computer Science",
+  "Academic average: 82/100",
+  "English test: IELTS 6.5 overall, each band at least 6.0",
+  "Enjoys building small campus software projects outside class.",
+  "This resume records no Offer or CoE.",
+];
+
+export const FINAL_ACCEPTANCE_ACADEMIC_RECORD = [
+  "Synthetic academic record for local product testing",
+  "Past institution: Fictional Harbour Institute",
+  "Historical qualification: Bachelor of Computer Science",
+  "Academic average: 82/100",
+  "Interests include volunteering and open source software.",
+  "Applicant name: Alex Chen",
+  "Applicant date of birth: 12/05/2002",
+];

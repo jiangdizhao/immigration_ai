@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { projectPurposeSchema } from "../projects/project-goal";
 import {
   PROJECT_STATE_CAPABILITY_STATES,
   PROJECT_STATE_OUTCOME_VALIDITY_STATES,
@@ -98,6 +99,136 @@ const outcomeSchema = z
     }
   });
 
+const commercialTargetSchema = z
+  .object({
+    sourceState: z.enum(["available", "restricted", "unavailable", "disabled"]),
+    reasonCode: nullableString,
+    sourceRevision: z.number().int().nonnegative(),
+    intent: z
+      .object({
+        state: z.enum(["recorded", "not_recorded", "unavailable"]),
+        value: z.enum(["self_service", "managed_requested"]).nullable(),
+        source: z.enum(["admission_case", "target_intent"]).nullable(),
+        revision: z.number().int().nonnegative().nullable(),
+      })
+      .passthrough(),
+    engagement: z
+      .object({
+        state: z.enum(["current", "historical", "not_recorded", "unavailable"]),
+        lifecycle: nullableString,
+        agreement: z
+          .enum(["accepted", "issued_unaccepted", "not_issued", "unknown"])
+          .nullable(),
+        targetReservation: z.enum(["reserved", "released"]).nullable(),
+        targetReservationRevision: z.number().int().nonnegative().nullable(),
+        revision: z.number().int().nonnegative().nullable(),
+        historyCount: z.number().int().nonnegative().nullable(),
+      })
+      .passthrough(),
+    route: z
+      .object({
+        state: z.enum([
+          "not_applicable",
+          "not_recorded",
+          "current",
+          "stale",
+          "unavailable",
+        ]),
+        mode: z
+          .enum([
+            "diy",
+            "managed_unselected",
+            "managed_direct",
+            "managed_first_tier",
+          ])
+          .nullable(),
+        revision: z.number().int().nonnegative().nullable(),
+        reasonCode: nullableString,
+      })
+      .passthrough(),
+    form: z
+      .object({
+        applicability: z.enum([
+          "required",
+          "not_required",
+          "unknown",
+          "unavailable",
+          "not_applicable",
+        ]),
+        availability: z.enum([
+          "available",
+          "unavailable",
+          "unknown",
+          "not_applicable",
+        ]),
+        version: z.number().int().positive().nullable(),
+      })
+      .passthrough(),
+    assignment: z
+      .object({
+        state: z.enum([
+          "active",
+          "pending",
+          "revoked",
+          "stale",
+          "not_recorded",
+          "unavailable",
+        ]),
+        purpose: z.enum(["school_preparation", "school_handoff"]).nullable(),
+        revision: z.number().int().positive().nullable(),
+      })
+      .passthrough(),
+    handoff: z
+      .object({
+        authorization: z.enum([
+          "effective",
+          "ineffective",
+          "unknown",
+          "not_recorded",
+          "unavailable",
+        ]),
+        lifecycle: z
+          .enum([
+            "requested",
+            "accepted",
+            "declined",
+            "cancelled",
+            "superseded",
+          ])
+          .nullable(),
+        nextAction: nullableString,
+        nextParty: z.enum([
+          "customer",
+          "professional",
+          "first_tier",
+          "institution",
+          "unknown",
+        ]),
+        targetVersion: z.number().int().nonnegative().nullable(),
+        packageVersion: z.number().int().positive().nullable(),
+        reasonCodes: stringList.max(12),
+      })
+      .passthrough(),
+    externalRecords: z
+      .array(
+        z
+          .object({
+            kind: z.enum(["external_submission", "external_outcome"]),
+            stage: nullableString,
+            recipient: z.enum(["first_tier", "institution"]).nullable(),
+            provenance: nonEmptyString,
+            verification: z.enum(["unverified", "verified"]),
+            occurredAt: nonEmptyString,
+            recordedAt: nonEmptyString,
+            packageVersion: z.number().int().positive(),
+          })
+          .passthrough()
+      )
+      .max(40),
+    blockers: stringList.max(12),
+  })
+  .passthrough();
+
 const admissionSchema = z
   .object({
     caseId: nonEmptyString,
@@ -189,6 +320,7 @@ const schoolApplicationSchema = z
       .passthrough()
       .nullable(),
     linkedAdmissionsCase: admissionSchema.nullable(),
+    commercial: commercialTargetSchema,
     responsibleActor: z.literal("unknown"),
     provenance: provenanceSchema,
   })
@@ -204,6 +336,7 @@ const student500Schema = z
     entryRoute: nullableString,
     routeState: z.enum(["recorded", "unknown"]),
     coeStatus: nonEmptyString,
+    oshcEvidence: nonEmptyString.optional(),
     schoolDependency: z.union([
       z.object({
         state: z.literal("linked"),
@@ -263,6 +396,7 @@ const student500Schema = z
         ),
       })
       .passthrough(),
+    commercial: commercialTargetSchema,
     responsibleActor: z.literal("unknown"),
     provenance: provenanceSchema,
   })
@@ -302,12 +436,8 @@ const projectStateSchema = z
         id: nonEmptyString,
         status: z.enum(["active", "closed"]),
         revision: z.number().int().nonnegative(),
-        purpose: z
-          .object({
-            state: z.literal("unknown"),
-            reasonCode: z.literal("project_purpose_not_recorded"),
-          })
-          .passthrough(),
+        purpose: projectPurposeSchema,
+        canEditGoal: z.boolean().optional(),
         serviceScope: z
           .object({
             state: z.enum(["available", "restricted", "unavailable"]),

@@ -4,22 +4,49 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 
 type Database = ReturnType<typeof drizzle>;
-let database: Database | undefined;
+type RuntimeDatabase = {
+  identity: string;
+  database: Database;
+  client: ReturnType<typeof postgres>;
+};
+const runtime = globalThis as typeof globalThis & {
+  immigrationAiRuntimeDatabase?: RuntimeDatabase;
+};
+let configured: RuntimeDatabase | undefined;
 let lazyDatabase: Database | undefined;
 
 function configuredDatabase(): Database {
-  if (database) {
-    return database;
-  }
   const connectionString = process.env.POSTGRES_URL?.trim();
   if (!connectionString) {
     throw new Error("POSTGRES_URL is not configured");
   }
+  const identity = JSON.stringify([
+    connectionString,
+    process.env.PGHOST,
+    process.env.PGPORT,
+    process.env.PGUSERNAME ?? process.env.PGUSER,
+  ]);
+  const previous =
+    process.env.NODE_ENV === "development"
+      ? runtime.immigrationAiRuntimeDatabase
+      : configured;
+  if (previous?.identity === identity) {
+    return previous.database;
+  }
   const client = postgres(connectionString, {
-    connection: { TimeZone: "UTC" },
+    connection: { TimeZone: "UTC", application_name: "immigration-ai-chatbot" },
+    idle_timeout: 30,
   });
-  database = drizzle(client);
-  return database;
+  configured = { identity, client, database: drizzle(client) };
+  if (process.env.NODE_ENV === "development") {
+    // Route modules may be reloaded independently. Keep a single pool for the
+    // same configured database across those reloads.
+    runtime.immigrationAiRuntimeDatabase = configured;
+  }
+  if (previous) {
+    previous.client.end({ timeout: 5 }).catch(() => undefined);
+  }
+  return configured.database;
 }
 
 /** Importing route modules does not initialize a DB client; the first DB operation does. */
@@ -42,13 +69,17 @@ export function getLazyDatabase(): Database {
  * so a short-lived process can exit instead of keeping a pool connection open.
  */
 export async function closeLazyDatabase(): Promise<void> {
-  if (!database) {
+  const current =
+    process.env.NODE_ENV === "development"
+      ? runtime.immigrationAiRuntimeDatabase
+      : configured;
+  if (!current) {
     return;
   }
-  const client = (
-    database as unknown as { $client?: { end?: () => Promise<void> } }
-  ).$client;
-  database = undefined;
+  if (runtime.immigrationAiRuntimeDatabase === current) {
+    runtime.immigrationAiRuntimeDatabase = undefined;
+  }
+  configured = undefined;
   lazyDatabase = undefined;
-  await client?.end?.();
+  await current.client.end();
 }

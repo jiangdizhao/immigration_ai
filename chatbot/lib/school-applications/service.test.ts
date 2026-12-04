@@ -574,6 +574,22 @@ test("references are identity bindings: owner-scoped, existence-hidden and never
     application({ operationId: "op-ref-0" })
   );
 
+  await assert.rejects(
+    service.bindReference({
+      actorUserId: owner,
+      applicationId: created.application.applicationId,
+      expectedRevision: created.application.revision,
+      expectedReferenceVersion: 999,
+      kind: "fact",
+      operationId: "op-ref-stale-version",
+      projectId,
+      referenceId: factId,
+    }),
+    (error: unknown) =>
+      (error as { code?: string }).code === "reference_invalid"
+  );
+  assert.equal(store.state().references.length, 0);
+
   const bound = await service.bindReference({
     actorUserId: owner,
     applicationId: created.application.applicationId,

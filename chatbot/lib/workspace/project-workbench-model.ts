@@ -1,4 +1,8 @@
-import type { ActiveStepSelectionV1 } from "./active-step-context";
+import {
+  type ActiveStepSelectionV1,
+  activeStepSelectionForTask,
+  activeStepSelectionMatchesTask,
+} from "./active-step-context";
 import type { ProjectJourney, ProjectJourneyNode } from "./project-journey";
 import {
   defaultWorkflowTaskForTarget,
@@ -40,6 +44,14 @@ export type ProjectWorkbenchEffectiveTask =
 export function projectWorkbenchDefaultTargetId(
   journey: ProjectJourney
 ): string | null {
+  const purpose = journey.project.purpose;
+  if (purpose.state === "recorded" && purpose.goal === "student_500") {
+    const visa = journey.nodes.find(
+      (node) => node.kind === "student500_application"
+    );
+    // When there is no visa draft yet, the goal task offers the direct start path.
+    return visa?.id ?? null;
+  }
   return (
     journey.nodes.find((node) => node.kind !== "route_entry")?.id ??
     journey.nodes[0]?.id ??
@@ -220,17 +232,10 @@ export function projectWorkbenchEffectiveTask(input: {
             selectedRevision.revision === revision.revision
         );
       });
-    const selectionMatchesTask =
-      selectedTaskSelection.projectId === selectedTask.projectId &&
-      selectedTaskSelection.taskId === selectedTask.taskId &&
-      selectedTaskSelection.workflowKind === selectedTask.workflowKind &&
-      selectedTaskSelection.definitionVersion ===
-        selectedTask.definitionVersion &&
-      selectedTaskSelection.stepKey === selectedTask.stepKey &&
-      selectedTaskSelection.targetKind === selectedTask.targetKind &&
-      selectedTaskSelection.targetId === selectedTask.targetId &&
-      revisionsMatch;
-    if (!selectionMatchesTask) {
+    if (
+      !activeStepSelectionMatchesTask(selectedTaskSelection, selectedTask) ||
+      !revisionsMatch
+    ) {
       return { status: "unavailable", reason: "selected_task_stale" };
     }
     const matchesTarget = selectedNode
@@ -313,4 +318,85 @@ export function reconcileProjectWorkbenchTaskId(
     return projectWorkbenchDefaultTaskIdForNode(journey, null);
   }
   return projectWorkbenchDefaultTaskIdForNode(journey, selectedNodeId);
+}
+
+/** Rebinds the same selected task to an authorized readback, including its revisions. */
+export function refreshProjectWorkbenchSelection(input: {
+  journey: ProjectJourney;
+  selectedNodeId: string | null;
+  selection: ActiveStepSelectionV1;
+}): ActiveStepSelectionV1 | null {
+  const { journey, selectedNodeId, selection } = input;
+  const task = projectWorkflowTaskById(
+    journey.workflowProjection.tasks,
+    selection.taskId
+  );
+  if (!task || !activeStepSelectionMatchesTask(selection, task)) {
+    return null;
+  }
+  const refreshed = activeStepSelectionForTask(task);
+  const checked = projectWorkbenchEffectiveTask({
+    journey,
+    selectedNodeId,
+    selectedTaskId: selection.taskId,
+    selectedTaskSelection: refreshed,
+  });
+  return checked.status === "available" ? refreshed : null;
+}
+
+export async function readActiveStepForProjectTurn(input: {
+  projectId: string;
+  selectedNodeId: string | null;
+  selectedTaskId: string | null;
+  selection: ActiveStepSelectionV1 | null;
+  projectOnly?: boolean;
+  readJourney: () => Promise<{
+    journey: ProjectJourney;
+    isCurrent: () => boolean;
+  } | null>;
+  isCurrent: () => boolean;
+}): Promise<{
+  selection: ActiveStepSelectionV1 | null;
+  isCurrent: () => boolean;
+} | null> {
+  const read = await input.readJourney();
+  if (!read || read.journey.project.id !== input.projectId) {
+    return null;
+  }
+  const { journey } = read;
+  const isCurrent = () => read.isCurrent() && input.isCurrent();
+  if (!isCurrent()) {
+    return null;
+  }
+  if (input.projectOnly) {
+    return journey.project.status === "active" &&
+      input.selectedNodeId === null &&
+      input.selectedTaskId === null &&
+      input.selection === null
+      ? { selection: null, isCurrent }
+      : null;
+  }
+  if (input.selection) {
+    if (input.selection.taskId !== input.selectedTaskId) {
+      return null;
+    }
+    const selection = refreshProjectWorkbenchSelection({
+      journey,
+      selectedNodeId: input.selectedNodeId,
+      selection: input.selection,
+    });
+    return selection ? { selection, isCurrent } : null;
+  }
+  const effective = projectWorkbenchEffectiveTask({
+    journey,
+    selectedNodeId: input.selectedNodeId,
+    selectedTaskId: input.selectedTaskId,
+    selectedTaskSelection: null,
+  });
+  if (effective.status === "available") {
+    return { selection: activeStepSelectionForTask(effective.task), isCurrent };
+  }
+  return input.selectedTaskId === null && input.selectedNodeId === null
+    ? { selection: null, isCurrent }
+    : null;
 }

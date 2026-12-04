@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { ProjectGoalPanel } from "@/components/project-goal-panel";
 import {
   ProjectTaskWorkspacePanel,
   ProjectWorkbenchHeader,
@@ -395,12 +396,8 @@ test("the task panel shows per-target commercial status without implying a schoo
       navigationBusy: false,
     })
   );
-  assert.match(markup, /data-testid="project-commercial-status"/u);
-  assert.match(markup, /Managed service requested/u);
-  assert.match(markup, /First-tier agent acknowledgement/u);
-  assert.match(markup, /Customer reported/u);
-  assert.match(markup, /Unverified/u);
-  assert.match(markup, /it is not a school receipt/u);
+  assert.doesNotMatch(markup, /data-testid="project-commercial-status"/u);
+  assert.match(markup, /Prepare school application/u);
   assert.doesNotMatch(markup, /professional_authority_denied/u);
   assert.doesNotMatch(markup, /termsPayload|recipientOrganizationId/u);
 });
@@ -588,7 +585,7 @@ test("the consolidated workflow navigation keeps matters separate and exposes co
     /data-workflow-task-id="task:school-a:school-discovery"/u
   );
   assert.match(markup, /School and course discovery/u);
-  assert.match(markup, /Needs information/u);
+  assert.match(markup, /More information needed/u);
   assert.doesNotMatch(markup, /school_course_source_unverified/u);
   assert.doesNotMatch(markup, /Who acts next/u);
   assert.match(markup, /data-testid="project-navigation-recorded-route"/u);
@@ -764,12 +761,9 @@ test("the task panel shows selected matter metadata and navigates to existing se
   assert.match(markup, /data-testid="project-task-workspace"/u);
   assert.match(markup, /data-testid="project-task-selected"/u);
   assert.match(markup, /Southern Coast University/u);
-  assert.match(markup, /Recorded issues/u);
-  assert.match(markup, /Useful next step/u);
-  assert.match(markup, /This only opens the existing business page/u);
-  assert.match(markup, /data-testid="project-task-recorded-relations"/u);
-  assert.match(markup, /data-testid="project-task-next-actions"/u);
-  assert.match(markup, /Open existing workspace/u);
+  assert.match(markup, /Needs attention/u);
+  assert.match(markup, /Prepare school application/u);
+  assert.doesNotMatch(markup, /school-a|revision|phase15\.project-workflows/iu);
   assert.doesNotMatch(markup, /<input|<textarea|data-testid=".*submit/u);
 });
 
@@ -883,8 +877,8 @@ test("closed Projects retain history details while suppressing section entry", (
   assert.match(markup, /data-testid="project-task-school-details"/u);
   assert.match(markup, /Biomedical Nursing/u);
   assert.match(markup, /data-testid="project-task-record-history"/u);
-  assert.match(markup, /school application updated/u);
-  assert.match(markup, /Revision 4/u);
+  assert.match(markup, /Recorded activity/u);
+  assert.doesNotMatch(markup, /school_application_updated|Revision 4/u);
   assert.doesNotMatch(
     markup,
     /data-testid="project-task-open-existing-workspace"/u
@@ -978,8 +972,8 @@ test("the Project header presents the grounded E2 projection and keeps progress 
   assert.match(markup, /line-clamp-2 break-normal text-base font-semibold/u);
   assert.match(markup, /xl:line-clamp-1/u);
   assert.match(markup, /xl:min-h-\[84px\]/u);
-  assert.match(markup, /Project goal is not recorded/u);
-  assert.match(markup, /Project task progress is unavailable/u);
+  assert.match(markup, /Project goal: No goal set/u);
+  assert.match(markup, /Progress is unavailable/u);
   assert.match(markup, /data-variant="compact"/u);
   assert.doesNotMatch(markup, /task\(s\) with unknown applicability/u);
   assert.doesNotMatch(markup, /unavailable task\(s\)/u);
@@ -992,5 +986,199 @@ test("the Project header presents the grounded E2 projection and keeps progress 
     markup,
     /aria-pressed="true"[^>]*data-testid="project-mobile-chat-tab-label"/u
   );
-  assert.match(markup, /0 \/ 0 complete/u);
+  assert.doesNotMatch(markup, /0 \/ 0 complete/u);
+});
+
+test("Project Goal is editable only for the authorized owner and has four bilingual choices", () => {
+  const journey = buildJourney();
+  journey.project.canEditGoal = true;
+  const render = (locale: string) => {
+    return renderToStaticMarkup(
+      <ProjectGoalPanel
+        busy={false}
+        journey={journey}
+        locale={locale}
+        onOpenWorkspace={() => undefined}
+        onSaved={() => undefined}
+      />
+    );
+  };
+  const unset = render("zh-CN");
+  for (const label of [
+    "申请澳洲学校或课程",
+    "申请学生签证",
+    "申请学校及学生签证",
+    "暂未确定，希望 AI 帮我规划",
+    "保存目标",
+  ]) {
+    assert.ok(unset.includes(label), label);
+  }
+  assert.match(unset, /<option disabled="" value="" selected="">/u);
+
+  journey.project.purpose = { state: "recorded", goal: "undecided" };
+  assert.match(render("en"), /value="undecided" selected=""/u);
+
+  journey.project.canEditGoal = false;
+  const readOnly = render("en");
+  assert.match(readOnly, /Not sure yet/u);
+  assert.doesNotMatch(readOnly, /<form|<select|Save goal/u);
+
+  const visaGoal = { state: "recorded", goal: "student_500" } as const;
+  journey.project.purpose = visaGoal;
+  const visa = render("en");
+  assert.ok(visa.indexOf("Open Student 500 preparation") >= 0);
+  assert.ok(
+    visa.indexOf("Open Student 500 preparation") <
+      visa.indexOf("Open school applications")
+  );
+});
+
+test("a preparation package does not assert an external submission", () => {
+  const copy = getWorkspaceCopy("en");
+  const journey = buildJourney();
+  const school = journey.nodes.find((entry) => entry.id === "school:school-a");
+  assert.ok(school);
+  school.record = {
+    ...schoolRecord,
+    package: {
+      packageId: "package-a",
+      version: 2,
+      status: "current",
+      usable: true,
+      contentSha256: "hash",
+      inputsSha256: "hash",
+      staleReasonCodes: [],
+    },
+  };
+  const markup = renderToStaticMarkup(
+    React.createElement(ProjectTaskWorkspacePanel, {
+      commercialPreparationCopy: copy.commercialPreparation,
+      journeyCopy: copy.projectEntry.projectJourney,
+      journeyLoad: readyLoad(journey),
+      locale: "en",
+      navigationBusy: false,
+      onOpenWorkspace: () => undefined,
+      onRefresh: () => undefined,
+      onReturnToTarget: () => undefined,
+      projectId,
+      projectView: "home",
+      selectedNodeId: "school:school-a",
+      selectedWorkflowTaskId: null,
+      workbenchCopy: copy.projectEntry.projectWorkbench,
+    })
+  );
+  assert.match(
+    markup,
+    /Preparation package generated; this record does not establish submission/u
+  );
+  assert.doesNotMatch(markup, /package ready, not submitted/iu);
+});
+
+test("support entry is contextual to the selected application's own specialized view", () => {
+  const copy = getWorkspaceCopy("en");
+  const journey = buildJourney();
+  const school = journey.nodes.find((entry) => entry.id === "school:school-a");
+  assert.ok(school);
+  school.record = schoolRecord;
+  const render = (
+    projectView: "applications" | "admissions",
+    businessTargetId?: string | null
+  ) =>
+    renderToStaticMarkup(
+      React.createElement(ProjectTaskWorkspacePanel, {
+        commercialPreparationCopy: copy.commercialPreparation,
+        businessTargetId,
+        journeyCopy: copy.projectEntry.projectJourney,
+        journeyLoad: readyLoad(journey),
+        locale: "en",
+        navigationBusy: false,
+        onOpenWorkspace: () => undefined,
+        onRefresh: () => undefined,
+        onReturnToTarget: () => undefined,
+        projectId,
+        projectView,
+        selectedNodeId: school.id,
+        selectedWorkflowTaskId: null,
+        workbenchCopy: copy.projectEntry.projectWorkbench,
+      })
+    );
+  const applications = render("applications");
+  assert.match(applications, /Service preference and support/u);
+  assert.doesNotMatch(
+    applications,
+    /data-testid="commercial-preparation-panel"/u
+  );
+  assert.doesNotMatch(render("admissions"), /Service preference and support/u);
+  assert.doesNotMatch(
+    render("applications", "school-b"),
+    /Service preference and support/u
+  );
+  assert.doesNotMatch(
+    render("applications", null),
+    /Service preference and support/u
+  );
+});
+
+test("verified completion is shown only on the saved target and fresh state", () => {
+  const copy = getWorkspaceCopy("en");
+  const journey = buildJourney();
+  const school = journey.nodes.find((entry) => entry.targetId === "school-a");
+  assert.ok(school);
+  school.record = {
+    ...schoolRecord,
+    package: {
+      contentSha256: "a".repeat(64),
+      inputsSha256: "b".repeat(64),
+      packageId: "current-school-package",
+      staleReasonCodes: [],
+      status: "current",
+      usable: true,
+      version: 2,
+    },
+  };
+  const render = (
+    selectedNodeId: string,
+    status: "ready" | "loading" = "ready",
+    artifactId = "current-school-package"
+  ) =>
+    renderToStaticMarkup(
+      React.createElement(ProjectTaskWorkspacePanel, {
+        commercialPreparationCopy: copy.commercialPreparation,
+        journeyCopy: copy.projectEntry.projectJourney,
+        journeyLoad:
+          status === "ready"
+            ? readyLoad(journey)
+            : { status, projectId, requestId: 1 },
+        locale: "en",
+        navigationBusy: false,
+        onOpenWorkspace: () => undefined,
+        onRefresh: () => undefined,
+        onReturnToTarget: () => undefined,
+        onGuidanceNavigate: () => undefined,
+        projectId,
+        projectView: "home",
+        selectedNodeId,
+        selectedWorkflowTaskId: null,
+        businessSave: {
+          kind: "school_application",
+          targetId: "school-a",
+          operation: "school_preparation_package",
+          artifactId,
+        },
+        workbenchCopy: copy.projectEntry.projectWorkbench,
+      })
+    );
+  assert.match(render("school:school-a"), /Saved\. Continue preparation/u);
+  assert.doesNotMatch(
+    render("school:school-b"),
+    /Saved\. Continue preparation/u
+  );
+  assert.doesNotMatch(
+    render("school:school-a", "ready", "previous-school-package"),
+    /Saved\. Continue preparation/u
+  );
+  assert.doesNotMatch(
+    render("school:school-a", "loading"),
+    /Saved\. (?:Checking what comes next|Continue preparation)/u
+  );
 });

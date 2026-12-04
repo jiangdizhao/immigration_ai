@@ -236,6 +236,59 @@ function claimsIdentityMatchesSelection(
   );
 }
 
+export const projectCourseConfirmationSchema = z
+  .object({
+    ...commonClaims,
+    projectId: z.string().uuid(),
+    chatId: z.string().uuid(),
+    kind: z.literal("apply_project_course"),
+    assistantMessageId: z.string().uuid(),
+    candidateId: z.string().uuid(),
+    destination: z.discriminatedUnion("kind", [
+      z.object({ kind: z.literal("new") }).strict(),
+      z
+        .object({
+          kind: z.literal("existing"),
+          targetId: z.string().uuid(),
+          revision: z.number().int().positive().safe(),
+          oldTarget: schoolTargetSchema,
+        })
+        .strict(),
+    ]),
+    proposedTarget: schoolTargetSchema,
+  })
+  .strict()
+  .refine(
+    (claims) =>
+      claims.selection.projectId === claims.projectId &&
+      claims.selection.targetKind === "project" &&
+      claims.selection.targetId === claims.projectId &&
+      claims.selection.workflowKind === "project_planning" &&
+      claims.selection.stepKey === "school_discovery"
+  );
+export type ProjectCourseConfirmation = z.infer<
+  typeof projectCourseConfirmationSchema
+>;
+
+export function issueProjectCourseToken(
+  claims: ProjectCourseConfirmation,
+  secret: string
+) {
+  return signConfirmation(
+    projectCourseConfirmationSchema.parse(claims),
+    secret
+  );
+}
+
+export function verifyProjectCourseToken(input: ConfirmationInput) {
+  const parsed = projectCourseConfirmationSchema.safeParse(
+    readSignedConfirmation(input)
+  );
+  return parsed.success && currentConfirmation(parsed.data, input)
+    ? parsed.data
+    : null;
+}
+
 function signature(encodedPayload: string, secret: string): Buffer {
   return createHmac("sha256", secret)
     .update("phase15-m3-e3-confirmation-v1\0")
@@ -254,18 +307,27 @@ export function issueActionConfirmationToken(
   if (!claimsIdentityMatchesSelection(validated)) {
     throw new Error("confirmation_selection_mismatch");
   }
-  const encoded = Buffer.from(JSON.stringify(validated), "utf8").toString(
+  return signConfirmation(validated, secret);
+}
+
+function signConfirmation(claims: object, secret: string) {
+  if (!secret.trim()) {
+    throw new Error("confirmation_secret_unavailable");
+  }
+  const encoded = Buffer.from(JSON.stringify(claims), "utf8").toString(
     "base64url"
   );
   return `${encoded}.${signature(encoded, secret).toString("base64url")}`;
 }
 
-export function verifyActionConfirmationToken(input: {
+type ConfirmationInput = {
   token: string;
   secret: string;
   actorUserId: string;
   now?: number;
-}): ActionConfirmationClaimsV1 | null {
+};
+
+function readSignedConfirmation(input: ConfirmationInput): unknown {
   if (!input.secret.trim() || input.token.length > 8000) {
     return null;
   }
@@ -291,18 +353,33 @@ export function verifyActionConfirmationToken(input: {
   } catch {
     return null;
   }
-  const claims = actionConfirmationClaimsV1Schema.safeParse(parsedPayload);
-  if (
-    !claims.success ||
-    claims.data.actorUserId !== input.actorUserId ||
-    claims.data.issuedAt > (input.now ?? Date.now()) ||
-    claims.data.expiresAt <= (input.now ?? Date.now()) ||
-    claims.data.expiresAt - claims.data.issuedAt > ACTION_PROPOSAL_TTL_MS ||
-    !claimsIdentityMatchesSelection(claims.data)
-  ) {
-    return null;
-  }
-  return claims.data;
+  return parsedPayload;
+}
+
+function currentConfirmation(
+  claims: { actorUserId: string; issuedAt: number; expiresAt: number },
+  input: ConfirmationInput
+) {
+  const now = input.now ?? Date.now();
+  return (
+    claims.actorUserId === input.actorUserId &&
+    claims.issuedAt <= now &&
+    claims.expiresAt > now &&
+    claims.expiresAt - claims.issuedAt <= ACTION_PROPOSAL_TTL_MS
+  );
+}
+
+export function verifyActionConfirmationToken(
+  input: ConfirmationInput
+): ActionConfirmationClaimsV1 | null {
+  const claims = actionConfirmationClaimsV1Schema.safeParse(
+    readSignedConfirmation(input)
+  );
+  return claims.success &&
+    currentConfirmation(claims.data, input) &&
+    claimsIdentityMatchesSelection(claims.data)
+    ? claims.data
+    : null;
 }
 
 export function proposalFromClaims(

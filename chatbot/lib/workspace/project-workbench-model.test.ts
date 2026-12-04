@@ -10,6 +10,7 @@ import {
   projectWorkbenchPanelKind,
   projectWorkbenchSelectionForWorkflowTask,
   projectWorkbenchTargetGroupForNode,
+  readActiveStepForProjectTurn,
   reconcileProjectWorkbenchTarget,
   recordedRoutesForTarget,
 } from "./project-workbench-model";
@@ -371,4 +372,86 @@ test("effective task resolution rejects a task whose source revision changed aft
     }),
     { status: "unavailable", reason: "selected_task_stale" }
   );
+});
+
+test("turn preparation refreshes only the selected application and drops superseded reads", async () => {
+  const schoolA = node("school:school-a", "school_application");
+  const schoolB = node("school:school-b", "school_application");
+  const refreshed = journey([schoolA, schoolB]);
+  const task = (targetId: string, revision: number) => ({
+    ...workflowTask({
+      workflowKind: "school_application",
+      stepKey: "school_discovery",
+      targetKind: "school_application",
+      targetId,
+    }),
+    sourceRevisions: [
+      { targetKind: "school_application" as const, targetId, revision },
+    ],
+  });
+  refreshed.workflowProjection.tasks.push(
+    task(schoolA.targetId, 2),
+    task(schoolB.targetId, 1)
+  );
+  const selected = activeStepSelectionForTask(task(schoolA.targetId, 1));
+  let workspaceIdentity = "project-a/chat-a/school-a";
+  let readCurrent = true;
+  const startingIdentity = workspaceIdentity;
+  const readback = { journey: refreshed, isCurrent: () => readCurrent };
+  const input = {
+    projectId,
+    selectedNodeId: schoolA.id,
+    selectedTaskId: selected.taskId,
+    selection: selected,
+    readJourney: () => Promise.resolve(readback),
+    isCurrent: () => workspaceIdentity === startingIdentity,
+  };
+
+  const projectOnly = await readActiveStepForProjectTurn({
+    ...input,
+    projectOnly: true,
+    selectedNodeId: null,
+    selectedTaskId: null,
+    selection: null,
+  });
+  assert.ok(projectOnly?.isCurrent());
+  assert.equal(projectOnly.selection, null);
+  assert.equal(
+    await readActiveStepForProjectTurn({ ...input, projectOnly: true }),
+    null
+  );
+
+  const prepared = await readActiveStepForProjectTurn(input);
+  assert.equal(prepared?.selection?.targetId, schoolA.targetId);
+  assert.equal(prepared?.selection?.sourceRevisions[0]?.revision, 2);
+  assert.equal(
+    await readActiveStepForProjectTurn({
+      ...input,
+      selectedNodeId: schoolB.id,
+    }),
+    null
+  );
+  assert.equal(
+    await readActiveStepForProjectTurn({
+      ...input,
+      readJourney: () => Promise.resolve(null),
+    }),
+    null
+  );
+
+  for (const changed of [
+    "project-b/chat-b/school-a",
+    "project-a/chat-b/school-a",
+    "project-a/chat-a/school-b",
+  ]) {
+    workspaceIdentity = startingIdentity;
+    const pending = readActiveStepForProjectTurn(input);
+    workspaceIdentity = changed;
+    assert.equal(await pending, null, changed);
+    assert.equal(prepared?.isCurrent(), false, changed);
+  }
+  workspaceIdentity = startingIdentity;
+  readCurrent = false;
+  assert.equal(await readActiveStepForProjectTurn(input), null);
+  assert.equal(prepared?.isCurrent(), false);
 });

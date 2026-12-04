@@ -8,27 +8,20 @@ import { projectFactServices } from "@/lib/project-facts/runtime";
 import { checkIpRateLimit } from "@/lib/ratelimit";
 import { createEvidenceRunCompletedHook } from "./facts-integration";
 import { createProjectDocumentHandlers } from "./http";
+import {
+  localProjectDocuments,
+  projectDocumentReadiness,
+  verifyLocalProjectDocumentScan,
+} from "./local-runtime";
+import { LOCAL_DOCUMENT_NOTICE } from "./local-security";
 import { PostgresProjectDocumentEvidencePersistence } from "./postgres-evidence-persistence";
 
-/**
- * Customer routes are deliberately non-operational until independent B2 producer
- * authentication, privacy/retention consent and runtime adapters are approved.
- * Enabling the ordinary feature flag cannot supply that missing capability.
- */
-/**
- * Phase 14-B R1-03: the Project Document module owns the fact-source *proof-checked*
- * capability (`fact-capabilities.ts`), which the fact service and the Project context
- * resolver compose directly. Nothing is registered globally any more, so availability is
- * deterministic per runtime instead of depending on import order.
- *
- * The persistence used here exists only for the completion hook's reference issuance and
- * run lookup; it is constructed with the same null scan verifier as production, so it can
- * never release bytes or validate an unproven reference.
- */
-const factSourcePersistence = new PostgresProjectDocumentEvidencePersistence(
-  getLazyDatabase(),
-  async () => null
-);
+const factSourcePersistence =
+  localProjectDocuments?.persistence ??
+  new PostgresProjectDocumentEvidencePersistence(
+    getLazyDatabase(),
+    verifyLocalProjectDocumentScan
+  );
 
 /**
  * Reachable processing completion: after a successful extraction the completed run becomes
@@ -68,9 +61,21 @@ export const projectDocumentHandlers = createProjectDocumentHandlers({
   featureEnabled: () =>
     process.env.PHASE13_PROJECT_DOCUMENTS_ENABLED?.trim().toLowerCase() ===
     "true",
-  trustedLiveReadiness: async () => false,
-  application: null,
+  trustedLiveReadiness: async () =>
+    (await projectDocumentReadiness()) === "available",
+  application: localProjectDocuments?.application ?? null,
+  localNoticeVersion: localProjectDocuments ? LOCAL_DOCUMENT_NOTICE : undefined,
   onEvidenceRunCompleted,
+  async onInterpretationReviewed(input) {
+    const decision = await projectFoundationRepository.authorizeProjectAccess({
+      ...input,
+      intent: "project_write",
+    });
+    return onEvidenceRunCompleted({
+      ...input,
+      expectedProjectRevision: decision.revision,
+    });
+  },
   async rateLimit({ actorUserId, projectId, action }) {
     try {
       await checkIpRateLimit(actorUserId, {

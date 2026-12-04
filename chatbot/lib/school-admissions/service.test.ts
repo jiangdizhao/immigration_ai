@@ -491,7 +491,7 @@ test("conflicting facts and revoked access are surfaced, never resolved", async 
   harness.updateApplication(applicationId, {
     references: [
       base[0] as SeedReference,
-      { ...(base[1] as SeedReference), available: false, revoked: true },
+      { ...(base[1] as SeedReference), available: false },
     ],
   });
   const revoked = await harness.service.get({
@@ -506,6 +506,60 @@ test("conflicting facts and revoked access are surfaced, never resolved", async 
     "missing"
   );
   assert.equal(revoked.case.application?.unavailableReferenceCount, 1);
+});
+
+test("withdrawn material blocks until its binding is removed, then a replacement draft is current and confirmable", async () => {
+  const { harness, ownerUserId, projectId, caseId, applicationId } =
+    await boundCase();
+  const actor = { actorUserId: ownerUserId, caseId, projectId };
+  const prepare = (revision: number) =>
+    harness.service.prepare({
+      ...actor,
+      expectedRevision: revision,
+      operationId: operationId(),
+    });
+  const reference = references()[1] as SeedReference;
+  const first = await prepare((await harness.service.get(actor)).case.revision);
+  await harness.service.confirmPreparation({
+    ...actor,
+    expectedRevision: first.case.revision,
+    operationId: operationId(),
+    preparationId: first.case.preparation?.preparationId as string,
+  });
+  harness.updateApplication(applicationId, {
+    revision: 7,
+    references: [{ ...reference, available: false }],
+  });
+  const withdrawn = await harness.service.get(actor);
+  assert.equal(withdrawn.case.preparationStale, true);
+  await expectCode(prepare(withdrawn.case.revision), "evidence_unavailable");
+  harness.updateApplication(applicationId, {
+    revision: 8,
+    references: [
+      { ...reference, available: false, revoked: true },
+      { ...reference, referenceId: "928c079a-7fe4-4675-bf2b-79db3a6c5004" },
+    ],
+  });
+  const rebuilt = await prepare(withdrawn.case.revision);
+  assert.equal(rebuilt.preparationVersion, 2);
+  assert.equal(rebuilt.case.preparationStale, false);
+  assert.equal(rebuilt.case.application?.unavailableReferenceCount, 0);
+  const confirmed = await harness.service.confirmPreparation({
+    ...actor,
+    expectedRevision: rebuilt.case.revision,
+    operationId: operationId(),
+    preparationId: rebuilt.case.preparation?.preparationId as string,
+  });
+  assert.deepEqual(
+    confirmed.case.preparationHistory.map((draft) => [
+      draft.version,
+      Boolean(draft.confirmedAt),
+    ]),
+    [
+      [2, true],
+      [1, true],
+    ]
+  );
 });
 
 test("a correction creates a new preparation version, never a mutation", async () => {

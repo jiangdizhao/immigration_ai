@@ -1,6 +1,8 @@
 // biome-ignore-all lint/complexity/noVoid: detail-only fields are dropped from the summary view.
 // biome-ignore-all lint/style/noExportedImports: the gate and schema constants are re-exported.
 // biome-ignore-all lint/suspicious/useAwait: adapter methods are asynchronous by contract.
+
+import type { ReviewedDocumentField } from "@/lib/project-documents/interpretation";
 import {
   coeValidityState,
   isCustomerAuthorableProvenance,
@@ -49,7 +51,6 @@ import {
   validateSchoolAdmissionsOperationId,
   validateSchoolAdmissionsRevision,
 } from "./contracts";
-
 import type {
   SchoolAdmissionCaseRecord,
   SchoolAdmissionOutcomeRecord,
@@ -192,6 +193,7 @@ export type SchoolAdmissionsCaseSummary = {
 export type SchoolAdmissionsCaseDetail = SchoolAdmissionsCaseSummary & {
   /** State-only detail omits preparation narrative and stored checklist content. */
   readonly preparationContentOmitted?: boolean;
+  readonly reviewedInformation?: readonly ReviewedDocumentField[];
   readonly application: {
     readonly applicationId: string;
     readonly revision: number;
@@ -262,6 +264,11 @@ export type SchoolAdmissionsServiceOptions = {
   readonly managedPort: SchoolAdmissionsManagedPort;
   /** Customer-authorized M2 document selection for evidence attachment. */
   readonly documentPort?: SchoolAdmissionsDocumentPort;
+  readonly reviewedInformation?: (input: {
+    actorUserId: string;
+    projectId: string;
+    references: SchoolAdmissionsApplicationSnapshot["references"];
+  }) => Promise<ReviewedDocumentField[]>;
   readonly now?: () => Date;
 };
 
@@ -281,6 +288,7 @@ export function createSchoolAdmissionsService(
     verificationPort,
     managedPort,
     documentPort,
+    reviewedInformation: dependenciesReviewedInformation,
   } = options;
   const now = options.now ?? (() => new Date());
 
@@ -414,7 +422,12 @@ export function createSchoolAdmissionsService(
       // Never guess an application's state: degrade the whole read instead.
       throw new SchoolAdmissionsError("evidence_unavailable");
     }
-    return read.application;
+    // Removing a School reference retires that binding. Keep its history in School;
+    // only active bindings can be prerequisites for a new Admissions draft.
+    return {
+      ...read.application,
+      references: read.application.references.filter((entry) => !entry.revoked),
+    };
   }
 
   async function loadEvidence(input: {
@@ -911,6 +924,20 @@ export function createSchoolAdmissionsService(
 
     return {
       ...(options.projectStateRead ? { preparationContentOmitted: true } : {}),
+      ...(!options.projectStateRead &&
+      application?.references.some(
+        (entry) =>
+          entry.kind === "document" && entry.available && !entry.changed
+      ) &&
+      dependenciesReviewedInformation
+        ? {
+            reviewedInformation: await dependenciesReviewedInformation({
+              actorUserId: input.actorUserId,
+              projectId: input.projectId,
+              references: application.references,
+            }).catch(() => []),
+          }
+        : {}),
       ...summary,
       application: application
         ? {
@@ -1417,6 +1444,13 @@ export function createSchoolAdmissionsService(
       });
       if (application?.archived) {
         throw new SchoolAdmissionsError("case_archived");
+      }
+      if (
+        application?.references.some(
+          (entry) => !entry.available || entry.changed
+        )
+      ) {
+        throw new SchoolAdmissionsError("evidence_unavailable");
       }
       /**
        * Confirmation status is a property of the newest preparation version, so a

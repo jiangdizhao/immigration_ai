@@ -32,6 +32,8 @@ type SectionProps = {
   readonly targetId: string;
   readonly targetKind: ManagedTargetKind;
   readonly targetName?: string;
+  readonly onChanged?: () => void;
+  readonly onVerified?: (versionId: string) => void;
 };
 
 function resolveSubmissionLocale(): keyof typeof submissionPackageCopy {
@@ -126,6 +128,8 @@ export function SubmissionPackageSection({
   targetId,
   targetKind,
   targetName,
+  onChanged,
+  onVerified,
 }: SectionProps) {
   const controller = useRef(createSubmissionPackageController());
   const [state, setState] = useState<SubmissionPackageState>({
@@ -406,7 +410,18 @@ export function SubmissionPackageSection({
               setState({ pending: "build", status: "ready", view });
               controller.current
                 .build(request)
-                .then(setState)
+                .then((next) => {
+                  setState(next);
+                  if (
+                    next.status === "ready" &&
+                    next.view.currentPackage &&
+                    next.view.currentPackage.packageVersionId !==
+                      view.currentPackage?.packageVersionId
+                  ) {
+                    onVerified?.(next.view.currentPackage.packageVersionId);
+                  }
+                  onChanged?.();
+                })
                 .catch(() => setState({ message: "error", status: "error" }));
             }}
             type="button"
@@ -571,7 +586,25 @@ export function SubmissionPackageSection({
           statementPolicyVersion: statement?.policyVersion ?? "",
           targetVersion: current.targetVersion,
         })
-        .then(setState)
+        .then((next) => {
+          setState(next);
+          if (
+            next.status === "ready" &&
+            next.view.currentPackage?.packageVersionId ===
+              current.packageVersionId &&
+            next.view.confirmations.some(
+              (entry) =>
+                entry.current &&
+                entry.confirmationType === type &&
+                !view.confirmations.some(
+                  (prior) => prior.confirmationId === entry.confirmationId
+                )
+            )
+          ) {
+            onVerified?.(current.packageVersionId);
+          }
+          onChanged?.();
+        })
         .catch(() => setState({ message: "error", status: "error" }));
     }
   }

@@ -78,10 +78,6 @@ function attribution(fact: StarterFactInput): string {
   return `customer-confirmed (unverified) fact ${fact.factKey}, version ${fact.factVersion}`;
 }
 
-function missingPlaceholder(heading: string): string {
-  return `[No authorized information has been supplied for "${heading}". The system has not invented any details. Add your own text, or select an authorized fact that covers this.]`;
-}
-
 /**
  * Builds the starter. `facts` must already be the AI-authorized, customer-visible
  * subset; this function performs no additional authorization and no inference.
@@ -104,7 +100,7 @@ export function buildStarterDraft(
         missingInformation: ["no_authorized_fact_for_section"],
         sectionKey,
         source: "missing",
-        text: missingPlaceholder(heading),
+        text: "",
       });
       continue;
     }
@@ -153,13 +149,14 @@ export type PersistedSection = {
 
 export function normalizeEditedSections(input: {
   readonly previous: readonly PersistedSection[];
+  readonly allowUnchanged?: boolean;
   readonly edits: readonly {
     readonly sectionKey: unknown;
     readonly text: unknown;
   }[];
 }): readonly Student500GsSection[] {
   if (
-    input.edits.length === 0 ||
+    (input.edits.length === 0 && !input.allowUnchanged) ||
     input.edits.length > STUDENT_500_GS_MAX_SECTIONS
   ) {
     throw new Student500PreparationError("invalid_request");
@@ -192,7 +189,11 @@ export function normalizeEditedSections(input: {
     sections.push({
       factReferenceIds: previous.factReferenceIds,
       heading: previous.heading,
-      missingInformation: previous.missingInformation,
+      missingInformation: edited?.trim()
+        ? previous.missingInformation.filter(
+            (marker) => marker !== "no_authorized_fact_for_section"
+          )
+        : previous.missingInformation,
       sectionKey,
       // An edited section becomes customer text: the fact list stays attached for
       // provenance, but the wording is now the customer's.

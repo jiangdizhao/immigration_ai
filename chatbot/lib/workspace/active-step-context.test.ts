@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { ProjectGoal } from "../projects/project-goal";
 import {
   type ActiveStepSelectionV1,
   resolveActiveStepContext,
@@ -14,7 +15,7 @@ const projectId = "123e4567-e89b-42d3-a456-426614174000";
 const chatId = "123e4567-e89b-42d3-a456-426614174001";
 const timestamp = "2026-11-24T00:00:00.000Z";
 
-function state(revision = 4) {
+function state(revision = 4, goal: ProjectGoal | null = null) {
   const input: ProjectStateInput = {
     admissionsCases: [],
     capabilities: {
@@ -29,7 +30,7 @@ function state(revision = 4) {
     },
     facts: { authorizedForAI: [], conflictCount: 0, state: "available" },
     generatedAt: timestamp,
-    project: { id: projectId, revision, status: "active" },
+    project: { id: projectId, revision, status: "active", goal },
     schoolApplications: [],
     serviceEngagements: [],
     student500Applications: [],
@@ -59,6 +60,25 @@ function selectionFor(current = state()): ActiveStepSelectionV1 {
   };
 }
 
+test("a Project chat revision invalidates the old selection before the provider boundary", () => {
+  const selected = selectionFor(state(4, "student_500"));
+  const afterChatCreation = state(5, "student_500");
+  let providerCalls = 0;
+  const execute = (selection: ActiveStepSelectionV1) => {
+    resolveActiveStepContext({
+      state: afterChatCreation,
+      chatId,
+      projectId,
+      selection,
+    });
+    providerCalls += 1;
+  };
+  assert.throws(() => execute(selected), /active_step_selection_stale/u);
+  assert.equal(providerCalls, 0);
+  execute(selectionFor(afterChatCreation));
+  assert.equal(providerCalls, 1);
+});
+
 test("resolves the exact current E2 task while retaining its whole-Project identity", () => {
   const current = state();
   const result = resolveActiveStepContext({
@@ -82,18 +102,34 @@ test("rejects wrong Project, target, definition and stale source revision", () =
   const selected = selectionFor(current);
   const resolve = (selection: ActiveStepSelectionV1) =>
     resolveActiveStepContext({ state: current, chatId, projectId, selection });
-  assert.throws(() => resolve({ ...selected, projectId: chatId }));
-  assert.throws(() => resolve({ ...selected, targetId: chatId }));
+  assert.throws(
+    () => resolve({ ...selected, projectId: chatId }),
+    /active_step_selection_invalid/u
+  );
+  assert.throws(
+    () => resolve({ ...selected, targetId: chatId }),
+    /active_step_selection_invalid/u
+  );
   assert.throws(() =>
     resolve({ ...selected, definitionVersion: "old" as never })
   );
-  assert.throws(() =>
-    resolveActiveStepContext({
-      state: state(5),
-      chatId,
-      projectId,
-      selection: selected,
-    })
+  assert.throws(
+    () => resolve(selectionFor(state(5))),
+    /active_step_selection_invalid/u
+  );
+  assert.throws(
+    () => resolve({ ...selected, sourceRevisions: [] }),
+    /active_step_selection_invalid/u
+  );
+  assert.throws(
+    () =>
+      resolveActiveStepContext({
+        state: state(5),
+        chatId,
+        projectId,
+        selection: selected,
+      }),
+    /active_step_selection_stale/u
   );
 });
 
@@ -115,4 +151,22 @@ test("selection absence is not an error, while unavailable current state fails c
       selection: selectionFor(),
     })
   );
+});
+
+test("recorded intent reaches only the current validated Project step", () => {
+  const current = state(5, "student_500");
+  const resolve = (selection: ActiveStepSelectionV1 | null) =>
+    resolveActiveStepContext({ state: current, chatId, projectId, selection });
+  assert.equal(resolve(null), null);
+  assert.throws(
+    () => resolve(selectionFor(state(4))),
+    /active_step_selection_stale/u
+  );
+  assert.deepEqual(resolve(selectionFor(current))?.matter, {
+    kind: "project",
+    status: "active",
+    purposeState: "recorded",
+    goal: "student_500",
+    revision: 5,
+  });
 });

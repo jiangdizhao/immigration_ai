@@ -1,8 +1,31 @@
 "use client";
 
-import { FileLock2 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { FileLock2, FileText, FileUp } from "lucide-react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import {
+  MATTER_DOCUMENT_FORMATS,
+  MAX_JSON_DOCUMENT_BYTES,
+  MAX_MATTER_DOCUMENT_BYTES,
+  MAX_TEXT_DOCUMENT_BYTES,
+} from "@/lib/matter-documents/formats";
 import { PROJECT_DOCUMENT_IMPORT_NOTICE_VERSION } from "@/lib/project-documents/types";
+import {
+  type ProjectDocumentRow as DocumentRow,
+  formatProjectDocumentSize,
+  parseProjectDocumentExtraction,
+  parseProjectDocumentRows,
+  projectDocumentAddedLabel,
+  projectDocumentTypeLabel,
+} from "@/lib/workspace/project-documents-view";
+import type { ProjectFactsView } from "@/lib/workspace/project-facts-view";
+import {
+  documentFactsDestination,
+  type GuidanceDestination,
+  type MaterialProgress,
+} from "@/lib/workspace/project-guidance";
+import { ProjectDocumentContent } from "./project-document-content";
+import { ProjectDocumentInterpretation } from "./project-document-interpretation";
 
 type ProjectDocumentPanelCopy = {
   title: string;
@@ -33,17 +56,90 @@ type ProjectDocumentPanelCopy = {
   securityFailed: string;
 };
 
-type DocumentRow = {
-  assetId: string;
-  versionId: string;
-  versionNumber: number;
-  lifecycle: "active" | "withdrawn" | "deletion_pending" | "deleted";
-  originKind: "direct_upload" | "explicit_chat_import";
-  canonicalMime: string;
-  byteSize: number;
-  storageStatus: "pending" | "stored" | "failed" | "cleanup_pending";
-  securityStatus: "pending" | "clean" | "rejected" | "failed";
-};
+type ExtractionReceipt = NonNullable<
+  ReturnType<typeof parseProjectDocumentExtraction>
+>;
+type ProcessingError = { versionId: string; action: "scan" | "extract" };
+
+const extractionLabels = {
+  not_started: ["Extraction not started", "尚未提取"],
+  in_progress: ["Extracting information…", "正在提取信息…"],
+  complete: ["Extraction complete", "提取完成"],
+  partial: ["Partial extraction", "部分内容已提取"],
+  unsupported: [
+    "This format does not support text extraction",
+    "此文件格式不支持文字提取",
+  ],
+  failed: ["Extraction failed", "提取失败"],
+} as const;
+
+const LOCAL_UPLOAD_FORMATS = MATTER_DOCUMENT_FORMATS.filter(({ id }) =>
+  ["pdf", "docx", "jpeg", "png"].includes(id)
+);
+
+function uploadFileIssue(
+  file: File,
+  extensions: readonly string[],
+  zh: boolean
+) {
+  if (file.size === 0) {
+    return zh
+      ? "文件为空，请选择其他文件。"
+      : "The file is empty. Select another file.";
+  }
+  const name = file.name.trim().toLowerCase();
+  const dot = name.lastIndexOf(".");
+  const extension = dot > 0 ? name.slice(dot) : "";
+  if (!extensions.includes(extension)) {
+    return zh
+      ? "不支持此格式，请选择所列格式的文件。"
+      : "Select a file in one of the supported formats.";
+  }
+  let maxBytes = MAX_MATTER_DOCUMENT_BYTES;
+  if (extension === ".json") {
+    maxBytes = MAX_JSON_DOCUMENT_BYTES;
+  } else if ([".txt", ".md", ".csv"].includes(extension)) {
+    maxBytes = MAX_TEXT_DOCUMENT_BYTES;
+  }
+  if (file.size > maxBytes) {
+    const limit = formatProjectDocumentSize(maxBytes, zh ? "zh-CN" : "en");
+    return zh
+      ? `文件过大，请选择不超过 ${limit} 的文件。`
+      : `Select a file no larger than ${limit}.`;
+  }
+  return null;
+}
+
+function filePreparationPhase(
+  row: DocumentRow,
+  status: NonNullable<DocumentRow["processing"]>["status"] | undefined,
+  hasReview: boolean
+): MaterialProgress["phase"] {
+  if (
+    row.lifecycle !== "active" ||
+    row.storageStatus !== "stored" ||
+    (row.processingAvailable === false &&
+      (row.securityStatus === "clean" || row.securityStatus === "pending"))
+  ) {
+    return "permission";
+  }
+  if (row.securityStatus !== "clean") {
+    return row.securityStatus;
+  }
+  if (status === "complete" || status === "partial") {
+    return hasReview ? "review" : status;
+  }
+  switch (status) {
+    case "in_progress":
+      return "extracting";
+    case "unsupported":
+      return status;
+    case "failed":
+      return "extraction_failed";
+    default:
+      return "clean";
+  }
+}
 
 export function createProjectDocumentRequestGeneration() {
   let generation = 0;
@@ -61,12 +157,24 @@ export function createProjectDocumentRequestGeneration() {
   };
 }
 
-export function ProjectDocumentsPanel(props: {
+type DocumentsPanelProps = {
   copy: ProjectDocumentPanelCopy;
   projectId: string;
   projectRevision: number;
   enabled?: boolean;
-}) {
+  local?: boolean;
+  locale?: string;
+  factsAvailable?: boolean;
+  documentFacts?: ProjectFactsView | null;
+  factLabels?: Readonly<Record<string, string>>;
+  onFactsRefresh?: () => void;
+  onNavigate?: (destination: GuidanceDestination) => void;
+  returnToOrigin?: GuidanceDestination;
+  onMaterialProgress?: (progress: MaterialProgress | null) => void;
+  onChanged?: () => void;
+};
+
+export function ProjectDocumentsPanel(props: DocumentsPanelProps) {
   const enabled = props.enabled ?? false;
   const key = `${props.projectId}:${enabled ? "enabled" : "disabled"}`;
   return (
@@ -79,22 +187,157 @@ function ProjectDocumentsPanelInstance({
   projectId,
   projectRevision,
   enabled = false,
-}: {
-  copy: ProjectDocumentPanelCopy;
-  projectId: string;
-  projectRevision: number;
-  enabled?: boolean;
-}) {
+  local = false,
+  locale = "en",
+  factsAvailable = false,
+  documentFacts = null,
+  factLabels = {},
+  onFactsRefresh,
+  onNavigate,
+  returnToOrigin,
+  onMaterialProgress,
+  onChanged,
+}: DocumentsPanelProps) {
+  const zh = locale.startsWith("zh");
+  const [progress, setProgress] = useState<MaterialProgress | null>(null);
+  const [localConsent, setLocalConsent] = useState(false);
+  const uploadOperation = useRef<string | null>(null);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const [documents, setDocuments] = useState<DocumentRow[]>([]);
+  const [openRunId, setOpenRunId] = useState<string | null>(null);
+  const [viewedRunIds, setViewedRunIds] = useState<ReadonlySet<string>>(
+    new Set()
+  );
+  const recordViewedContent = useCallback((runId: string) => {
+    setViewedRunIds((current) =>
+      current.has(runId) ? current : new Set([...current, runId])
+    );
+  }, []);
+  const [receipts, setReceipts] = useState<Record<string, ExtractionReceipt>>(
+    {}
+  );
+  const [processingError, setProcessingError] =
+    useState<ProcessingError | null>(null);
   const [revision, setRevision] = useState(projectRevision);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const [file, setFile] = useState<File | null>(null);
+  const [uploadRejected, setUploadRejected] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const selectButton = useRef<HTMLButtonElement>(null);
+  const fileHelpId = useId();
+  const uploadStatusId = useId();
   const [sourceChatId, setSourceChatId] = useState("");
   const [sourceDocumentId, setSourceDocumentId] = useState("");
   const [consentAccepted, setConsentAccepted] = useState(false);
   const requestGeneration = useRef(createProjectDocumentRequestGeneration());
+
+  const selected = progress?.versionId
+    ? documents.find(
+        (row) =>
+          row.assetId === progress.assetId &&
+          row.versionId === progress.versionId
+      )
+    : documents.length === 1
+      ? documents[0]
+      : undefined;
+  const selectionReceipt =
+    selected?.processingAvailable === true
+      ? receipts[selected.versionId]
+      : undefined;
+  const selectedResult = selectionReceipt?.evidence ?? selected?.processing;
+  const selectedStatus = selectedResult?.status;
+  const selectedHasReview =
+    factsAvailable &&
+    !!selected &&
+    !!documentFacts?.actionableCandidates.some(
+      (row) => row.sourceDocumentVersionId === selected.versionId
+    );
+  const phase =
+    progress?.phase === "uploading" ||
+    (busy &&
+      (progress?.phase === "scanning" || progress?.phase === "extracting"))
+      ? progress.phase
+      : selected
+        ? filePreparationPhase(selected, selectedStatus, selectedHasReview)
+        : progress?.versionId && !loading
+          ? "permission"
+          : documents.length > 1
+            ? "choose"
+            : null;
+  const selectedAsset = selected?.assetId ?? progress?.assetId;
+  const selectedVersion = selected?.versionId ?? progress?.versionId;
+  const inspectContent =
+    selected?.processingAvailable === true &&
+    !busy &&
+    !!selectedResult?.runId &&
+    (selectedStatus === "complete" || selectedStatus === "partial") &&
+    selectedResult.candidateCount > 0 &&
+    !viewedRunIds.has(selectedResult.runId);
+  useEffect(() => {
+    onMaterialProgress?.(
+      phase
+        ? {
+            phase,
+            assetId: selectedAsset,
+            versionId: selectedVersion,
+            inspectContent,
+          }
+        : null
+    );
+  }, [
+    inspectContent,
+    onMaterialProgress,
+    phase,
+    selectedAsset,
+    selectedVersion,
+  ]);
+
+  const extensions = (
+    local ? LOCAL_UPLOAD_FORMATS : MATTER_DOCUMENT_FORMATS
+  ).flatMap(({ extensions: supported }) => supported);
+  const formatList = extensions
+    .map((extension) => extension.slice(1).toUpperCase())
+    .join(", ");
+  const maxUploadSize = formatProjectDocumentSize(
+    MAX_MATTER_DOCUMENT_BYTES,
+    locale
+  );
+  const validationIssue = file && uploadFileIssue(file, extensions, zh);
+  const chooseFile = zh ? "选择文件" : "Select file";
+  let uploadStatus = validationIssue ?? "";
+  if (busy) {
+    uploadStatus = zh
+      ? "正在处理，请稍候。"
+      : "An operation is in progress. Please wait.";
+  } else if (!file) {
+    uploadStatus = zh ? "请先选择文件。" : "Select a file to continue.";
+  } else if (uploadRejected) {
+    uploadStatus = zh
+      ? "文件未通过上传检查，请重新选择。"
+      : "The file did not pass upload validation. Select a file again.";
+  } else if (!validationIssue && local && !localConsent) {
+    uploadStatus = zh
+      ? "请先勾选同意选项。"
+      : "Confirm your consent to enable upload.";
+  }
+
+  function selectFile(nextFile: File | null) {
+    uploadOperation.current = null;
+    setFile(nextFile);
+    setUploadRejected(false);
+    if (local) {
+      setLocalConsent(false);
+      setProgress(null);
+    }
+  }
 
   const endpoint = `/api/projects/${encodeURIComponent(projectId)}/documents`;
   const refresh = useCallback(async () => {
@@ -102,7 +345,6 @@ function ProjectDocumentsPanelInstance({
       return;
     }
     const requestId = requestGeneration.current.begin();
-    setDocuments([]);
     setLoading(true);
     setError(false);
     try {
@@ -110,13 +352,27 @@ function ProjectDocumentsPanelInstance({
       if (!response.ok) {
         throw new Error("request_failed");
       }
-      const body = (await response.json()) as { documents?: DocumentRow[] };
+      const rows = parseProjectDocumentRows(await response.json(), "documents");
+      if (!Array.isArray(rows)) {
+        throw new Error("invalid_documents");
+      }
       if (requestGeneration.current.isCurrent(requestId)) {
-        setDocuments(Array.isArray(body.documents) ? body.documents : []);
+        setDocuments(rows);
+        setReceipts((current) =>
+          Object.fromEntries(
+            rows.flatMap((row) => {
+              const receipt = current[row.versionId];
+              return receipt && row.processing?.runId === receipt.evidence.runId
+                ? [[row.versionId, receipt] as const]
+                : [];
+            })
+          )
+        );
       }
     } catch {
       if (requestGeneration.current.isCurrent(requestId)) {
         setDocuments([]);
+        setReceipts({});
         setError(true);
       }
     } finally {
@@ -127,44 +383,207 @@ function ProjectDocumentsPanelInstance({
   }, [enabled, endpoint]);
 
   useEffect(() => {
-    setRevision(projectRevision);
+    setRevision((current) => Math.max(current, projectRevision));
     refresh().catch(() => setError(true));
     return () => requestGeneration.current.invalidate();
   }, [projectRevision, refresh]);
 
   async function uploadDocument(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!file || !enabled || busy) {
+    if (!file || !enabled || uploadStatus) {
       return;
     }
     setBusy(true);
     setError(false);
+    const operationId = uploadOperation.current ?? crypto.randomUUID();
+    uploadOperation.current = operationId;
+    if (local) {
+      setProgress({ phase: "uploading" });
+    }
     try {
       const response = await fetch(endpoint, {
         method: "POST",
         headers: {
           "content-type": file.type || "application/octet-stream",
-          "x-operation-id": crypto.randomUUID(),
+          "x-operation-id": operationId,
+          ...(local
+            ? { "x-project-document-local-consent": "local-synthetic-files-v1" }
+            : {}),
           "x-expected-project-revision": String(revision),
           "x-original-filename": encodeURIComponent(file.name),
         },
         body: file,
       });
       if (!response.ok) {
+        if ([400, 413, 415].includes(response.status)) {
+          if (mounted.current) {
+            setUploadRejected(true);
+            if (local) {
+              setProgress(null);
+              onChanged?.();
+            }
+          }
+          return;
+        }
         throw new Error("upload_failed");
       }
       const body = (await response.json()) as {
-        document?: { projectRevision?: number };
+        document?: {
+          projectRevision?: number;
+          assetId?: string;
+          versionId?: string;
+          securityStatus?: DocumentRow["securityStatus"];
+          storageStatus?: DocumentRow["storageStatus"];
+        };
       };
-      if (typeof body.document?.projectRevision === "number") {
-        setRevision(body.document.projectRevision);
+      const receipt = body.document;
+      if (!mounted.current) {
+        return;
       }
+      if (local) {
+        if (
+          typeof receipt?.assetId !== "string" ||
+          typeof receipt.versionId !== "string" ||
+          receipt.storageStatus !== "stored" ||
+          !receipt.securityStatus
+        ) {
+          throw new Error("upload_unverified");
+        }
+        setProgress({
+          phase: receipt.securityStatus,
+          assetId: receipt.assetId,
+          versionId: receipt.versionId,
+        });
+      }
+      if (typeof receipt?.projectRevision === "number") {
+        setRevision(receipt.projectRevision);
+      }
+      uploadOperation.current = null;
       setFile(null);
+      setLocalConsent(false);
       await refresh();
+      if (mounted.current) {
+        onChanged?.();
+      }
     } catch {
       setError(true);
+      if (local) {
+        setProgress(null);
+        onChanged?.();
+      }
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function processDocument(
+    document: DocumentRow,
+    action: "scan" | "extract"
+  ) {
+    if (!local || busy || document.processingAvailable !== true) {
+      return;
+    }
+    const identity = {
+      assetId: document.assetId,
+      versionId: document.versionId,
+    };
+    setBusy(true);
+    setError(false);
+    setProcessingError(null);
+    setProgress({
+      ...identity,
+      phase: action === "scan" ? "scanning" : "extracting",
+    });
+    try {
+      let expectedProjectRevision = revision;
+      if (action === "extract") {
+        const response = await fetch(
+          `/api/projects/${encodeURIComponent(projectId)}`,
+          { cache: "no-store" }
+        );
+        const latest = response.ok ? (await response.json()).project : null;
+        if (
+          !latest ||
+          latest.id !== projectId ||
+          !Number.isSafeInteger(latest.revision) ||
+          !mounted.current
+        ) {
+          throw new Error("processing_unavailable");
+        }
+        expectedProjectRevision = latest.revision;
+        setRevision(latest.revision);
+      }
+      const response = await fetch(
+        `${endpoint}/${encodeURIComponent(document.assetId)}/evidence`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            ...{ versionId: document.versionId },
+            action,
+            expectedProjectRevision,
+            operationId: crypto.randomUUID(),
+          }),
+        }
+      );
+      if (!response.ok) {
+        throw new Error("processing_unavailable");
+      }
+      const body = await response.json();
+      if (!mounted.current) {
+        return;
+      }
+      if (action === "scan") {
+        const scan = body.scan;
+        if (
+          !scan ||
+          !["pending", "clean", "rejected", "failed"].includes(
+            scan.securityStatus
+          ) ||
+          typeof scan.projectRevision !== "number"
+        ) {
+          throw new Error("scan_unverified");
+        }
+        setRevision(scan.projectRevision);
+        setDocuments((rows) =>
+          rows.map((row) =>
+            row.versionId === document.versionId &&
+            row.assetId === document.assetId
+              ? { ...row, securityStatus: scan.securityStatus }
+              : row
+          )
+        );
+        setProgress({ ...identity, phase: scan.securityStatus });
+      } else {
+        const result = parseProjectDocumentExtraction(body);
+        if (!result) {
+          throw new Error("extraction_unverified");
+        }
+        setReceipts((current) => ({
+          ...current,
+          [document.versionId]: result,
+        }));
+        setProgress({
+          ...identity,
+          phase:
+            result.evidence.status === "failed"
+              ? "extraction_failed"
+              : "complete",
+        });
+        onFactsRefresh?.();
+      }
+      await refresh();
+    } catch {
+      if (mounted.current) {
+        setProcessingError({ versionId: document.versionId, action });
+        setProgress({ ...identity, phase: document.securityStatus });
+        await refresh();
+      }
+    } finally {
+      if (mounted.current) {
+        setBusy(false);
+        onChanged?.();
+      }
     }
   }
 
@@ -252,11 +671,22 @@ function ProjectDocumentsPanelInstance({
         throw new Error("withdraw_failed");
       }
       const body = (await response.json()) as {
-        document?: { projectRevision?: number };
+        document?: {
+          assetId?: string;
+          lifecycle?: string;
+          projectRevision?: number;
+        };
       };
-      if (typeof body.document?.projectRevision === "number") {
-        setRevision(body.document.projectRevision);
+      if (
+        body.document?.assetId !== assetId ||
+        body.document.lifecycle !== "withdrawn" ||
+        typeof body.document.projectRevision !== "number"
+      ) {
+        throw new Error("withdraw_unverified");
       }
+      setRevision(body.document.projectRevision);
+      onChanged?.();
+      onFactsRefresh?.();
       await refresh();
     } catch {
       setError(true);
@@ -270,7 +700,7 @@ function ProjectDocumentsPanelInstance({
       case "pending":
         return copy.storagePending;
       case "stored":
-        return copy.storageStored;
+        return zh ? "已私密保存" : "Stored privately";
       case "cleanup_pending":
         return copy.cleanupPending;
       case "failed":
@@ -283,9 +713,9 @@ function ProjectDocumentsPanelInstance({
   function securityLabel(document: DocumentRow) {
     switch (document.securityStatus) {
       case "pending":
-        return copy.securityPending;
+        return zh ? "等待安全检查" : "Waiting for safety check";
       case "clean":
-        return copy.clean;
+        return zh ? "已通过安全检查" : "Passed safety check";
       case "rejected":
         return copy.rejected;
       case "failed":
@@ -312,7 +742,11 @@ function ProjectDocumentsPanelInstance({
       {enabled ? (
         <div className="space-y-3">
           <p className="text-[11px] leading-4 text-amber-800">
-            {copy.scannerGate}
+            {local
+              ? zh
+                ? "仅供本地模拟文件测试。请勿上传真实个人资料。"
+                : "Use synthetic test files only."
+              : copy.scannerGate}
           </p>
           {loading ? (
             <p className="text-xs text-slate-500">{copy.loading}</p>
@@ -325,118 +759,559 @@ function ProjectDocumentsPanelInstance({
           {!loading && !error && documents.length === 0 ? (
             <p className="text-xs text-slate-500">{copy.empty}</p>
           ) : null}
-          <ul className="space-y-2">
-            {documents.map((document) => (
-              <li
-                className="rounded-lg border border-slate-100 p-2"
-                key={document.versionId}
-              >
-                <p className="break-all font-mono text-[10px] text-slate-500">
-                  {document.assetId}
-                </p>
-                <p className="text-xs text-slate-700">
-                  {document.canonicalMime} · {document.byteSize} bytes
-                </p>
-                <p className="text-[11px] text-slate-600">
-                  {storageLabel(document)}
-                </p>
-                <p className="text-[11px] text-slate-600">
-                  {securityLabel(document)}
-                </p>
-                <div className="mt-2 flex flex-wrap gap-2">
-                  {document.lifecycle === "active" &&
-                  document.storageStatus === "stored" &&
-                  document.securityStatus === "clean" ? (
-                    <a
-                      className="text-xs font-semibold text-blue-800 underline"
-                      href={`${endpoint}/${encodeURIComponent(document.assetId)}/download?versionId=${encodeURIComponent(document.versionId)}`}
-                    >
-                      {copy.download}
-                    </a>
+          {documents.length > 0 ? (
+            <p className="text-xs text-slate-600">
+              {zh
+                ? "系统未保留原始文件名。可按类型、大小和添加时间识别文件。"
+                : "Original filenames are unavailable. Use the file type, size and date added to identify your files."}
+            </p>
+          ) : null}
+          <ul className="space-y-3" data-testid="project-document-card-list">
+            {documents.map((document) => {
+              const eligible =
+                document.lifecycle === "active" &&
+                document.processingAvailable === true;
+              const safe = eligible && document.securityStatus === "clean";
+              const isCurrent = selectedVersion === document.versionId;
+              const receipt = safe ? receipts[document.versionId] : undefined;
+              const result = safe
+                ? (receipt?.evidence ?? document.processing)
+                : undefined;
+              const extracting =
+                isCurrent && busy && progress?.phase === "extracting";
+              const scanning =
+                isCurrent && busy && progress?.phase === "scanning";
+              const status = extracting ? "in_progress" : result?.status;
+              const finished = status === "complete" || status === "partial";
+              const readableRun =
+                finished && result && result.candidateCount > 0
+                  ? result.runId
+                  : null;
+              const contentOpen = !!readableRun && openRunId === readableRun;
+              const candidates =
+                safe && finished
+                  ? documentFacts?.actionableCandidates.filter(
+                      (row) =>
+                        row.sourceDocumentVersionId === document.versionId
+                    )
+                  : undefined;
+              const recognized =
+                documentFacts &&
+                [
+                  ...documentFacts.candidates,
+                  ...documentFacts.authorizedForAI,
+                ].some(
+                  (row) => row.sourceDocumentVersionId === document.versionId
+                );
+              const proposal = finished ? receipt?.proposedFacts : undefined;
+              const reviewCount = candidates?.length ?? 0;
+              const review = factsAvailable && reviewCount > 0;
+              const mayContinue = safe && status !== "in_progress";
+              const errorForFile =
+                processingError?.versionId === document.versionId
+                  ? processingError.action
+                  : null;
+              const identity = {
+                assetId: document.assetId,
+                versionId: document.versionId,
+              };
+              return (
+                <li
+                  className="space-y-3 rounded-lg border border-slate-200 p-3"
+                  data-testid={`project-document-card-${document.versionId}`}
+                  key={document.versionId}
+                >
+                  <p className="text-sm font-semibold">
+                    {document.displayName ??
+                      projectDocumentTypeLabel(document.canonicalMime, locale)}
+                  </p>
+                  <p className="text-xs text-slate-700">
+                    {formatProjectDocumentSize(document.byteSize, locale)} ·{" "}
+                    {zh
+                      ? `版本 ${document.versionNumber}`
+                      : `Version ${document.versionNumber}`}
+                    {document.createdAt
+                      ? ` · ${projectDocumentAddedLabel(document.createdAt, locale)}`
+                      : null}
+                  </p>
+                  <dl className="grid gap-2 rounded-md bg-slate-50 p-3 text-sm sm:grid-cols-3">
+                    <div>
+                      <dt className="font-semibold">
+                        {zh ? "文件保存" : "Storage"}
+                      </dt>
+                      <dd>
+                        {document.lifecycle !== "active"
+                          ? zh
+                            ? "已撤回或不可用"
+                            : "Withdrawn or unavailable"
+                          : storageLabel(document)}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="font-semibold">
+                        {zh ? "安全检查" : "Safety check"}
+                      </dt>
+                      <dd>
+                        {scanning
+                          ? zh
+                            ? "正在检查…"
+                            : "Checking…"
+                          : local &&
+                              document.securityStatus === "clean" &&
+                              !safe
+                            ? zh
+                              ? "当前结果不可用"
+                              : "Current result unavailable"
+                            : securityLabel(document)}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="font-semibold">
+                        {zh ? "信息提取" : "Extraction"}
+                      </dt>
+                      <dd>
+                        {status
+                          ? extractionLabels[status][zh ? 1 : 0]
+                          : safe
+                            ? extractionLabels.not_started[zh ? 1 : 0]
+                            : zh
+                              ? "暂不可提取"
+                              : "Not available yet"}
+                      </dd>
+                    </div>
+                  </dl>
+                  <div
+                    aria-live="polite"
+                    className="space-y-2 text-sm text-slate-700"
+                  >
+                    {errorForFile && eligible ? (
+                      <p className="text-red-700">
+                        {errorForFile === "extract"
+                          ? zh
+                            ? "未能确认本次提取结果。请查看当前状态，必要时重试。"
+                            : "The extraction result could not be confirmed. Check the current status before trying again."
+                          : zh
+                            ? "未能确认本次安全检查结果。"
+                            : "The safety-check result could not be confirmed."}
+                      </p>
+                    ) : null}
+                    {finished && result ? (
+                      <p>
+                        {result.candidateCount === 0
+                          ? zh
+                            ? "未找到可读取的文字。"
+                            : "No readable text was found."
+                          : zh
+                            ? `从原文件提取了 ${result.candidateCount} 段可供核对的内容。`
+                            : `${result.candidateCount} text ${result.candidateCount === 1 ? "section was" : "sections were"} extracted from the original file.`}
+                        {status === "partial"
+                          ? zh
+                            ? " 请核对原文件以检查缺失内容。"
+                            : " Check the original for missing information."
+                          : null}
+                      </p>
+                    ) : null}
+                    {proposal && !proposal.skipped ? (
+                      <p>
+                        {proposal.recognition === "no_supported_fields"
+                          ? zh
+                            ? "未识别出支持的结构化字段。您仍可查看提取的原文。"
+                            : "No supported structured fields were recognized. You can still read the extracted text."
+                          : proposal.recognition === "already_recorded"
+                            ? zh
+                              ? "识别出的信息已记录在项目中。"
+                              : "The recognized information is already recorded in the Project."
+                            : zh
+                              ? `本次保存了 ${proposal.proposedCount} 条待确认信息。`
+                              : `This extraction saved ${proposal.proposedCount} ${proposal.proposedCount === 1 ? "item" : "items"} for review.`}
+                        {proposal.failedCount > 0
+                          ? zh
+                            ? ` 有 ${proposal.failedCount} 条信息未能保存。`
+                            : ` ${proposal.failedCount} ${proposal.failedCount === 1 ? "item could" : "items could"} not be saved.`
+                          : null}
+                      </p>
+                    ) : finished && receipt ? (
+                      <p>
+                        {proposal?.skipped
+                          ? zh
+                            ? "本次未生成待确认信息。"
+                            : "The step that prepares information for review was skipped."
+                          : zh
+                            ? "本次未能确认结构化信息是否保存。"
+                            : "Saving structured information could not be confirmed for this extraction."}
+                      </p>
+                    ) : null}
+                    {review ? (
+                      <div className="rounded-md border border-blue-200 bg-blue-50 p-3">
+                        <p className="font-semibold text-blue-950">
+                          {zh
+                            ? `${reviewCount} 条信息待确认`
+                            : `${reviewCount} ${reviewCount === 1 ? "item awaits" : "items await"} your review`}
+                        </p>
+                        {candidates?.length ? (
+                          <dl className="mt-2 space-y-1">
+                            {candidates.slice(0, 3).map((row) => (
+                              <div
+                                className="flex flex-wrap gap-x-2"
+                                key={row.assertionId}
+                              >
+                                <dt className="font-medium">
+                                  {factLabels[row.key] ??
+                                    (zh ? "提取的信息" : "Extracted detail")}
+                                </dt>
+                                <dd className="min-w-0 break-words">
+                                  {row.value}
+                                </dd>
+                              </div>
+                            ))}
+                          </dl>
+                        ) : null}
+                        {onNavigate ? (
+                          <Button
+                            className="mt-3 bg-blue-900 text-white hover:bg-blue-800"
+                            disabled={busy || loading}
+                            onClick={() => {
+                              setProgress({ ...identity, phase: "review" });
+                              onNavigate(
+                                documentFactsDestination(document.versionId)
+                              );
+                            }}
+                            type="button"
+                          >
+                            <FileText aria-hidden="true" />
+                            {zh
+                              ? "查看并确认提取的信息"
+                              : "Review extracted information"}
+                          </Button>
+                        ) : null}
+                      </div>
+                    ) : finished &&
+                      (documentFacts || result?.candidateCount === 0) ? (
+                      <p>
+                        {recognized
+                          ? zh
+                            ? "此文件目前没有待确认的信息。"
+                            : "This file has no information awaiting review."
+                          : zh
+                            ? "此文件暂无可供确认的结构化信息。"
+                            : "No structured information is available to review for this file."}
+                      </p>
+                    ) : null}
+                    {mayContinue &&
+                    (finished ||
+                      status === "unsupported" ||
+                      status === "failed") ? (
+                      <p>
+                        {zh
+                          ? "如果申请支持，您仍可添加原文件作为支持材料。"
+                          : "You can still attach the original file where your application supports it."}
+                      </p>
+                    ) : null}
+                  </div>
+                  {local &&
+                  document.processingAvailable === false &&
+                  (document.securityStatus === "pending" ||
+                    document.securityStatus === "clean") ? (
+                    <p className="text-sm text-amber-900">
+                      {zh
+                        ? "此版本暂无处理权限或可用的安全检查结果。"
+                        : "Processing permission or a current safety result is unavailable for this version."}
+                    </p>
                   ) : null}
-                  {document.lifecycle === "active" ? (
-                    <button
-                      className="text-xs font-semibold text-red-700 underline disabled:opacity-50"
-                      disabled={busy}
-                      onClick={() => {
-                        withdrawDocument(document.assetId);
-                      }}
-                      type="button"
-                    >
-                      {copy.withdraw}
-                    </button>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {readableRun ? (
+                      <Button
+                        aria-expanded={contentOpen}
+                        className="border-blue-700 text-blue-900"
+                        data-testid={`project-document-view-content-${document.versionId}`}
+                        disabled={loading || busy}
+                        onClick={() => {
+                          setProgress({ ...identity, phase: "complete" });
+                          setOpenRunId(contentOpen ? null : readableRun);
+                        }}
+                        type="button"
+                        variant="outline"
+                      >
+                        <FileText aria-hidden="true" />
+                        {contentOpen
+                          ? zh
+                            ? "收起提取内容"
+                            : "Hide extracted content"
+                          : zh
+                            ? "查看提取内容"
+                            : "View extracted content"}
+                      </Button>
+                    ) : null}
+                    {!local &&
+                    document.lifecycle === "active" &&
+                    document.storageStatus === "stored" &&
+                    document.securityStatus === "clean" ? (
+                      <a
+                        className="text-xs font-semibold text-blue-800 underline"
+                        href={`${endpoint}/${encodeURIComponent(document.assetId)}/download?versionId=${encodeURIComponent(document.versionId)}`}
+                      >
+                        {copy.download}
+                      </a>
+                    ) : null}
+                    {local &&
+                    document.lifecycle === "active" &&
+                    document.processingAvailable === true ? (
+                      <>
+                        {document.securityStatus === "pending" ? (
+                          <button
+                            className="rounded-md bg-blue-900 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50"
+                            data-testid={`project-document-scan-${document.versionId}`}
+                            disabled={busy}
+                            onClick={() =>
+                              processDocument(document, "scan").catch(
+                                () => undefined
+                              )
+                            }
+                            type="button"
+                          >
+                            {zh ? "检查文件安全" : "Check file safety"}
+                          </button>
+                        ) : null}
+                        {document.securityStatus === "clean" &&
+                        (!status || status === "not_started") ? (
+                          <button
+                            className="rounded-md bg-blue-900 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50"
+                            data-testid={`project-document-extract-${document.versionId}`}
+                            disabled={busy}
+                            onClick={() =>
+                              processDocument(document, "extract").catch(
+                                () => undefined
+                              )
+                            }
+                            type="button"
+                          >
+                            {zh ? "提取资料" : "Extract information"}
+                          </button>
+                        ) : null}
+                        {document.securityStatus === "clean" ||
+                        document.securityStatus === "pending" ? (
+                          <button
+                            aria-pressed={isCurrent}
+                            className="rounded-md border px-3 py-2 text-sm"
+                            disabled={busy}
+                            onClick={() =>
+                              setProgress({
+                                ...identity,
+                                phase: document.securityStatus,
+                              })
+                            }
+                            type="button"
+                          >
+                            {zh ? "选择此文件" : "Select this file"}
+                          </button>
+                        ) : null}
+                      </>
+                    ) : null}
+                    {returnToOrigin && onNavigate && mayContinue ? (
+                      <Button
+                        disabled={busy || loading}
+                        onClick={() =>
+                          onNavigate({
+                            ...returnToOrigin,
+                            materialReturn: true,
+                            materialDocument: identity,
+                          })
+                        }
+                        type="button"
+                        variant="outline"
+                      >
+                        {zh
+                          ? "返回申请材料"
+                          : "Return to application materials"}
+                      </Button>
+                    ) : null}
+                    {document.lifecycle === "active" ? (
+                      <button
+                        className="text-xs font-semibold text-red-700 underline disabled:opacity-50"
+                        disabled={busy}
+                        onClick={() => {
+                          withdrawDocument(document.assetId);
+                        }}
+                        type="button"
+                      >
+                        {copy.withdraw}
+                      </button>
+                    ) : null}
+                  </div>
+                  {contentOpen && readableRun ? (
+                    <ProjectDocumentContent
+                      endpoint={`${endpoint}/${encodeURIComponent(document.assetId)}/evidence`}
+                      key={`${document.versionId}:${readableRun}:${projectRevision}`}
+                      locale={locale}
+                      onViewed={recordViewedContent}
+                      runId={readableRun}
+                      versionId={document.versionId}
+                    />
                   ) : null}
-                </div>
-              </li>
-            ))}
+                  {readableRun ? (
+                    <ProjectDocumentInterpretation
+                      endpoint={`${endpoint}/${encodeURIComponent(document.assetId)}/interpretation`}
+                      key={`${document.versionId}:${readableRun}`}
+                      locale={locale}
+                      onOpenText={() => setOpenRunId(readableRun)}
+                      runId={readableRun}
+                      versionId={document.versionId}
+                    />
+                  ) : null}
+                </li>
+              );
+            })}
           </ul>
           <form
-            className="space-y-2 border-t border-slate-100 pt-3"
+            className="space-y-3 border-t border-slate-100 pt-3"
             onSubmit={(event) => {
               uploadDocument(event);
             }}
           >
-            <label className="block text-xs font-medium text-slate-700">
-              {copy.upload}
-              <input
-                className="mt-1 block w-full text-xs"
-                disabled={busy}
-                onChange={(event) => setFile(event.target.files?.[0] ?? null)}
-                type="file"
-              />
-            </label>
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  aria-describedby={fileHelpId}
+                  className="border-blue-600 bg-blue-50 font-semibold text-blue-900 hover:bg-blue-100 hover:text-blue-950"
+                  data-testid="project-document-upload"
+                  disabled={busy}
+                  onClick={() => fileInput.current?.click()}
+                  ref={selectButton}
+                  type="button"
+                  variant="outline"
+                >
+                  <FileUp aria-hidden="true" />
+                  {file ? (zh ? "更换文件" : "Replace file") : chooseFile}
+                </Button>
+                {file ? (
+                  <Button
+                    disabled={busy}
+                    onClick={() => {
+                      selectFile(null);
+                      selectButton.current?.focus();
+                    }}
+                    type="button"
+                    variant="ghost"
+                  >
+                    {zh ? "移除文件" : "Remove file"}
+                  </Button>
+                ) : null}
+                <input
+                  accept={extensions.join(",")}
+                  disabled={busy}
+                  hidden
+                  onChange={(event) => {
+                    const input = event.currentTarget;
+                    const nextFile = input.files?.[0];
+                    if (nextFile) {
+                      selectFile(nextFile);
+                    }
+                    input.value = "";
+                  }}
+                  ref={fileInput}
+                  type="file"
+                />
+              </div>
+              <p className="text-sm text-slate-600" id={fileHelpId}>
+                {zh
+                  ? `支持 ${formatList}。每个文件最大 ${maxUploadSize}。`
+                  : `Supported formats: ${formatList}. Up to ${maxUploadSize} per file.`}
+                {local
+                  ? null
+                  : zh
+                    ? ` TXT、MD、CSV 最大 ${formatProjectDocumentSize(MAX_TEXT_DOCUMENT_BYTES, locale)}，JSON 最大 ${formatProjectDocumentSize(MAX_JSON_DOCUMENT_BYTES, locale)}。`
+                    : ` TXT, MD and CSV are limited to ${formatProjectDocumentSize(MAX_TEXT_DOCUMENT_BYTES, locale)}. JSON is limited to ${formatProjectDocumentSize(MAX_JSON_DOCUMENT_BYTES, locale)}.`}
+              </p>
+              <div aria-live="polite">
+                {file ? (
+                  <p className="flex flex-wrap gap-x-2 rounded-md bg-slate-50 px-3 py-2 text-sm text-slate-800">
+                    <span className="break-all font-medium">{file.name}</span>
+                    <span className="shrink-0 text-slate-600">
+                      {formatProjectDocumentSize(file.size, locale)}
+                    </span>
+                  </p>
+                ) : null}
+              </div>
+            </div>
+            {local ? (
+              <label className="flex items-start gap-2 text-sm text-slate-700">
+                <input
+                  checked={localConsent}
+                  disabled={busy}
+                  onChange={(event) => setLocalConsent(event.target.checked)}
+                  type="checkbox"
+                />
+                {zh
+                  ? "此文件仅供本地模拟测试。我允许在此项目中私密保存并提取资料，用于申请准备。"
+                  : "This file is for local synthetic testing. I allow private storage and extraction for preparation in this Project."}
+              </label>
+            ) : null}
             <button
+              aria-describedby={uploadStatus ? uploadStatusId : undefined}
               className="rounded-lg bg-[#001736] px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
-              disabled={busy || !file}
+              disabled={Boolean(uploadStatus)}
               type="submit"
             >
-              {busy ? copy.uploading : copy.upload}
+              {copy.upload}
             </button>
-          </form>
-          <form
-            className="space-y-2 border-t border-slate-100 pt-3"
-            onSubmit={(event) => {
-              importDocument(event);
-            }}
-          >
-            <p className="text-xs font-medium text-slate-700">
-              {copy.importing}
-            </p>
-            <input
-              aria-label={copy.sourceChatId}
-              className="w-full rounded border border-slate-200 px-2 py-1 text-xs"
-              disabled={busy}
-              onChange={(event) => setSourceChatId(event.target.value)}
-              placeholder={copy.sourceChatId}
-              value={sourceChatId}
-            />
-            <input
-              aria-label={copy.sourceDocumentId}
-              className="w-full rounded border border-slate-200 px-2 py-1 text-xs"
-              disabled={busy}
-              onChange={(event) => setSourceDocumentId(event.target.value)}
-              placeholder={copy.sourceDocumentId}
-              value={sourceDocumentId}
-            />
-            <label className="flex items-start gap-2 text-[11px] leading-4 text-slate-600">
-              <input
-                checked={consentAccepted}
-                disabled={busy}
-                onChange={(event) => setConsentAccepted(event.target.checked)}
-                type="checkbox"
-              />
-              <span>{copy.consent}</span>
-            </label>
-            <button
-              className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-800 disabled:opacity-50"
-              disabled={
-                busy || !consentAccepted || !sourceChatId || !sourceDocumentId
+            <p
+              aria-live="polite"
+              className={
+                validationIssue || uploadRejected
+                  ? "text-sm text-red-700"
+                  : "text-sm text-slate-600"
               }
-              type="submit"
+              id={uploadStatusId}
             >
-              {busy ? copy.uploading : copy.import}
-            </button>
+              {uploadStatus}
+            </p>
           </form>
+          {local ? null : (
+            <form
+              className="space-y-2 border-t border-slate-100 pt-3"
+              onSubmit={(event) => {
+                importDocument(event);
+              }}
+            >
+              <p className="text-xs font-medium text-slate-700">
+                {copy.importing}
+              </p>
+              <input
+                aria-label={copy.sourceChatId}
+                className="w-full rounded border border-slate-200 px-2 py-1 text-xs"
+                disabled={busy}
+                onChange={(event) => setSourceChatId(event.target.value)}
+                placeholder={copy.sourceChatId}
+                value={sourceChatId}
+              />
+              <input
+                aria-label={copy.sourceDocumentId}
+                className="w-full rounded border border-slate-200 px-2 py-1 text-xs"
+                disabled={busy}
+                onChange={(event) => setSourceDocumentId(event.target.value)}
+                placeholder={copy.sourceDocumentId}
+                value={sourceDocumentId}
+              />
+              <label className="flex items-start gap-2 text-[11px] leading-4 text-slate-600">
+                <input
+                  checked={consentAccepted}
+                  disabled={busy}
+                  onChange={(event) => setConsentAccepted(event.target.checked)}
+                  type="checkbox"
+                />
+                <span>{copy.consent}</span>
+              </label>
+              <button
+                className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-800 disabled:opacity-50"
+                disabled={
+                  busy || !consentAccepted || !sourceChatId || !sourceDocumentId
+                }
+                type="submit"
+              >
+                {busy ? copy.uploading : copy.import}
+              </button>
+            </form>
+          )}
         </div>
       ) : (
         <>

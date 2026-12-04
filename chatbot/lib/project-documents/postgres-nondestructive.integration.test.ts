@@ -5,16 +5,23 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 import { config as loadEnv } from "dotenv";
 import { drizzle } from "drizzle-orm/postgres-js";
-import { migrate } from "drizzle-orm/postgres-js/migrator";
 import postgres from "postgres";
-import { createProjectFoundationRepository } from "../db/project-foundation";
-import { createProjectDocumentEvidenceService } from "./evidence";
+import { createProjectFactManagementService } from "@/lib/project-facts/facts";
+import { PostgresProjectFactRepository } from "@/lib/project-facts/postgres-repository";
+import { createProjectFactReviewService } from "@/lib/project-facts/review";
+import {
+  type AuthenticatedScanVerifier,
+  createProjectDocumentEvidenceService,
+} from "./evidence";
+import { createDatabaseProjectFactEvidenceVerifier } from "./fact-capabilities";
+import { createEvidenceRunCompletedHook } from "./facts-integration";
 import { PostgresProjectDocumentEvidencePersistence } from "./postgres-evidence-persistence";
 import {
   PostgresProjectDocumentRepository,
   type VerifiedSyntheticScanAttestation,
   type VerifiedSyntheticStorageResult,
 } from "./postgres-repository";
+import { buildDocx } from "./synthetic-fixtures";
 
 loadEnv({ path: resolve(".env.local") });
 
@@ -49,14 +56,20 @@ async function expectConstraint(
 
 test(
   "A1.1 populated-schema document authorization, isolation and replay are non-destructive",
-  { skip: skipReason },
+  { skip: skipReason, timeout: 25_000 },
   async () => {
     // Validate configuration before opening a connection or issuing writes.
     assertTarget(DATABASE_URL);
     const sql = postgres(DATABASE_URL, {
-      max: 4,
+      // If a lock holder borrows another connection, even one operation deadlocks.
+      max: 1,
       connect_timeout: 5,
-      connection: { TimeZone: "UTC" },
+      connection: {
+        TimeZone: "UTC",
+        statement_timeout: 4000,
+        lock_timeout: 3000,
+        idle_in_transaction_session_timeout: 5000,
+      },
       onnotice: () => undefined,
     });
     try {
@@ -74,22 +87,11 @@ test(
         limit 1
       `;
       assert.ok(
-        [1_793_003_518_726, 1_793_026_866_913].includes(
+        [1_793_026_866_913, 1_794_268_800_000].includes(
           Number(latestBefore?.created_at)
         ),
-        "refusing to migrate from a database not at 0038 or 0039"
+        "fixture must already be at the approved 0039 or 0053 checkpoint"
       );
-      const migrationDirectory = resolve("lib/db/migrations");
-      if (Number(latestBefore?.created_at) === 1_793_003_518_726) {
-        await migrate(database, { migrationsFolder: migrationDirectory });
-      }
-      const [latestAfter] = await sql<{ created_at: string }[]>`
-        select created_at::text as created_at
-        from drizzle.__drizzle_migrations
-        order by created_at desc
-        limit 1
-      `;
-      assert.equal(Number(latestAfter?.created_at), 1_793_026_866_913);
       const [schema] = await sql<
         { project: string | null; asset: string | null }[]
       >`
@@ -110,17 +112,28 @@ test(
       const ownerId = await user("a13-doc-owner");
       const memberId = await user("a13-doc-member");
       const outsiderId = await user("a13-doc-outsider");
-      const foundation = createProjectFoundationRepository({ database });
       const projectOperationId = `a13-doc-project-${randomUUID()}`;
-      const created = await foundation.createProject({
-        actorUserId: ownerId,
-        operationId: projectOperationId,
+      const projectId = randomUUID();
+      // Seed the established fixture directly. Checkpoint 0053 predates the
+      // optional Project name and goal columns used by the workspace bootstrap.
+      const projectOperation = await sql.begin(async (fixture) => {
+        const [operation] = await fixture<{ id: string }[]>`
+          insert into "ProjectOperation" ("actorUserId", "operationType", "operationId", "requestHash", "resultKind", "resultId")
+          values (${ownerId}, 'project_create', ${projectOperationId}, ${"b".repeat(64)}, 'project', ${projectId}) returning "id"
+        `;
+        assert.ok(operation);
+        await fixture`insert into "StudyJourneyProject" ("id", "ownerUserId", "revision") values (${projectId}, ${ownerId}, 1)`;
+        await fixture`insert into "ProjectEvent" ("projectId", "actorUserId", "projectRevision", "eventType", "subjectKind", "subjectId", "operationRecordId")
+          values (${projectId}, ${ownerId}, 1, 'project_created', 'project', ${projectId}, ${operation.id})`;
+        return operation;
       });
-      const [projectOperation] = await sql<{ id: string }[]>`
-        select "id" from "ProjectOperation" where "operationId" = ${projectOperationId}
-      `;
-      assert.ok(projectOperation?.id);
-      const projectId = created.project.id;
+      const readRevision = async () => {
+        const [project] = await sql<{ revision: number }[]>`
+          select "revision" from "StudyJourneyProject" where "id" = ${projectId}
+        `;
+        assert.ok(project);
+        return project.revision;
+      };
       await sql`
         insert into "ProjectMembership" ("projectId", "userId", "status", "invitedByUserId", "acceptedAt")
         values (${projectId}, ${memberId}, 'active', ${ownerId}, now())
@@ -152,19 +165,31 @@ test(
               : null,
         },
       });
-      const content = "synthetic document fixture";
+      const content = buildDocx([
+        "Confirmation of Enrolment",
+        "Student name: Test Customer",
+        "Education provider: Synthetic University",
+        "Course name: Master of Information Technology",
+        "Campus: Sydney",
+        "Course start date: 01/03/2027",
+        ...Array.from(
+          { length: 23 },
+          (_, index) => `Synthetic narrative paragraph ${index + 1}.`
+        ),
+      ]);
       const metadata = {
         sha256: createHash("sha256").update(content).digest("hex"),
-        byteSize: Buffer.byteLength(content),
-        canonicalMime: "text/plain",
-        formatId: "txt",
+        byteSize: content.byteLength,
+        canonicalMime:
+          "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        formatId: "docx",
       };
       const uploadOperationId = `a13-doc-upload-${randomUUID()}`;
       const input = {
         actorUserId: ownerId,
         projectId,
         operationId: uploadOperationId,
-        expectedProjectRevision: created.project.revision,
+        expectedProjectRevision: 1,
         metadata,
       };
       const first = await repository.createDirectUploadIntent(input);
@@ -383,40 +408,50 @@ test(
         purpose: "extract",
         acknowledgement: { accepted: true },
       });
+      let beforeProof: (() => Promise<void>) | undefined;
+      const verifyAuthenticatedScan: AuthenticatedScanVerifier = async ({
+        source,
+      }) => {
+        await beforeProof?.();
+        const [attestation] = await sql<
+          { providerEventId: string }[]
+        >`select "providerEventId"
+          from "ProjectDocumentProcessingRun"
+          where "projectId" = ${source.projectId} and "versionId" = ${source.versionId}
+          and generation = ${source.generation} and "objectSha256" = ${source.sha256}
+          and "operationKind" = 'scan' and status = 'completed' and verdict = 'clean'`;
+        return attestation?.providerEventId ===
+          scanAttestations.get(scanToken)?.providerEventId
+          ? {
+              authenticated: true,
+              verdict: "clean",
+              projectId: source.projectId,
+              versionId: source.versionId,
+              generation: source.generation,
+              objectVersionId: source.objectVersionId ?? "",
+              sha256: source.sha256,
+            }
+          : null;
+      };
       const evidencePersistence =
         new PostgresProjectDocumentEvidencePersistence(
           database,
-          async ({ source }) => ({
-            authenticated: true,
-            verdict: "clean",
-            projectId: source.projectId,
-            versionId: source.versionId,
-            generation: source.generation,
-            objectVersionId: source.objectVersionId ?? "",
-            sha256: source.sha256,
-          })
+          verifyAuthenticatedScan
         );
-      const makeEvidenceService = () =>
+      const makeEvidenceService = (beforeRead?: () => Promise<void>) =>
         createProjectDocumentEvidenceService({
           persistence: evidencePersistence,
           reader: {
-            readExactVersion: (request) => {
+            async readExactVersion(request) {
               assert.equal(request.storageKey, storageKey);
               assert.equal(request.objectVersionId, objectVersionId);
               assert.equal(request.expectedSha256, metadata.sha256);
               assert.equal(request.expectedByteSize, metadata.byteSize);
-              return Promise.resolve(Buffer.from(content, "utf8"));
+              await beforeRead?.();
+              return content;
             },
           },
-          verifyAuthenticatedScan: async ({ source }) => ({
-            authenticated: true,
-            verdict: "clean",
-            projectId: source.projectId,
-            versionId: source.versionId,
-            generation: source.generation,
-            objectVersionId: source.objectVersionId ?? "",
-            sha256: source.sha256,
-          }),
+          verifyAuthenticatedScan,
         });
       const extractInput = (operationId: string) => ({
         actorUserId: ownerId,
@@ -454,17 +489,135 @@ test(
         { code: "scan_unverified" }
       );
       assert.equal(mismatchedReaderCalled, false);
-      const extracted = await makeEvidenceService().extract(
-        extractInput(`a13-doc-extract-${randomUUID()}`)
-      );
+      const bothReading = Promise.withResolvers<void>();
+      const finishReading = Promise.withResolvers<void>();
+      let readers = 0;
+      const extractionService = makeEvidenceService(async () => {
+        if (++readers === 2) {
+          bothReading.resolve();
+        }
+        await finishReading.promise;
+      });
+      const extractionRequest = extractInput(`a13-doc-extract-${randomUUID()}`);
+      const concurrent = Promise.all([
+        extractionService.extract(extractionRequest),
+        extractionService.extract(
+          extractInput(`a13-doc-extract-${randomUUID()}`)
+        ),
+      ]);
+      try {
+        await Promise.race([bothReading.promise, concurrent]);
+        assert.equal(readers, 2);
+        const [workspace, canExtract] = await Promise.all([
+          repository.listGrantedMetadata({ actorUserId: ownerId, projectId }),
+          evidencePersistence.canExtract(extractionRequest),
+        ]);
+        assert.ok(Array.isArray(workspace));
+        assert.equal(await readRevision(), extractGrant.projectRevision);
+        assert.equal(canExtract, true);
+      } finally {
+        finishReading.resolve();
+      }
+      const [extracted, replayedExtraction] = await concurrent;
+      assert.equal(extracted.id, replayedExtraction.id);
       assert.equal(extracted.status, "complete");
-      assert.ok(extracted.candidates.length > 0);
-      const refs = await makeEvidenceService().issueEvidenceRefs({
+      assert.ok(extracted.candidates.length > 1);
+      const contentRequest = {
+        ...extractionRequest,
+        runId: extracted.id,
+        page: 1,
+      };
+      const firstPage =
+        await evidencePersistence.readExtractedContent(contentRequest);
+      assert.equal(firstPage?.sections.length, 20);
+      assert.equal(
+        firstPage?.sections[0]?.excerpt,
+        "Confirmation of Enrolment"
+      );
+      assert.equal(firstPage?.totalSections, extracted.candidates.length);
+      const secondPage = await evidencePersistence.readExtractedContent({
+        ...contentRequest,
+        page: 2,
+      });
+      assert.equal(secondPage?.sections[0]?.ordinal, 21);
+      assert.equal(
+        await evidencePersistence.readExtractedContent({
+          ...contentRequest,
+          runId: randomUUID(),
+        }),
+        null
+      );
+      assert.equal(
+        await evidencePersistence.readExtractedContent({
+          ...contentRequest,
+          versionId: randomUUID(),
+        }),
+        null
+      );
+      assert.equal(
+        await evidencePersistence.readExtractedContent({
+          ...contentRequest,
+          projectId: randomUUID(),
+        }),
+        null
+      );
+      assert.equal(
+        await evidencePersistence.readExtractedContent({
+          ...contentRequest,
+          actorUserId: memberId,
+        }),
+        null
+      );
+      assert.deepEqual(
+        await evidencePersistence.readProcessingSummary(extractionRequest),
+        {
+          runId: extracted.id,
+          status: "complete",
+          candidateCount: extracted.candidates.length,
+        }
+      );
+      assert.equal(
+        await evidencePersistence.readProcessingSummary({
+          ...extractionRequest,
+          actorUserId: memberId,
+        }),
+        null
+      );
+      assert.equal(
+        (await makeEvidenceService().extract(extractionRequest)).id,
+        extracted.id
+      );
+      const referenceBatch = {
         actorUserId: ownerId,
         projectId,
         runId: extracted.id,
-      });
-      assert.ok(refs.length > 0);
+      };
+      beforeProof = () =>
+        Promise.reject(new Error("fixture scanner unavailable"));
+      await assert.rejects(
+        makeEvidenceService().issueEvidenceRefs(referenceBatch),
+        /fixture scanner unavailable/u
+      );
+      assert.equal(
+        await evidencePersistence.canExtract(extractionRequest),
+        true
+      );
+      beforeProof = undefined;
+      const [refs, replayedRefs] = await Promise.all([
+        makeEvidenceService().issueEvidenceRefs(referenceBatch),
+        makeEvidenceService().issueEvidenceRefs(referenceBatch),
+      ]);
+      assert.equal(refs.length, extracted.candidates.length);
+      assert.equal(
+        await evidencePersistence.resolveReferenceVersion({
+          actorUserId: ownerId,
+          projectId,
+          evidenceRef: refs[0] ?? "",
+        }),
+        first.versionId
+      );
+      assert.equal(new Set(refs).size, refs.length);
+      assert.deepEqual(replayedRefs, refs);
       assert.ok(
         await makeEvidenceService().resolveEvidenceRef({
           actorUserId: ownerId,
@@ -480,6 +633,65 @@ test(
         }),
         null
       );
+      const verifyEvidence = createDatabaseProjectFactEvidenceVerifier({
+        database,
+        verifyAuthenticatedScan,
+      });
+      const facts = createProjectFactManagementService({
+        repository: new PostgresProjectFactRepository(database, verifyEvidence),
+        verifyEvidence,
+      });
+      const review = createProjectFactReviewService({
+        facts,
+        readProjectRevision: readRevision,
+        readFactState: async ({ actorUserId, projectId, assertionId }) =>
+          (
+            await facts.stableProjection({ actorUserId, projectId })
+          ).unresolvedCandidates.find(({ id }) => id === assertionId) ?? null,
+      });
+      const onRunCompleted = createEvidenceRunCompletedHook({
+        persistence: evidencePersistence,
+        existingFacts: async () => [],
+        proposeExtracted: review.proposeExtracted,
+      });
+      const proposalRequest = {
+        ...referenceBatch,
+        expectedProjectRevision: await readRevision(),
+      };
+      const proposalOutcomes = await Promise.all([
+        onRunCompleted(proposalRequest),
+        onRunCompleted(proposalRequest),
+      ]);
+      assert.ok(
+        proposalOutcomes.every(
+          ({ proposedCount, failedCount }) =>
+            proposedCount > 1 && failedCount === 0
+        )
+      );
+      const candidates = (await facts.stableProjection(referenceBatch))
+        .unresolvedCandidates;
+      assert.equal(candidates.length, proposalOutcomes[0]?.proposedCount);
+      const [candidate, unconfirmed] = candidates;
+      assert.ok(candidate?.sourceEvidenceRef && unconfirmed?.sourceEvidenceRef);
+      const confirmation = await facts.confirm({
+        ...referenceBatch,
+        assertionId: candidate.id,
+        assertionVersion: candidate.version,
+        expectedProjectRevision: await readRevision(),
+        operationId: `a13-doc-confirm-${randomUUID()}`,
+      });
+      assert.equal(confirmation.state, "customer_confirmed");
+      assert.deepEqual(
+        (await facts.stableProjection(referenceBatch)).authorizedForAI,
+        []
+      );
+      // A proof acquired before revocation cannot be used after the grant changes.
+      const checkAfterRevocation =
+        await evidencePersistence.prepareReferenceVerification({
+          ...referenceBatch,
+          evidenceRef: unconfirmed.sourceEvidenceRef,
+        });
+      assert.ok(checkAfterRevocation);
       const [afterExtract] = await sql<{ revision: number }[]>`
         select "revision" from "StudyJourneyProject" where "id" = ${projectId}
       `;
@@ -547,6 +759,43 @@ test(
         operationId: `a13-doc-extract-revoke-${randomUUID()}`,
         expectedProjectRevision: afterExtract.revision,
       });
+      assert.equal(await database.transaction(checkAfterRevocation), false);
+      assert.equal(
+        await evidencePersistence.readExtractedContent({
+          ...contentRequest,
+          page: 2,
+        }),
+        null
+      );
+      assert.equal(
+        await evidencePersistence.readProcessingSummary(extractionRequest),
+        null
+      );
+      assert.equal(
+        await evidencePersistence.resolveReferenceVersion({
+          actorUserId: ownerId,
+          projectId,
+          evidenceRef: unconfirmed.sourceEvidenceRef,
+        }),
+        null
+      );
+      await assert.rejects(
+        facts.confirm({
+          ...referenceBatch,
+          assertionId: unconfirmed.id,
+          assertionVersion: unconfirmed.version,
+          expectedProjectRevision: extractionRevoked.projectRevision,
+          operationId: `a13-doc-confirm-revoked-${randomUUID()}`,
+        }),
+        { code: "evidence_unverified" }
+      );
+      assert.equal(
+        await evidencePersistence.verifyReference({
+          ...referenceBatch,
+          evidenceRef: unconfirmed.sourceEvidenceRef,
+        }),
+        false
+      );
       await assert.rejects(
         makeEvidenceService().extract(
           extractInput(`a13-doc-revoked-extract-${randomUUID()}`)
@@ -642,7 +891,7 @@ test(
       assert.equal(counts?.assets, "1");
       assert.equal(counts?.versions, "1");
     } finally {
-      await sql.end();
+      await sql.end({ timeout: 5 });
     }
   }
 );

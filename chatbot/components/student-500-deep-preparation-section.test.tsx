@@ -6,6 +6,7 @@ import { student500DeepCopy } from "@/lib/workspace-copy";
 import {
   buildEditorialReviewRequest,
   EditorialConsentPanel,
+  Student500PreparationWarnings,
   sectionLocaleFor,
 } from "./student-500-deep-preparation-section";
 
@@ -23,6 +24,36 @@ import {
 const DRAFT_ID = "55555555-5555-4555-8555-555555555555";
 const FACT_A = "66666666-6666-4666-8666-666666666666";
 const FACT_B = "88888888-8888-4888-8888-888888888888";
+
+test("repeated warnings leave room for distinct preparation gaps in both languages", () => {
+  const tasks: DeepPreparationView["tasks"] = Array.from(
+    { length: 7 },
+    (_, index) => ({
+      taskId: String(index),
+      kind: "requirement",
+      reasonCode:
+        index === 6
+          ? "requirement_evidence_missing"
+          : "requirement_applicability_unknown",
+      severity: index === 5 ? "blocking" : "advisory",
+      requirementKeys: [String(index)],
+      gsSectionKeys: [],
+      action: "review_requirements",
+      missingFactKeys: [],
+      questionKey: null,
+    })
+  );
+
+  for (const copy of [student500DeepCopy.en, student500DeepCopy["zh-Hans"]]) {
+    const markup = renderToStaticMarkup(
+      <Student500PreparationWarnings copy={copy} tasks={tasks} />
+    );
+    const repeated = copy.taskReasons.requirement_applicability_unknown;
+    assert.equal(markup.split(repeated).length, 2);
+    assert.ok(markup.includes(copy.taskReasons.requirement_evidence_missing));
+    assert.equal(markup.split("text-amber-600").length, 2);
+  }
+});
 
 function buildView(): DeepPreparationView {
   return {

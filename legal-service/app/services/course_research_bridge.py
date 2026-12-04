@@ -76,6 +76,29 @@ def course_research_activation_reason(
         return False, "chat_mismatch"
     if active.projectId != context.project.get("id"):
         return False, "project_mismatch"
+    if (
+        active.workflowKind == "project_planning"
+        and active.stepKey == "school_discovery"
+        and active.targetKind == "project"
+        and active.targetId == active.projectId
+    ):
+        project_revision = context.project.get("revision")
+        if (
+            active.sourceCoverage != "complete"
+            or active.task.applicability != "applicable"
+            or active.task.actionability != "read_only"
+        ):
+            return False, "task_not_researchable"
+        if len(active.sourceRevisions) != 1:
+            return False, "school_target_revision_mismatch"
+        revision = active.sourceRevisions[0]
+        if (
+            revision.targetKind != "project"
+            or revision.targetId != active.projectId
+            or revision.revision != project_revision
+        ):
+            return False, "school_target_revision_mismatch"
+        return True, "school_discovery_available"
     if active.workflowKind != "school_application":
         return False, "workflow_kind_mismatch"
     if active.stepKey != "school_discovery":

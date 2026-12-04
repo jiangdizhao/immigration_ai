@@ -1,27 +1,25 @@
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
-import { buildProjectJourney } from "./project-journey";
-import {
-  buildProjectState,
-  type ProjectStateInput,
-} from "./project-state";
-import { activeStepSelectionForTask } from "./active-step-context";
-import { refreshProjectAssistantContext } from "@/lib/projects/project-assistant-refresh";
-import type { ResolvedProjectContext } from "@/lib/projects/context-resolver";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import type { ResolvedProjectContext } from "@/lib/projects/context-resolver";
+import { refreshProjectAssistantContext } from "@/lib/projects/project-assistant-refresh";
 import {
   buildAssistantMessageParts,
   extractAssistantMetadata,
 } from "../conversations/message-parts";
+import { activeStepSelectionForTask } from "./active-step-context";
 import {
   bindCourseResearchResult,
   courseResearchScopeFingerprint,
   courseResearchSelectionScopeFingerprint,
 } from "./course-research";
+import { buildProjectJourney } from "./project-journey";
+import { buildProjectState, type ProjectStateInput } from "./project-state";
 
 const projectId = "11111111-1111-4111-8111-111111111111";
 const chatId = "22222222-2222-4222-8222-222222222222";
@@ -100,7 +98,7 @@ print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
   return JSON.parse(output.stdout) as ProducerResult;
 }
 
-function runDefaultRuntimeFixture(projectAssistantContext: unknown) {
+function _runDefaultRuntimeFixture(projectAssistantContext: unknown) {
   const fixturePath = resolve(
     pythonWorkingDirectory,
     "tests/phase15_m3_e3_r5_cross_runtime_fixture.py"
@@ -110,19 +108,36 @@ function runDefaultRuntimeFixture(projectAssistantContext: unknown) {
     process.env.PHASE15_R4_PYTHON ??
     process.env.PYTHON ??
     (existsSync(approvedPython) ? approvedPython : "python3");
-  const output = spawnSync(python, [fixturePath], {
-    cwd: pythonWorkingDirectory,
-    encoding: "utf8",
-    env: process.env,
-    input: JSON.stringify({
-      frontend_chat_id: chatId,
-      project_assistant_context: projectAssistantContext,
-      question: "Compare the verified public course information for this task.",
-      response_language: "en",
-    }),
-    maxBuffer: 1_000_000,
-    timeout: 45_000,
-  });
+  const directory = mkdtempSync(resolve(tmpdir(), "t3-course-runtime-"));
+  const inputPath = resolve(directory, "context.json");
+  let output: {
+    status: number | null;
+    stdout: string;
+    stderr: string;
+    error?: Error;
+  };
+  try {
+    writeFileSync(
+      inputPath,
+      JSON.stringify({
+        frontend_chat_id: chatId,
+        project_assistant_context: projectAssistantContext,
+        question:
+          "Compare the verified public course information for this task.",
+        response_language: "en",
+      }),
+      { mode: 0o600 }
+    );
+    output = spawnSync(python, [fixturePath, inputPath], {
+      cwd: pythonWorkingDirectory,
+      encoding: "utf8",
+      env: process.env,
+      maxBuffer: 1_000_000,
+      timeout: 15_000,
+    });
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
   if (output.status !== 0) {
     throw new Error(
       `Python Default runtime fixture failed: ${output.stderr || output.error?.message || "unknown error"}`
@@ -135,6 +150,7 @@ function runDefaultRuntimeFixture(projectAssistantContext: unknown) {
     provider_schema_required: boolean;
     submission_accepted_count: number;
     response: {
+      course_research_result?: unknown;
       retrieval_debug?: {
         course_research?: Record<string, unknown>;
       };
@@ -142,7 +158,7 @@ function runDefaultRuntimeFixture(projectAssistantContext: unknown) {
   };
 }
 
-function syntheticServerResolvedContext(): {
+function syntheticServerResolvedContext(exploratory = false): {
   state: ReturnType<typeof buildProjectState>;
   resolved: ResolvedProjectContext;
 } {
@@ -187,7 +203,11 @@ function syntheticServerResolvedContext(): {
     student500PreparationCapability: "available",
     student500Preparations: [],
   };
-  const state = buildProjectState(projectStateInput);
+  const state = buildProjectState(
+    exploratory
+      ? { ...projectStateInput, schoolApplications: [] }
+      : projectStateInput
+  );
   const resolved: ResolvedProjectContext = {
     diagnostic: "no_authorized_content",
     packet: null,
@@ -463,5 +483,47 @@ test("the authenticated server resolver carries the selected unverified School D
     resolved,
     loadState: async () => ({ kind: "ok", state }),
   });
-  assert.equal(planningContext?.assistantContext?.activeStep?.stepKey, "planning");
+  assert.equal(
+    planningContext?.assistantContext?.activeStep?.stepKey,
+    "planning"
+  );
+});
+
+test("Project discovery before the first application reaches Default and persists an exact Project research result", async () => {
+  const { resolved, state } = syntheticServerResolvedContext(true);
+  assert.equal(state.matters.schoolApplications?.length, 0);
+  const task = buildProjectJourney(state).workflowProjection.tasks.find(
+    (entry) =>
+      entry.targetKind === "project" && entry.stepKey === "school_discovery"
+  );
+  assert.ok(task);
+  const result = await refreshProjectAssistantContext({
+    actorUserId: "55555555-5555-4555-8555-555555555555",
+    actorType: "regular",
+    chatId,
+    activeStepSelection: activeStepSelectionForTask(task),
+    resolved,
+    loadState: async () => ({ kind: "ok", state }),
+  });
+  const context = result?.assistantContext;
+  assert.ok(context);
+  const actual = _runDefaultRuntimeFixture(context);
+  assert.equal(actual.course_research_enabled, true);
+  assert.equal(actual.provider_schema_required, true);
+  const bound = bindCourseResearchResult({
+    value: actual.response.course_research_result,
+    context,
+    projectId,
+    chatId,
+    assistantMessageId,
+  });
+  assert.ok(bound);
+  assert.equal(bound.targetId, projectId);
+  assert.equal(bound.targetKind, "project");
+  assert.equal(bound.taskId, task.taskId);
+  const parts = buildAssistantMessageParts({
+    text: "Course research results",
+    metadata: { courseResearchResult: bound },
+  });
+  assert.deepEqual(extractAssistantMetadata(parts).courseResearchResult, bound);
 });

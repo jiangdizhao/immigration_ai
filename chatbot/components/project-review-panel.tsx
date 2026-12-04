@@ -73,7 +73,7 @@ export function ProjectReviewPanel({
 }: {
   copy: PanelCopy;
   enabled?: boolean;
-  onOpenOwnerView?: (view: string) => void;
+  onOpenOwnerView?: (view: string, item: ReviewItem) => void;
   projectId: string;
 }) {
   const [client] = useState(() => createProjectReviewClient());
@@ -444,7 +444,9 @@ export function ProjectReviewPanel({
                 {onOpenOwnerView ? (
                   <button
                     className="rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700"
-                    onClick={() => onOpenOwnerView(selected.ownerView)}
+                    onClick={() =>
+                      onOpenOwnerView(selected.ownerView, selected)
+                    }
                     type="button"
                   >
                     {copy.openOwnerView}

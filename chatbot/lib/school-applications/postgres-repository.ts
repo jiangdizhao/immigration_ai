@@ -1,4 +1,8 @@
 // biome-ignore-all lint/suspicious/useAwait: this adapter implements an asynchronous persistence port.
+import {
+  authorizeLocalDocumentFact,
+  authorizeLocalSupportingDocument,
+} from "@/lib/project-documents/local-runtime";
 import "server-only";
 
 import { randomUUID } from "node:crypto";
@@ -13,6 +17,7 @@ import {
   projectDocumentAsset,
   projectDocumentVersion,
   projectFactAssertion,
+  projectFactAssertionEvidence,
   projectFactPublication,
   projectMembership,
   projectRequirementState,
@@ -1177,6 +1182,7 @@ export function createPostgresSchoolApplicationReferenceResolver(): SchoolApplic
           .select({
             createdByUserId: projectFactAssertion.createdByUserId,
             id: projectFactAssertion.id,
+            originKind: projectFactAssertion.originKind,
             stale: projectFactAssertion.stale,
             state: projectFactAssertion.state,
             version: projectFactAssertion.version,
@@ -1201,6 +1207,28 @@ export function createPostgresSchoolApplicationReferenceResolver(): SchoolApplic
           }));
         if (!visible) {
           return { status: "not_found" };
+        }
+        if (row.originKind === "document_extracted") {
+          const [evidence] = await db
+            .select({ evidenceRef: projectFactAssertionEvidence.evidenceRefId })
+            .from(projectFactAssertionEvidence)
+            .where(
+              and(
+                eq(projectFactAssertionEvidence.projectId, input.projectId),
+                eq(projectFactAssertionEvidence.assertionId, row.id),
+                eq(projectFactAssertionEvidence.assertionVersion, row.version)
+              )
+            )
+            .limit(1);
+          if (
+            !evidence ||
+            !(await authorizeLocalDocumentFact({
+              ...input,
+              evidenceRef: evidence.evidenceRef,
+            }))
+          ) {
+            return { status: "forbidden" };
+          }
         }
         return {
           referenceSha256: schoolApplicationTextSha256(
@@ -1291,7 +1319,13 @@ export function createPostgresSchoolApplicationReferenceResolver(): SchoolApplic
       if (
         !version ||
         version.securityStatus !== "clean" ||
-        version.storageStatus !== "stored"
+        version.storageStatus !== "stored" ||
+        !(await authorizeLocalSupportingDocument({
+          actorUserId: input.actorUserId,
+          projectId: input.projectId,
+          assetId: asset.id,
+          versionId: version.versionId,
+        }))
       ) {
         return { status: "forbidden" };
       }

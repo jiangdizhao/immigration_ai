@@ -49,8 +49,31 @@ test("actions render only behind the separate enabled UI gate", () => {
     />
   );
   assert.match(markup, /type="file"/u);
+  assert.match(markup, />Select file<\/button>/u);
+  assert.match(markup, /Up to 25 MiB per file/u);
+  assert.match(markup, /TXT, MD and CSV are limited to 5 MiB/u);
+  assert.match(markup, /JSON is limited to 5 MiB/u);
+  assert.match(markup, /Select a file to continue/u);
   assert.match(markup, /Source Chat ID/u);
   assert.match(markup, /type="checkbox"/u);
+});
+
+test("the local Chinese picker lists only the supported upload formats", () => {
+  const markup = renderToStaticMarkup(
+    <ProjectDocumentsPanel
+      copy={getWorkspaceCopy("zh-CN").projectEntry.documents}
+      enabled
+      local
+      locale="zh-CN"
+      projectId="project-fixture"
+      projectRevision={1}
+    />
+  );
+  assert.match(markup, />选择文件<\/button>/u);
+  assert.match(markup, /accept="\.pdf,\.jpg,\.jpeg,\.png,\.docx"/u);
+  assert.match(markup, /每个文件最大 25 MiB/u);
+  assert.match(markup, /请先选择文件/u);
+  assert.doesNotMatch(markup, /5 MiB的|TXT|Choose File|No file chosen/u);
 });
 
 test("Project switches and enabled transitions create isolated panel instances", () => {

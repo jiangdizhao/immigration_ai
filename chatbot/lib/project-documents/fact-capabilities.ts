@@ -4,6 +4,7 @@ import type { getLazyDatabase } from "@/lib/db/runtime-client";
 import type {
   AuthenticatedScanVerifier,
   ProjectDocumentEvidencePersistence,
+  ProjectEvidenceReferenceRequest,
 } from "./evidence";
 import { PostgresProjectDocumentEvidencePersistence } from "./postgres-evidence-persistence";
 
@@ -22,11 +23,14 @@ import { PostgresProjectDocumentEvidencePersistence } from "./postgres-evidence-
  * `securityStatus = "clean"` column alone never counts as verification.
  */
 
-export type FactEvidenceVerifier = (input: {
-  actorUserId: string;
-  projectId: string;
-  evidenceRef: string;
-}) => Promise<boolean>;
+export type FactEvidenceVerifier = (
+  input: ProjectEvidenceReferenceRequest
+) => Promise<boolean>;
+
+export type FactEvidencePreparer = Pick<
+  PostgresProjectDocumentEvidencePersistence,
+  "prepareReferenceVerification"
+>;
 
 /** Pure composition over an existing, proof-checking reference resolver. */
 export function createProjectFactEvidenceVerifier(input: {
@@ -58,21 +62,42 @@ export function createDatabaseProjectFactEvidenceVerifier(input: {
   database?: ReturnType<typeof getLazyDatabase>;
   verifyAuthenticatedScan?: AuthenticatedScanVerifier;
   persistence?: ProjectDocumentEvidencePersistence;
-}): FactEvidenceVerifier {
-  const persistence =
-    input.persistence ??
-    (input.database
+}): FactEvidenceVerifier &
+  FactEvidencePreparer &
+  Pick<PostgresProjectDocumentEvidencePersistence, "resolveReferenceVersion"> {
+  const postgres =
+    !input.persistence && input.database
       ? new PostgresProjectDocumentEvidencePersistence(
           input.database,
           // No approved attestation provider => every attestation resolves to null, so no
           // reference can be validated. Fail closed rather than trusting stored status.
           input.verifyAuthenticatedScan ?? (async () => null)
         )
-      : null);
-  if (!persistence) {
-    return async () => false;
-  }
-  return createProjectFactEvidenceVerifier({
-    resolveReference: (request) => persistence.resolveReference(request),
+      : null;
+  const verify = createProjectFactEvidenceVerifier({
+    async resolveReference(request) {
+      if (postgres) {
+        return (await postgres.verifyReference(request)) ? true : null;
+      }
+      return (await input.persistence?.resolveReference(request)) ?? null;
+    },
+  });
+  return Object.assign(verify, {
+    async resolveReferenceVersion(request: ProjectEvidenceReferenceRequest) {
+      try {
+        return (await postgres?.resolveReferenceVersion(request)) ?? null;
+      } catch {
+        return null;
+      }
+    },
+    async prepareReferenceVerification(
+      request: ProjectEvidenceReferenceRequest
+    ) {
+      try {
+        return (await postgres?.prepareReferenceVerification(request)) ?? null;
+      } catch {
+        return null;
+      }
+    },
   });
 }

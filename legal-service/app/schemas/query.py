@@ -323,6 +323,14 @@ class ProjectCommercialTargetPacket(BaseSchema):
         return self
 
 
+class ProjectPlatformActionPacket(BaseSchema):
+    number: int = Field(ge=1, le=8)
+    label: str = Field(max_length=160)
+    labelZh: str = Field(max_length=160)
+    missing: list[str] = Field(max_length=12)
+    targetId: str | None = Field(default=None, max_length=128)
+
+
 class ProjectAssistantContextPacket(BaseSchema):
     """Server-derived M1 business state; customer data, not legal evidence."""
 
@@ -341,6 +349,7 @@ class ProjectAssistantContextPacket(BaseSchema):
     nextActions: list[dict[str, Any]] = Field(max_length=128)
     omissions: dict[str, int]
     activeStep: ActiveStepContextPacket | None = None
+    platformActions: list[ProjectPlatformActionPacket] | None = Field(default=None, max_length=8)
 
     @model_validator(mode="after")
     def bounded_payload(self):

@@ -4,9 +4,12 @@ import {
   DEFAULT_DOCUMENT_FILTER,
   documentNeedsAttention,
   filterProjectDocuments,
+  formatProjectDocumentSize,
   type ProjectDocumentRow,
+  parseProjectDocumentExtraction,
   parseProjectDocumentRows,
   projectDocumentDownloadUrl,
+  projectDocumentTypeLabel,
   projectDocumentVersionKey,
   selectProjectDocumentVersion,
 } from "./project-documents-view";
@@ -35,6 +38,53 @@ const rows: ProjectDocumentRow[] = [
     versionNumber: 1,
   },
 ];
+
+test("only current authorized exact-version metadata can show a saved extraction", () => {
+  const processing = { status: "complete", runId: "run-a", candidateCount: 3 };
+  const active = { ...rows[0], processingAvailable: true, processing };
+  const parsed = parseProjectDocumentRows(
+    {
+      documents: [
+        active,
+        { ...active, processingAvailable: false },
+        { ...active, lifecycle: "withdrawn" },
+        { ...active, securityStatus: "pending" },
+      ],
+    },
+    "documents"
+  );
+  assert.ok(Array.isArray(parsed));
+  assert.deepEqual(
+    parsed.map((row) => row.processing),
+    [processing, undefined, undefined, undefined]
+  );
+  assert.equal(
+    projectDocumentTypeLabel("application/pdf", "zh-CN"),
+    "PDF 文件"
+  );
+  assert.equal(
+    projectDocumentTypeLabel("application/unknown", "en"),
+    "Project file"
+  );
+  assert.equal(formatProjectDocumentSize(1536, "en"), "1.5 KiB");
+});
+
+test("extraction receipts distinguish evidence from Fact proposal outcomes", () => {
+  assert.equal(
+    parseProjectDocumentExtraction({ proposedFacts: { proposedCount: 4 } }),
+    null
+  );
+  const evidence = { status: "partial", runId: "run-a", candidateCount: 5 };
+  assert.deepEqual(
+    parseProjectDocumentExtraction({ evidence, proposedFacts: null }),
+    { evidence, proposedFacts: null }
+  );
+  const proposedFacts = { proposedCount: 1, failedCount: 2, skipped: false };
+  assert.deepEqual(
+    parseProjectDocumentExtraction({ evidence, proposedFacts }),
+    { evidence, proposedFacts }
+  );
+});
 
 test("document metadata is parsed strictly, including unknown enum values", () => {
   const parsed = parseProjectDocumentRows(

@@ -1,3 +1,9 @@
+import { MATTER_DOCUMENT_MIME } from "@/lib/matter-documents/formats";
+import type {
+  ProjectDocumentFactRecognition,
+  ProjectDocumentProcessingSummary,
+} from "@/lib/project-documents/types";
+
 /**
  * Phase 13 M9-A — Project document centre view model.
  *
@@ -52,10 +58,135 @@ export type ProjectDocumentRow = {
   lifecycle: ProjectDocumentLifecycle;
   originKind: ProjectDocumentOriginKind;
   canonicalMime: string;
+  displayName?: string;
   byteSize: number;
   storageStatus: ProjectDocumentStorageStatus;
   securityStatus: ProjectDocumentSecurityStatus;
+  processingAvailable?: boolean;
+  createdAt?: string;
+  processing?: ProjectDocumentProcessingSummary;
 };
+
+const RUN_STATUSES = [
+  "not_started",
+  "in_progress",
+  "complete",
+  "partial",
+  "unsupported",
+  "failed",
+] as const;
+
+function nonnegativeInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function parseProcessing(
+  value: unknown
+): ProjectDocumentProcessingSummary | null {
+  if (
+    !isRecord(value) ||
+    !isOneOf(RUN_STATUSES, value.status) ||
+    !nonnegativeInteger(value.candidateCount)
+  ) {
+    return null;
+  }
+  if (
+    typeof value.runId !== "string" &&
+    !(
+      value.runId === null &&
+      (value.status === "not_started" || value.status === "unsupported")
+    )
+  ) {
+    return null;
+  }
+  return {
+    status: value.status,
+    runId: value.runId,
+    candidateCount: value.candidateCount,
+  };
+}
+
+export function parseProjectDocumentExtraction(value: unknown) {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const evidence = parseProcessing(value.evidence);
+  if (
+    !evidence?.runId ||
+    evidence.status === "not_started" ||
+    evidence.status === "in_progress"
+  ) {
+    return null;
+  }
+  const facts = value.proposedFacts;
+  const recognized =
+    isRecord(facts) &&
+    isOneOf(
+      ["no_supported_fields", "already_recorded", "recognized"] as const,
+      facts.recognition
+    )
+      ? (facts.recognition satisfies ProjectDocumentFactRecognition)
+      : undefined;
+  const proposedFacts =
+    isRecord(facts) &&
+    nonnegativeInteger(facts.proposedCount) &&
+    nonnegativeInteger(facts.failedCount) &&
+    typeof facts.skipped === "boolean"
+      ? {
+          proposedCount: facts.proposedCount,
+          failedCount: facts.failedCount,
+          skipped: facts.skipped,
+          ...(recognized ? { recognition: recognized } : {}),
+        }
+      : null;
+  return { evidence, proposedFacts };
+}
+
+export function formatProjectDocumentSize(bytes: number, locale: string) {
+  const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
+  if (bytes >= 1024 ** 2) {
+    return `${number.format(bytes / 1024 ** 2)} MiB`;
+  }
+  if (bytes >= 1024) {
+    return `${number.format(bytes / 1024)} KiB`;
+  }
+  return `${number.format(bytes)} B`;
+}
+
+const fileTypes: Record<string, string> = {
+  [MATTER_DOCUMENT_MIME.pdf]: "PDF",
+  [MATTER_DOCUMENT_MIME.doc]: "Word",
+  [MATTER_DOCUMENT_MIME.docx]: "Word",
+  [MATTER_DOCUMENT_MIME.jpeg]: "JPG",
+  [MATTER_DOCUMENT_MIME.png]: "PNG",
+  [MATTER_DOCUMENT_MIME.xlsx]: "Excel",
+  [MATTER_DOCUMENT_MIME.xls]: "Excel",
+  [MATTER_DOCUMENT_MIME.markdown]: "Markdown",
+  [MATTER_DOCUMENT_MIME.csv]: "CSV",
+  [MATTER_DOCUMENT_MIME.json]: "JSON",
+};
+
+export function projectDocumentTypeLabel(mime: string, locale: string) {
+  const zh = locale.startsWith("zh");
+  if (mime === MATTER_DOCUMENT_MIME.txt) {
+    return zh ? "文本文件" : "Text file";
+  }
+  const type = fileTypes[mime];
+  return type
+    ? zh
+      ? `${type} 文件`
+      : `${type} file`
+    : zh
+      ? "项目文件"
+      : "Project file";
+}
+
+export function projectDocumentAddedLabel(createdAt: string, locale: string) {
+  return new Intl.DateTimeFormat(locale, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(new Date(createdAt));
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -100,14 +231,32 @@ export function parseProjectDocumentRows(
     ) {
       return null;
     }
+    const processing =
+      row.processingAvailable === true &&
+      row.lifecycle === "active" &&
+      row.securityStatus === "clean" &&
+      row.storageStatus === "stored"
+        ? parseProcessing(row.processing)
+        : null;
     parsed.push({
       assetId: row.assetId,
       byteSize: row.byteSize as number,
       canonicalMime: row.canonicalMime,
+      ...(typeof row.displayName === "string" && row.displayName.length <= 255
+        ? { displayName: row.displayName }
+        : {}),
       lifecycle: row.lifecycle,
       originKind: row.originKind,
       securityStatus: row.securityStatus,
       storageStatus: row.storageStatus,
+      ...(typeof row.processingAvailable === "boolean"
+        ? { processingAvailable: row.processingAvailable }
+        : {}),
+      ...(typeof row.createdAt === "string" &&
+      Number.isFinite(Date.parse(row.createdAt))
+        ? { createdAt: row.createdAt }
+        : {}),
+      ...(processing ? { processing } : {}),
       versionId: row.versionId,
       versionNumber: row.versionNumber as number,
     });

@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { courseResearchWorkspaceContextKey } from "@/lib/workspace/action-proposal-context-key";
 import {
   type BoundCourseResearchResultV1,
@@ -12,7 +12,12 @@ import {
   courseResearchResultIsCurrent,
   courseResearchSelection,
   courseResearchSourceV1Schema,
+  isCourseResearchScope,
 } from "@/lib/workspace/course-research";
+import {
+  type CourseGuideState,
+  courseGuidePhase,
+} from "@/lib/workspace/project-guidance";
 import type { WorkflowTaskProjectionV1 } from "@/lib/workspace/project-workflows";
 
 type ProposalDisplay = {
@@ -133,6 +138,8 @@ export function CourseResearchWorkspace({
   task,
   locale,
   onApplied,
+  onGuideChange,
+  schools = [],
 }: {
   result: BoundCourseResearchResultV1 | null;
   diagnostics: CourseResearchDiagnosticsV1 | null;
@@ -140,7 +147,9 @@ export function CourseResearchWorkspace({
   chatId: string | null;
   task: WorkflowTaskProjectionV1;
   locale: string;
-  onApplied: () => void;
+  onApplied: (targetId: string) => void;
+  onGuideChange?: (state: CourseGuideState) => void;
+  schools?: readonly { id: string; label: string }[];
 }) {
   const isChinese = locale.toLowerCase().startsWith("zh");
   const current = Boolean(
@@ -157,6 +166,10 @@ export function CourseResearchWorkspace({
     resultIsCurrent: current,
     diagnostics,
   });
+  const [destination, setDestination] = useState("");
+  const [candidateId, setCandidateId] = useState<string | null>(null);
+  const [intendedIntake, setIntendedIntake] = useState<string | undefined>();
+  const exploratory = task.targetKind === "project";
   const [textFilter, setTextFilter] = useState("");
   const [locationFilter, setLocationFilter] = useState("");
   const [qualificationFilter, setQualificationFilter] = useState("");
@@ -192,6 +205,9 @@ export function CourseResearchWorkspace({
     if (activeScopeKey.current !== scopeKey) {
       activeScopeKey.current = scopeKey;
       scopeGeneration.current += 1;
+      setCandidateId(null);
+      setDestination("");
+      setIntendedIntake(undefined);
       setShortlist(new Set());
       setCompareIds([]);
       setVerificationOverrides({});
@@ -229,6 +245,32 @@ export function CourseResearchWorkspace({
       ),
     }));
   }, [result, verificationOverrides, verificationSources]);
+  const selectedCandidate = candidates.find(
+    (candidate) => candidate.candidateId === candidateId
+  );
+  const resultId = result?.assistantMessageId;
+  const candidateLabel = selectedCandidate
+    ? [selectedCandidate.institutionName, selectedCandidate.courseTitle].join(
+        " · "
+      )
+    : undefined;
+  const validDestination =
+    !exploratory ||
+    destination === "new" ||
+    schools.some((school) => school.id === destination);
+  const phase = courseGuidePhase({
+    current,
+    pending: confirming || busyCandidate !== null,
+    preview: Boolean(proposal && confirmationToken),
+    candidate: Boolean(selectedCandidate),
+    destination: validDestination,
+    intakeReviewed: intendedIntake !== undefined,
+  });
+  useEffect(() => {
+    if (resultId) {
+      onGuideChange?.({ resultId, scopeKey, phase, candidateLabel });
+    }
+  }, [candidateLabel, onGuideChange, phase, resultId, scopeKey]);
   const locations = [
     ...new Set(
       candidates
@@ -397,7 +439,7 @@ export function CourseResearchWorkspace({
   }
 
   async function createSelectionPreview(candidate: CourseResearchCandidateV1) {
-    if (!result || !chatId || !current) {
+    if (!result || !chatId || !current || (exploratory && !destination)) {
       return;
     }
     const requestGeneration = scopeGeneration.current;
@@ -413,6 +455,18 @@ export function CourseResearchWorkspace({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             ...courseResearchSelection({ result, task, candidate }),
+            ...(exploratory
+              ? {
+                  destination:
+                    destination === "new"
+                      ? { kind: "new" }
+                      : { kind: "existing", targetId: destination },
+                }
+              : {}),
+            intendedIntake:
+              intendedIntake === undefined
+                ? undefined
+                : intendedIntake.trim() || null,
             verificationAttestations: candidate.fields
               .flatMap((item) => {
                 const attestation =
@@ -476,7 +530,8 @@ export function CourseResearchWorkspace({
       if (
         !response.ok ||
         body.status !== "applied" ||
-        body.readback !== "verified"
+        body.readback !== "verified" ||
+        typeof body.targetId !== "string"
       ) {
         throw new Error("confirmation_failed");
       }
@@ -490,13 +545,13 @@ export function CourseResearchWorkspace({
           ? "已保存并从业务服务重新读取。工作流正在刷新。"
           : "Saved and read back from the business service. Workflow state is refreshing."
       );
-      onApplied();
+      onApplied(body.targetId);
     } catch {
       if (scopeGeneration.current === requestGeneration) {
         setStatusMessage(
           isChinese
-            ? "确认失败或记录已变化。请刷新并重新审核。"
-            : "Confirmation failed or the record changed. Refresh and review again."
+            ? "未能确认保存结果。请先刷新并检查学校申请，再决定是否重新审核。"
+            : "The save could not be verified. Refresh and check your applications before reviewing it again."
         );
       }
     } finally {
@@ -506,11 +561,7 @@ export function CourseResearchWorkspace({
     }
   }
 
-  if (
-    task.workflowKind !== "school_application" ||
-    task.stepKey !== "school_discovery" ||
-    task.targetKind !== "school_application"
-  ) {
+  if (!isCourseResearchScope(task)) {
     return null;
   }
 
@@ -520,6 +571,7 @@ export function CourseResearchWorkspace({
   return (
     <section
       className="space-y-3 border-t border-slate-200 pt-3"
+      data-guidance-result={resultId}
       data-testid="course-research-workspace"
     >
       <div className="flex items-start justify-between gap-2">
@@ -532,6 +584,11 @@ export function CourseResearchWorkspace({
               ? "候选来自本次 AI 研究；引用来源不代表字段已独立核验。"
               : "Candidates come from this AI research turn. A source citation does not mean the field was independently verified."}
           </p>
+          <p className="mt-1 text-xs leading-5 text-slate-600">
+            {isChinese
+              ? "收藏和比较仅保留在当前研究视图中。"
+              : "Shortlist and comparison choices are temporary for this research view."}
+          </p>
         </div>
         {result ? (
           <time
@@ -543,16 +600,118 @@ export function CourseResearchWorkspace({
         ) : null}
       </div>
 
+      {result?.candidates.length ? null : (
+        <p className="text-xs text-slate-600">
+          {isChinese
+            ? "在项目对话中使用 Legal Check 核对模式，并发送您想研究的课程、地区或预算。"
+            : "Use Legal Check in a Project Chat and send the courses, locations or budget you want to research."}
+        </p>
+      )}
       {result && result.candidates.length > 0 ? (
         <>
+          {current ? (
+            <fieldset className="grid gap-2 rounded-lg border border-slate-200 p-3">
+              <legend className="text-xs font-semibold">
+                {isChinese ? "保存课程前" : "Before saving a course"}
+              </legend>
+              {exploratory ? (
+                <label className="grid gap-1 text-xs">
+                  {isChinese ? "保存到" : "Save to"}
+                  <select
+                    className="min-h-9 rounded border px-2"
+                    data-testid="course-save-destination"
+                    disabled={busyCandidate !== null || confirming}
+                    onChange={(event) => {
+                      setDestination(event.target.value);
+                      setProposal(null);
+                      setConfirmationToken(null);
+                    }}
+                    value={destination}
+                  >
+                    <option value="">
+                      {isChinese ? "请选择目标" : "Choose a destination"}
+                    </option>
+                    <option value="new">
+                      {isChinese ? "新建学校申请" : "New School Application"}
+                    </option>
+                    {schools.map((school) => (
+                      <option key={school.id} value={school.id}>
+                        {school.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+              <label className="grid gap-1 text-xs" data-testid="course-intake">
+                {isChinese
+                  ? "您计划的入学时间（可选）"
+                  : "Your intended intake (optional)"}
+                <input
+                  className="min-h-9 rounded border px-2"
+                  disabled={busyCandidate !== null || confirming}
+                  maxLength={120}
+                  onChange={(event) => {
+                    setIntendedIntake(event.target.value);
+                    setProposal(null);
+                    setConfirmationToken(null);
+                  }}
+                  value={intendedIntake ?? ""}
+                />
+              </label>
+              <button
+                className="justify-self-start rounded-md border px-2 py-1.5 text-xs font-semibold"
+                disabled={busyCandidate !== null || confirming}
+                onClick={() => {
+                  setIntendedIntake("");
+                  setProposal(null);
+                  setConfirmationToken(null);
+                }}
+                type="button"
+              >
+                {isChinese ? "暂不确定入学时间" : "Leave intake unresolved"}
+              </button>
+              <output className="block text-sm font-medium">
+                {candidateLabel ??
+                  (isChinese ? "尚未选择课程" : "No course selected")}
+              </output>
+              <button
+                className="min-h-9 justify-self-start rounded-md bg-blue-900 px-3 text-sm font-semibold text-white disabled:opacity-50"
+                data-testid="course-preview-action"
+                disabled={
+                  !selectedCandidate ||
+                  !validDestination ||
+                  busyCandidate !== null ||
+                  confirming
+                }
+                onClick={() => {
+                  if (selectedCandidate) {
+                    createSelectionPreview(selectedCandidate).catch(
+                      () => undefined
+                    );
+                  }
+                }}
+                type="button"
+              >
+                {isChinese ? "预览申请修改" : "Preview application changes"}
+              </button>
+              <p className="text-xs text-slate-600">
+                {isChinese
+                  ? "研究显示的时间仅供参考。更换学校或课程时，如未填写计划，入学时间将留待确认。"
+                  : "Research dates are for comparison. When you change school or course, leave this blank if you want to decide the intake later."}
+              </p>
+            </fieldset>
+          ) : null}
           {current ? null : (
             <output className="block rounded-lg bg-amber-50 p-2 text-xs leading-5 text-amber-950">
               {isChinese
                 ? "这些结果对应较早的目标版本。可查看和比较，但不能用于课程修改预览。"
-                : "These results belong to an earlier target revision. You can inspect and compare them, but cannot use them to create a course change preview."}
+                : "The application information has changed since this research. You can inspect and compare these results, but cannot use them to preview a course change."}
             </output>
           )}
-          <fieldset className="grid gap-2 sm:grid-cols-2">
+          <fieldset
+            className="grid gap-2 sm:grid-cols-2"
+            data-testid="course-candidates"
+          >
             <legend className="sr-only">
               {isChinese ? "课程筛选" : "Course filters"}
             </legend>
@@ -677,18 +836,29 @@ export function CourseResearchWorkspace({
                             : "Compare"}
                       </button>
                       <button
+                        aria-pressed={candidateId === candidate.candidateId}
                         className="min-h-8 rounded-md border border-blue-700 px-2 text-xs font-semibold text-blue-900 disabled:opacity-50"
                         disabled={
                           !current ||
-                          busyCandidate === candidate.candidateId ||
+                          busyCandidate !== null ||
+                          confirming ||
                           !chatId
                         }
-                        onClick={async () => {
-                          await createSelectionPreview(candidate);
+                        onClick={() => {
+                          setCandidateId(candidate.candidateId);
+                          setProposal(null);
+                          setConfirmationToken(null);
+                          setStatusMessage(null);
                         }}
                         type="button"
                       >
-                        {isChinese ? "选择并预览" : "Select and preview"}
+                        {candidateId === candidate.candidateId
+                          ? isChinese
+                            ? "已选择课程"
+                            : "Course selected"
+                          : isChinese
+                            ? "选择此课程"
+                            : "Choose this course"}
                       </button>
                     </div>
                   </div>
@@ -967,7 +1137,7 @@ export function CourseResearchWorkspace({
                 structured_result_unavailable:
                   "The answer was preserved, but structured course results are unavailable for this turn. Retry the research request.",
                 historical_results_stale:
-                  "These candidates were generated against older task revisions. Rerun research before relying on them.",
+                  "The application information has changed since these candidates were generated. Run the research again before relying on them.",
               }[emptyState]}
         </p>
       )}

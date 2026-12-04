@@ -9,6 +9,7 @@ import { activeStepSelectionV1Schema } from "@/lib/workspace/active-step-context
 import {
   boundCourseResearchResultSchema,
   courseResearchFieldV1Schema,
+  isCourseResearchScope,
 } from "@/lib/workspace/course-research";
 import { issueCourseVerificationAttestation } from "@/lib/workspace/course-verification-attestation";
 import { loadProjectStateForActor } from "@/lib/workspace/project-state-server";
@@ -132,9 +133,7 @@ export async function POST(
     );
     if (
       !task ||
-      task.workflowKind !== "school_application" ||
-      task.stepKey !== "school_discovery" ||
-      task.targetKind !== "school_application" ||
+      !isCourseResearchScope(task) ||
       task.targetId !== input.selection.targetId ||
       task.projectId !== projectId ||
       task.definitionVersion !== input.selection.definitionVersion ||

@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import postgres from "postgres";
@@ -31,8 +31,24 @@ async function main(): Promise<void> {
   }
 
   let configuredTarget: ReturnType<typeof safeDatabaseIdentity>;
+  let localSocket = false;
   try {
-    configuredTarget = safeDatabaseIdentity(connectionString);
+    const url = new URL(connectionString);
+    const socket = process.env.PGHOST;
+    const port = process.env.PGPORT ?? "5432";
+    localSocket = !url.hostname && Boolean(socket && isAbsolute(socket));
+    if (
+      localSocket &&
+      /^postgres(?:ql)?:\/\/\/[A-Za-z0-9_]+$/u.test(connectionString) &&
+      /^\d{1,5}$/u.test(port)
+    ) {
+      configuredTarget = {
+        database: url.pathname.slice(1),
+        server: `local Unix socket:${port}`,
+      };
+    } else {
+      configuredTarget = safeDatabaseIdentity(connectionString);
+    }
     if (!preflightOnly) {
       assertExpectedDatabase(configuredTarget.database, expectedDatabase ?? "");
     }
@@ -56,14 +72,22 @@ async function main(): Promise<void> {
     const client = postgres(connectionString, { max: 1, connect_timeout: 5 });
     sql = client;
     const actualRows = await client<
-      { database: string }[]
-    >`select current_database() as database`;
+      { database: string; is_socket: boolean; port: string; role: string }[]
+    >`select current_database() as database, inet_server_addr() is null as is_socket, current_setting('port') as port, current_user as role`;
     const actualDatabase = actualRows[0]?.database;
     if (!actualDatabase) {
       throw new Error("database_identity_unavailable");
     }
     if (!preflightOnly) {
       assertExpectedDatabase(actualDatabase, expectedDatabase ?? "");
+    }
+    if (
+      localSocket &&
+      (!actualRows[0]?.is_socket ||
+        actualRows[0].port !== (process.env.PGPORT ?? "5432") ||
+        actualRows[0].role !== (process.env.PGUSERNAME ?? process.env.PGUSER))
+    ) {
+      throw new Error("migration_socket_identity_mismatch");
     }
     const summary = await createMigrationPreflight({
       target: () => ({ ...configuredTarget, database: actualDatabase }),

@@ -68,6 +68,7 @@ export function ProjectEntryPanel({
   copy,
   locale,
   onOpenProjectChat,
+  onProjectChatCreated,
   onSelectedProjectChange,
   clearSelectionSignal,
   navigationBusy,
@@ -85,6 +86,7 @@ export function ProjectEntryPanel({
   copy: ProjectEntryCopy;
   locale: string;
   onOpenProjectChat: (chatId: string) => Promise<void> | void;
+  onProjectChatCreated?: (projectId: string) => void;
   /** The second argument is the selected Project record, when known. */
   onSelectedProjectChange: (
     projectId: string | null,
@@ -380,6 +382,9 @@ export function ProjectEntryPanel({
       return;
     }
     const chat = await navigation.result;
+    if (chat) {
+      onProjectChatCreated?.(chat.projectId);
+    }
     if (
       chat &&
       !navigationBusyRef.current &&

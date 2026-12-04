@@ -41,12 +41,15 @@ class MemoryEvidencePersistence implements ProjectDocumentEvidencePersistence {
   async canExtract() {
     return this.allowed;
   }
-  async findReplay(input: { parserVersion: string; sourceSha256: string }) {
+  async findReplay(input: {
+    parserVersion: string;
+    source: VerifiedEvidenceSource;
+  }) {
     return (
       this.runs.find(
         (run) =>
           run.parserVersion === input.parserVersion &&
-          run.sourceSha256 === input.sourceSha256
+          run.sourceSha256 === input.source.sha256
       ) ?? null
     );
   }

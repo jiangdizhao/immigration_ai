@@ -4,6 +4,8 @@ import type { ExistingFactForExtraction } from "@/lib/project-facts/extraction";
 import type { createProjectFactReviewService } from "@/lib/project-facts/review";
 import type { ProjectDocumentEvidencePersistence } from "./evidence";
 import { createProjectFactEvidenceProposalService } from "./evidence-to-facts";
+import type { DocumentInterpretation } from "./interpretation";
+import type { ProjectDocumentFactRecognition } from "./types";
 
 /**
  * Phase 14-B R1-03: the Project Document side of the Document → Facts integration.
@@ -23,7 +25,9 @@ import { createProjectFactEvidenceProposalService } from "./evidence-to-facts";
  */
 
 export type EvidenceRunCompletedResult = {
+  recognition?: ProjectDocumentFactRecognition;
   proposedCount: number;
+  failedCount: number;
   skippedBecauseRunIncomplete: boolean;
   conflictKeys: string[];
 };
@@ -38,7 +42,7 @@ export type EvidenceRunCompletedHook = (input: {
   projectId: string;
   runId: string;
   expectedProjectRevision: number;
-  operationId: string;
+  interpretation?: DocumentInterpretation;
 }) => Promise<EvidenceRunCompletedResult>;
 
 /**
@@ -49,7 +53,7 @@ export type EvidenceRunCompletedHook = (input: {
 export function createEvidenceRunCompletedHook(input: {
   persistence: Pick<
     ProjectDocumentEvidencePersistence,
-    "issueReference" | "findRunForReferenceIssue"
+    "issueReference" | "issueReferences" | "findRunForReferenceIssue"
   >;
   existingFacts: (request: {
     actorUserId: string;
@@ -74,6 +78,7 @@ export function createEvidenceRunCompletedHook(input: {
       // Unknown or unauthorised run: propose nothing rather than guess.
       return {
         proposedCount: 0,
+        failedCount: 0,
         skippedBecauseRunIncomplete: true,
         conflictKeys: [],
       };
@@ -84,13 +89,21 @@ export function createEvidenceRunCompletedHook(input: {
         projectId: request.projectId,
         expectedProjectRevision: request.expectedProjectRevision,
       },
-      operationId: request.operationId,
+      operationId: `${request.interpretation ? "project-interpreted-facts" : "project-extracted-facts"}:${run.id}`,
       run,
+      interpretation: request.interpretation,
     });
     return {
-      proposedCount: result.proposedDrafts.length,
+      proposedCount: result.proposedCount,
+      failedCount: result.failedCount,
       skippedBecauseRunIncomplete: result.skippedBecauseRunIncomplete,
       conflictKeys: result.conflictKeys,
+      recognition:
+        result.extraction.drafts.length > 0
+          ? "recognized"
+          : result.extraction.duplicatesSkipped > 0
+            ? "already_recorded"
+            : "no_supported_fields",
     };
   };
 }

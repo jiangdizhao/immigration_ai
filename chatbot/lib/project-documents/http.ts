@@ -7,7 +7,26 @@ import {
   normalizeOriginalFilename,
   validateMatterDocument,
 } from "@/lib/matter-documents/validation";
-import { PROJECT_DOCUMENT_IMPORT_NOTICE_VERSION } from "./types";
+import {
+  DOCUMENT_INTERPRETATION_NOTICE,
+  type DocumentInterpretation,
+  documentInterpretationSchema,
+  type InterpretationReview,
+  interpretationReview,
+  interpretationReviewRequest,
+  type ReviewedDocumentField,
+  reviewedDocumentFields,
+} from "./interpretation";
+import {
+  MAX_PROJECT_DOCUMENT_CONTENT_PAGES,
+  MAX_PROJECT_EVIDENCE_CANDIDATES,
+  MAX_PROJECT_EVIDENCE_EXCERPT_CHARS,
+  PROJECT_DOCUMENT_CONTENT_PAGE_SIZE,
+  PROJECT_DOCUMENT_IMPORT_NOTICE_VERSION,
+  type ProjectDocumentContentPage,
+  type ProjectDocumentFactRecognition,
+  type ProjectDocumentProcessingSummary,
+} from "./types";
 
 const UUID = z
   .string()
@@ -60,9 +79,13 @@ export type ProjectDocumentPublicMetadata = {
   lifecycle: "active" | "withdrawn" | "deletion_pending" | "deleted";
   originKind: "direct_upload" | "explicit_chat_import";
   canonicalMime: string;
+  displayName?: string;
   byteSize: number;
   storageStatus: "pending" | "stored" | "failed" | "cleanup_pending";
   securityStatus: "pending" | "clean" | "rejected" | "failed";
+  processingAvailable?: boolean;
+  createdAt?: string;
+  processing?: ProjectDocumentProcessingSummary;
 };
 
 export type ProjectDocumentOperationResponse = {
@@ -94,6 +117,24 @@ export type ProjectDocumentDownload = {
  * not accepted here as a substitute for A1.1 persistence.
  */
 export interface ProjectDocumentCustomerApplication {
+  reviewedInformation?(input: {
+    actorUserId: string;
+    projectId: string;
+  }): Promise<ReviewedDocumentField[]>;
+  interpretation?(input: {
+    actorUserId: string;
+    projectId: string;
+    assetId: string;
+    versionId: string;
+    runId: string;
+    interpret: boolean;
+    review?: { revision: number; entries: InterpretationReview };
+  }): Promise<{
+    status: string;
+    proposal?: DocumentInterpretation;
+    review?: InterpretationReview;
+    reviewRevision?: number;
+  } | null>;
   listMetadata(input: {
     actorUserId: string;
     projectId: string;
@@ -110,6 +151,7 @@ export interface ProjectDocumentCustomerApplication {
     formatId: string;
     sha256: string;
     bytes: Uint8Array;
+    localConsent?: true;
   }): Promise<ProjectDocumentOperationResponse>;
   issueImportConsentAcknowledgement(input: {
     actorUserId: string;
@@ -157,6 +199,23 @@ export interface ProjectDocumentCustomerApplication {
    * composition performs the byte read, re-checks the authenticated scan attestation and
    * the extraction permission, then records the immutable run.
    */
+  scanDocument?(input: {
+    actorUserId: string;
+    projectId: string;
+    assetId: string;
+    versionId: string;
+  }): Promise<{
+    securityStatus: "pending" | "clean" | "rejected" | "failed";
+    projectRevision: number;
+  }>;
+  readExtractedContent?(input: {
+    actorUserId: string;
+    projectId: string;
+    assetId: string;
+    versionId: string;
+    runId: string;
+    page: number;
+  }): Promise<ProjectDocumentContentPage | null>;
   extractEvidence?(input: {
     actorUserId: string;
     projectId: string;
@@ -193,6 +252,13 @@ export type ProjectDocumentHttpDependencies = {
   /** Independent readiness gate. Production currently has no trusted provider. */
   trustedLiveReadiness: () => Promise<boolean>;
   application: ProjectDocumentCustomerApplication | null;
+  localNoticeVersion?: string;
+  onInterpretationReviewed?: (input: {
+    actorUserId: string;
+    projectId: string;
+    runId: string;
+    interpretation: DocumentInterpretation;
+  }) => Promise<{ proposedCount: number; failedCount: number }>;
   /**
    * Phase 14-B R1-03: invoked after a successful evidence extraction so the Project Facts
    * candidates are proposed. Optional and best effort: a failure here never turns a
@@ -203,8 +269,12 @@ export type ProjectDocumentHttpDependencies = {
     projectId: string;
     runId: string;
     expectedProjectRevision: number;
-    operationId: string;
-  }) => Promise<unknown>;
+  }) => Promise<{
+    proposedCount: number;
+    failedCount: number;
+    skippedBecauseRunIncomplete: boolean;
+    recognition?: ProjectDocumentFactRecognition;
+  }>;
   rateLimit?: (input: {
     actorUserId: string;
     projectId: string;
@@ -262,8 +332,61 @@ const extractBodySchema = z
     operationId: OPERATION_ID,
     expectedProjectRevision: EXPECTED_REVISION,
     versionId: UUID,
+    action: z.enum(["scan", "extract"]).optional(),
   })
   .strict();
+const contentPage = z
+  .number()
+  .int()
+  .min(1)
+  .max(MAX_PROJECT_DOCUMENT_CONTENT_PAGES);
+const locatorPosition = z.number().int().nonnegative().safe();
+const contentLocator = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("line"),
+    start: locatorPosition,
+    end: locatorPosition,
+  }),
+  z.object({
+    kind: z.literal("row"),
+    start: locatorPosition,
+    end: locatorPosition,
+  }),
+  z.object({
+    kind: z.literal("json_path"),
+    path: z.string().max(MAX_PROJECT_EVIDENCE_EXCERPT_CHARS),
+  }),
+  z.object({ kind: z.literal("page"), page: locatorPosition }),
+  z.object({
+    kind: z.literal("block"),
+    start: locatorPosition,
+    end: locatorPosition,
+  }),
+  z.object({
+    kind: z.literal("sheet_row"),
+    sheet: z.string().max(128),
+    start: locatorPosition,
+    end: locatorPosition,
+  }),
+  z.object({ kind: z.literal("image"), image: locatorPosition }),
+  z.object({ kind: z.literal("unsupported") }),
+]);
+const contentResponseSchema = z.object({
+  versionId: UUID,
+  runId: UUID,
+  page: contentPage,
+  status: z.enum(["complete", "partial"]),
+  totalSections: z.number().int().min(0).max(MAX_PROJECT_EVIDENCE_CANDIDATES),
+  sections: z
+    .array(
+      z.object({
+        ordinal: z.number().int().min(1).max(MAX_PROJECT_EVIDENCE_CANDIDATES),
+        locator: contentLocator,
+        excerpt: z.string().max(MAX_PROJECT_EVIDENCE_EXCERPT_CHARS),
+      })
+    )
+    .max(PROJECT_DOCUMENT_CONTENT_PAGE_SIZE),
+});
 const publicOperationResponseSchema = z.object({
   operationId: OPERATION_ID,
   assetId: UUID,
@@ -334,7 +457,10 @@ function applicationFailureResponse(
   }
 }
 
-async function boundedJson(request: Request): Promise<unknown> {
+async function boundedJson(
+  request: Request,
+  limit = JSON_BODY_LIMIT
+): Promise<unknown> {
   const contentType = request.headers.get("content-type") ?? "";
   if (!/^application\/json(?:\s*;|$)/iu.test(contentType)) {
     throw new TypeError("invalid_json");
@@ -342,7 +468,7 @@ async function boundedJson(request: Request): Promise<unknown> {
   const declared = request.headers.get("content-length");
   if (
     declared !== null &&
-    (!/^\d+$/u.test(declared) || Number(declared) > JSON_BODY_LIMIT)
+    (!/^\d+$/u.test(declared) || Number(declared) > limit)
   ) {
     throw new RangeError("body_too_large");
   }
@@ -359,7 +485,7 @@ async function boundedJson(request: Request): Promise<unknown> {
         break;
       }
       size += value.byteLength;
-      if (size > JSON_BODY_LIMIT) {
+      if (size > limit) {
         await reader.cancel().catch(() => undefined);
         throw new RangeError("body_too_large");
       }
@@ -429,9 +555,31 @@ function safeMetadata(value: ProjectDocumentPublicMetadata) {
     lifecycle: value.lifecycle,
     originKind: value.originKind,
     canonicalMime: value.canonicalMime,
+    ...(value.lifecycle === "active" &&
+    typeof value.displayName === "string" &&
+    value.displayName.length <= 255
+      ? { displayName: value.displayName }
+      : {}),
     byteSize: value.byteSize,
     storageStatus: value.storageStatus,
     securityStatus: value.securityStatus,
+    ...(typeof value.processingAvailable === "boolean"
+      ? { processingAvailable: value.processingAvailable }
+      : {}),
+    ...(value.createdAt ? { createdAt: value.createdAt } : {}),
+    ...(value.processing &&
+    value.processingAvailable === true &&
+    value.lifecycle === "active" &&
+    value.storageStatus === "stored" &&
+    value.securityStatus === "clean"
+      ? {
+          processing: {
+            status: value.processing.status,
+            runId: value.processing.runId,
+            candidateCount: value.processing.candidateCount,
+          },
+        }
+      : {}),
   };
 }
 
@@ -543,6 +691,223 @@ export function createProjectDocumentHandlers(
   }
 
   return {
+    async readReviewedInformation(request: Request, projectId: string) {
+      const auth = await access(request, projectId, "read");
+      if ("response" in auth) {
+        return auth.response;
+      }
+      if (!auth.application.reviewedInformation) {
+        return error("Reviewed information is unavailable.", 503);
+      }
+      try {
+        const fields = await auth.application.reviewedInformation({
+          actorUserId: auth.actorUserId,
+          projectId,
+        });
+        return json({ fields: reviewedDocumentFields.parse(fields) });
+      } catch (cause) {
+        return applicationFailureResponse(
+          cause,
+          "Reviewed information is unavailable."
+        );
+      }
+    },
+    async interpretDocument(
+      request: Request,
+      projectId: string,
+      assetId: string
+    ) {
+      const interpret = request.method === "POST";
+      const reviewing = request.method === "PATCH";
+      const auth = await access(
+        request,
+        projectId,
+        interpret || reviewing ? "extract" : "read"
+      );
+      if ("response" in auth) {
+        return auth.response;
+      }
+      if (!UUID.safeParse(assetId).success) {
+        return error("Document not found.", 404);
+      }
+      const target = z.object({ versionId: UUID, runId: UUID });
+      const search = new URL(request.url).searchParams;
+      let parsed: z.SafeParseReturnType<
+        unknown,
+        { versionId: string; runId: string }
+      >;
+      let review: z.infer<typeof interpretationReviewRequest> | undefined;
+      if (interpret || reviewing) {
+        const origin = request.headers.get("origin");
+        const requestUrl = new URL(request.url);
+        const host = request.headers.get("host");
+        if (
+          request.headers.get("sec-fetch-site") === "cross-site" ||
+          (origin &&
+            origin !== requestUrl.origin &&
+            origin !== `${requestUrl.protocol}//${host}`)
+        ) {
+          return error("Invalid document request.", 403);
+        }
+        try {
+          const body = await boundedJson(
+            request,
+            reviewing ? 21_000 : JSON_BODY_LIMIT
+          );
+          if (reviewing) {
+            const result = target
+              .extend({ review: interpretationReviewRequest })
+              .strict()
+              .safeParse(body);
+            parsed = result;
+            review = result.success ? result.data.review : undefined;
+          } else {
+            parsed = target
+              .extend({ consent: z.literal(DOCUMENT_INTERPRETATION_NOTICE) })
+              .strict()
+              .safeParse(body);
+          }
+        } catch (cause) {
+          return error(
+            "Invalid document request.",
+            cause instanceof RangeError ? 413 : 400
+          );
+        }
+      } else {
+        parsed = target.safeParse({
+          versionId: search.get("versionId"),
+          runId: search.get("runId"),
+        });
+      }
+      if (!parsed.success) {
+        return error("Invalid document request.", 400);
+      }
+      if (!auth.application.interpretation) {
+        return error("Document interpretation is unavailable.", 503);
+      }
+      try {
+        const result = await auth.application.interpretation({
+          ...target.parse(parsed.data),
+          actorUserId: auth.actorUserId,
+          projectId,
+          assetId,
+          interpret,
+          review,
+        });
+        if (!result) {
+          return error("Document not found.", 404);
+        }
+        let facts: { proposedCount: number; failedCount: number } | undefined;
+        if (
+          reviewing &&
+          result.proposal &&
+          result.review &&
+          deps.onInterpretationReviewed
+        ) {
+          const proposal = result.proposal;
+          const fields = proposal.fields.filter(
+            (field, index) =>
+              (field.key === "applicant_name" || field.key === "birth_date") &&
+              result.review?.some(
+                (entry) =>
+                  entry.index === index &&
+                  entry.decision === "accept" &&
+                  entry.value === field.value
+              )
+          );
+          if (fields.length) {
+            try {
+              const outcome = await deps.onInterpretationReviewed({
+                actorUserId: auth.actorUserId,
+                projectId,
+                runId: parsed.data.runId,
+                interpretation: { ...proposal, fields },
+              });
+              facts = {
+                proposedCount: outcome.proposedCount,
+                failedCount: outcome.failedCount,
+              };
+            } catch {
+              facts = { proposedCount: 0, failedCount: fields.length };
+            }
+          }
+        }
+        return json(
+          {
+            status: result.status,
+            ...(result.proposal
+              ? {
+                  proposal: documentInterpretationSchema.parse(result.proposal),
+                }
+              : {}),
+            ...(result.review
+              ? {
+                  review: interpretationReview.parse(result.review),
+                  reviewRevision: result.reviewRevision,
+                }
+              : {}),
+            ...(facts ? { facts } : {}),
+          },
+          result.status === "conflict" ? 409 : 200
+        );
+      } catch (cause) {
+        return applicationFailureResponse(
+          cause,
+          "Document interpretation is unavailable."
+        );
+      }
+    },
+    async readExtractedContent(
+      request: Request,
+      projectId: string,
+      assetId: string
+    ): Promise<Response> {
+      const auth = await access(request, projectId, "read");
+      if ("response" in auth) {
+        return auth.response;
+      }
+      if (!UUID.safeParse(assetId).success) {
+        return error("Document not found.", 404);
+      }
+      const search = new URL(request.url).searchParams;
+      const versionId = UUID.safeParse(search.get("versionId"));
+      const runId = UUID.safeParse(search.get("runId"));
+      const page = contentPage.safeParse(Number(search.get("page") ?? "1"));
+      if (!versionId.success || !runId.success || !page.success) {
+        return error("Invalid document request.", 400);
+      }
+      if (!auth.application.readExtractedContent) {
+        return error("Extracted content is unavailable.", 503);
+      }
+      try {
+        const content = await auth.application.readExtractedContent({
+          actorUserId: auth.actorUserId,
+          projectId,
+          assetId,
+          versionId: versionId.data,
+          runId: runId.data,
+          page: page.data,
+        });
+        if (!content) {
+          return error("Extracted content not found.", 404);
+        }
+        const view = contentResponseSchema.parse(content);
+        if (
+          view.versionId !== versionId.data ||
+          view.runId !== runId.data ||
+          view.page !== page.data
+        ) {
+          throw new TypeError("invalid_content_page");
+        }
+        return json({ content: view });
+      } catch (cause) {
+        return applicationFailureResponse(
+          cause,
+          "Extracted content is unavailable."
+        );
+      }
+    },
+
     async list(request: Request, projectId: string): Promise<Response> {
       const auth = await access(request, projectId, "list");
       if ("response" in auth) {
@@ -564,6 +929,16 @@ export function createProjectDocumentHandlers(
       const auth = await access(request, projectId, "upload");
       if ("response" in auth) {
         return auth.response;
+      }
+      const localConsent = deps.localNoticeVersion
+        ? request.headers.get("x-project-document-local-consent") ===
+          deps.localNoticeVersion
+        : undefined;
+      if (localConsent === false) {
+        return error(
+          "Accept the local file preparation notice to continue.",
+          400
+        );
       }
       const headers = uploadHeadersSchema.safeParse({
         operationId: request.headers.get("x-operation-id"),
@@ -591,6 +966,12 @@ export function createProjectDocumentHandlers(
           filename,
           declaredMimeType,
         });
+        if (
+          localConsent &&
+          !["pdf", "docx", "jpeg", "png"].includes(validated.format.id)
+        ) {
+          return error("Upload a PDF, DOCX, JPG or PNG file.", 415);
+        }
         const receipt = safeOperationResponse(
           await auth.application.createDirectUpload({
             actorUserId: auth.actorUserId,
@@ -603,6 +984,7 @@ export function createProjectDocumentHandlers(
             formatId: validated.format.id,
             sha256: sha256(bytes),
             bytes,
+            ...(localConsent ? { localConsent: true as const } : {}),
           }),
           headers.data.operationId
         );
@@ -876,6 +1258,30 @@ export function createProjectDocumentHandlers(
       if (!body.success) {
         return error("Invalid document request.", 400);
       }
+      if (body.data.action === "scan") {
+        if (!auth.application.scanDocument) {
+          return error("Document scanning is unavailable.", 503);
+        }
+        try {
+          const result = await auth.application.scanDocument({
+            actorUserId: auth.actorUserId,
+            projectId,
+            assetId,
+            versionId: body.data.versionId,
+          });
+          return json({
+            scan: {
+              securityStatus: result.securityStatus,
+              projectRevision: result.projectRevision,
+            },
+          });
+        } catch (cause) {
+          return applicationFailureResponse(
+            cause,
+            "Document scanning is unavailable."
+          );
+        }
+      }
       // Evidence extraction exists only where the runtime composes it (storage + scan).
       if (!auth.application.extractEvidence) {
         return error("Document processing is unavailable.", 503);
@@ -903,20 +1309,29 @@ export function createProjectDocumentHandlers(
       // Proposed Project Facts are a follow-on effect: a failure here is reported to the
       // caller but never turns a successful extraction into an error, and nothing is
       // auto-confirmed.
-      let facts: { proposedCount: number } | null = null;
+      let facts: {
+        proposedCount: number;
+        failedCount: number;
+        skipped: boolean;
+        recognition?: ProjectDocumentFactRecognition;
+      } | null = null;
       if (
         deps.onEvidenceRunCompleted &&
         (result.status === "complete" || result.status === "partial")
       ) {
         try {
-          const hookResult = (await deps.onEvidenceRunCompleted({
+          const hookResult = await deps.onEvidenceRunCompleted({
             actorUserId: auth.actorUserId,
             projectId,
             runId: result.runId,
             expectedProjectRevision: result.projectRevision,
-            operationId: `${body.data.operationId}:propose-facts`,
-          })) as { proposedCount?: number } | null;
-          facts = { proposedCount: hookResult?.proposedCount ?? 0 };
+          });
+          facts = {
+            proposedCount: hookResult.proposedCount,
+            failedCount: hookResult.failedCount,
+            skipped: hookResult.skippedBecauseRunIncomplete,
+            recognition: hookResult.recognition,
+          };
         } catch {
           facts = null;
         }

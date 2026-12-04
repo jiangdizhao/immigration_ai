@@ -12,6 +12,7 @@ export function student500ProjectStateInput(
       applicationPlace: detail.context.applicationPlace,
       coeStatus: detail.context.coeStatus,
       entryRoute: detail.context.entryRoute,
+      oshcEvidence: detail.context.oshcEvidence,
       schoolApplicationId: detail.context.schoolApplicationId,
     },
     createdAt: detail.createdAt,

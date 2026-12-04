@@ -130,7 +130,7 @@ test("never invents subject identity or values that are not explicitly labelled"
   assert.equal(unlabelled.unitsWithoutFields, 1);
 });
 
-test("ignores units with no recognised document kind or no issued evidence ref", () => {
+test("generic documents propose explicit identity without treating unissued content as enrolment evidence", () => {
   const result = extractProjectFactCandidates({
     candidates: [
       candidate(1, "Student name: Lin Wei\nCourse name: Fine Arts"),
@@ -138,10 +138,23 @@ test("ignores units with no recognised document kind or no issued evidence ref",
     ],
     refsByOrdinal: REFS,
   });
-  assert.deepEqual(result.drafts, []);
-  assert.equal(result.unitsWithoutFields, 2);
+  assert.deepEqual(
+    result.drafts.map(({ key, value, sourceEvidenceRef }) => ({
+      key,
+      value,
+      sourceEvidenceRef,
+    })),
+    [
+      {
+        key: "applicant.full_name",
+        value: "Lin Wei",
+        sourceEvidenceRef: "evidence-ref-1",
+      },
+    ]
+  );
+  assert.equal(result.unitsWithoutFields, 1);
   // A unit with no issued reference cannot characterise the document either.
-  assert.deepEqual(result.documentKinds, []);
+  assert.deepEqual(result.documentKinds, ["unknown"]);
 });
 
 test("the document kind is decided per document, not per paragraph", () => {

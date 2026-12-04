@@ -20,6 +20,7 @@ import {
   type ProjectStateProvenance,
   type ProjectStateSchoolApplication,
   type ProjectStateStudent500,
+  unavailableCommercialTarget,
 } from "@/lib/workspace/project-state";
 import { getWorkspaceCopy } from "@/lib/workspace-copy";
 
@@ -55,6 +56,7 @@ function schoolApplication(input: {
   return {
     applicationId: input.id,
     course: { catalogId: null, title: `${input.institution} nursing course` },
+    commercial: unavailableCommercialTarget(),
     institution: { catalogId: null, name: input.institution },
     intake: { id: null, label: input.intake },
     linkedAdmissionsCase: input.linkedAdmission ?? null,
@@ -111,6 +113,7 @@ function student500(input: {
   return {
     applicationId: input.id,
     applicationPlace: "unknown",
+    commercial: unavailableCommercialTarget(),
     coeStatus: "unknown",
     entryRoute: route,
     missingInformationCodes: [],

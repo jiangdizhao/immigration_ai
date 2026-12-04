@@ -1,3 +1,4 @@
+import { projectDocumentReadiness } from "@/lib/project-documents/local-runtime";
 import "server-only";
 
 import { auth } from "@/app/(auth)/auth";
@@ -21,6 +22,7 @@ import { student500SchemaAvailable } from "@/lib/db/student-500-schema-availabil
 import { submissionAuthorizationSchemaAvailable } from "@/lib/db/submission-authorization-schema-availability";
 import { PROJECT_STATE_FACT_SOURCE_MAX } from "@/lib/project-facts/facts";
 import { projectFactServices } from "@/lib/project-facts/runtime";
+import { projectChatWritesEnabled } from "@/lib/projects/chat-policy";
 import {
   SCHOOL_ADMISSIONS_MAX_CASES_PER_PROJECT,
   schoolAdmissionsEnabled,
@@ -163,6 +165,9 @@ async function readSchoolApplications(input: {
             institution: detail.institution,
             intake: detail.intake,
             missingDataCodes: detail.missingDataCodes,
+            invalidReferenceRecordId: detail.references.find(
+              (entry) => !entry.revokedAt && (!entry.available || entry.changed)
+            )?.referenceRecordId,
             packageStale: detail.packageStale,
             projectId: detail.projectId,
             revision: detail.revision,
@@ -286,6 +291,10 @@ async function readAdmissions(input: {
           originKind: detail.originKind,
           preparationStale: detail.preparationStale,
           preparationState: detail.preparationState,
+          preparationVersion: detail.preparation?.version,
+          preparationConfirmed: detail.preparation
+            ? detail.preparation.confirmedAt !== null
+            : undefined,
           projectId: detail.projectId,
           requirements: detail.requirements.map((requirement) => ({
             code: requirement.code,
@@ -1084,9 +1093,20 @@ export async function loadProjectStateForActor(input: {
   actorType: "guest" | "regular";
   projectId: string;
 }): Promise<ProjectStateLoadResult> {
-  let project: { id: string; status: "active" | "closed"; revision: number };
+  let project: ProjectStateInput["project"];
   try {
-    project = await projectFoundationRepository.authorizeProjectRead(input);
+    const record =
+      await projectFoundationRepository.authorizeProjectRead(input);
+    project = {
+      id: record.id,
+      status: record.status,
+      revision: record.revision,
+      goal: record.goal,
+      canEditGoal:
+        record.ownerUserId === input.actorUserId &&
+        record.status === "active" &&
+        projectChatWritesEnabled(),
+    };
   } catch (error) {
     return {
       kind:
@@ -1139,15 +1159,29 @@ export async function loadProjectStateForActor(input: {
     studentCapability: student500.capability,
   });
 
-  const documentFeatureEnabled =
-    process.env.PHASE13_PROJECT_DOCUMENTS_ENABLED?.trim().toLowerCase() ===
-    "true";
+  const documents = await projectDocumentReadiness();
+  const documentCustomer =
+    documents !== "disabled" &&
+    input.actorType === "regular" &&
+    (await projectFoundationRepository
+      .isRegisteredCustomer(input.actorUserId)
+      .catch(() => false));
   const capabilities = {
     projectDocuments: capability(
-      documentFeatureEnabled ? "unavailable" : "disabled",
-      documentFeatureEnabled
-        ? "trusted_project_document_read_unavailable"
-        : "project_documents_disabled"
+      documents === "disabled"
+        ? "disabled"
+        : documentCustomer
+          ? documents === "available"
+            ? "available"
+            : "unavailable"
+          : "restricted",
+      documents === "disabled"
+        ? "project_documents_disabled"
+        : documentCustomer
+          ? documents === "available"
+            ? null
+            : `project_documents_${documents}`
+          : "project_documents_registered_customer_required"
     ),
     projectFacts: facts.capability,
     schoolAdmissions: admissions.capability,

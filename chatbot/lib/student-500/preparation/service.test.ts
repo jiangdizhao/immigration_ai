@@ -1,3 +1,4 @@
+// biome-ignore-all lint/suspicious/noMisplacedAssertion: shared assertion helpers run inside each invoking test.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Student500PreparationError } from "./contracts";
@@ -383,7 +384,10 @@ test("the GS starter contains only authorized facts and explicit unknowns", asyn
   );
   assert.ok(missing.length >= 1);
   for (const section of missing) {
-    assert.match(section.text, /has not invented any details/u);
+    assert.equal(section.text, "");
+    assert.ok(
+      section.missingInformation.includes("no_authorized_fact_for_section")
+    );
   }
   // Nothing about the applicant's employment, family or finances was invented.
   const allText = draft.draft.sections
@@ -498,6 +502,31 @@ test("a material fact change invalidates dependent versions only", async () => {
   assert.deepEqual(
     staleView.drafts[0]?.sections.map((section) => section.text),
     draft.draft.sections.map((section) => section.text)
+  );
+  const reviewed = await harness.service.saveDraft({
+    actorUserId: OWNER,
+    applicationId: application.id,
+    projectId: PROJECT,
+    baseDraftId: draft.draft.id,
+    edits: [],
+    reviewedUnchanged: true,
+    operationId: "op-review-stale-inv",
+  });
+  assert.equal(reviewed.draft.version, 2);
+  assert.deepEqual(
+    reviewed.draft.sections.map(({ text }) => text),
+    draft.draft.sections.map(({ text }) => text)
+  );
+  await assert.rejects(
+    harness.service.saveDraft({
+      actorUserId: OWNER,
+      applicationId: application.id,
+      projectId: PROJECT,
+      baseDraftId: draft.draft.id,
+      edits: [],
+      reviewedUnchanged: true,
+      operationId: "op-cannot-review-superseded",
+    })
   );
 });
 

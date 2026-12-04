@@ -1017,6 +1017,7 @@ export type WorkspaceCopy = {
     prepSchoolKind: Record<string, string>;
     prepFactsHeading: string;
     prepFactsEmpty: string;
+    prepFactsNoAvailable: string;
     prepFactsUnavailable: string;
     prepFactsSelect: string;
     prepFactsRemove: string;
@@ -1432,12 +1433,12 @@ const zh: WorkspaceCopy = {
       "如需更改申请记录或解决未核实事项，请提交给项目负责人，并使用现有学校申请业务流程。",
   },
   commercialPreparation: {
-    title: "学校申请行政请求",
+    title: "申请协作与行政请求",
     notice:
       "此功能仅用于客户与指定国内支持员工之间的有限行政信息请求和回复。回复来自客户，未经核实，不是证据、专业批准或申请完成状态。不会分享文件、Project Facts、私聊、学生签证材料或提交包；不会更改申请，也不会向学校发送信息。",
     loading: "正在加载授权的行政记录…",
     retry: "刷新",
-    unavailable: "此学校申请的行政请求目前不可用；记录未显示为空。",
+    unavailable: "暂时无法加载协作状态，请重试。",
     noAssignment: "此学校申请目前没有可用的指定国内支持员工。",
     assignmentUnavailable:
       "指定员工或目标版本已不可用。历史记录仍保留，但不能在当前目标上继续请求或回复。",
@@ -1880,7 +1881,7 @@ const zh: WorkspaceCopy = {
       commercialIntent: "服务意向",
       commercialIntentValue: {
         self_service: "自行办理",
-        managed_requested: "已请求托管服务",
+        managed_requested: "希望获得专业协助",
         unknown: "尚未记录",
       },
       setIntent: "保存服务意向",
@@ -2196,11 +2197,11 @@ const zh: WorkspaceCopy = {
     selfNotice:
       "自助服务：您自行准备材料并在系统外提交，系统只记录您报告的操作。",
     managedNotice:
-      "代办服务：需要正式签约、指派、资料授权、专业审核与付款条件；当前权威接口不可用，结果只会显示 UNKNOWN 或未就绪。会员身份不等于代办资格。",
+      "代办服务：需要正式签约、指派、资料授权、专业审核与付款条件；工作区会显示目前可核实的服务条件。会员身份不等于代办资格。",
     checklistHeading: "材料清单",
     requirement: {
       application_target_complete: "学校与课程信息完整",
-      evidence_fact_available: "已确认的项目事实",
+      evidence_fact_available: "准备所需的已确认项目资料",
       evidence_document_available: "可用的授权文件",
       education_source_resolved: "教育目录来源匹配",
       preparation_package_usable: "可用的不可变准备包",
@@ -2238,7 +2239,7 @@ const zh: WorkspaceCopy = {
     draftStoredOriginalLabel: "查看已保存的英文原文",
     draftOutstandingHeading: "仍需完成的检查项",
     draftOutstandingEmpty: "目前没有仍需完成的检查项。",
-    draftUnknownRequirement: "其他检查项（该内部代码暂无本地化名称）",
+    draftUnknownRequirement: "其他待核对事项",
     draftTemplate: {
       application_summary:
         "「{institution} — {course}」的临时准备草稿{intake_clause}。目标信息由客户提供，未经任何院校独立核实；准备包是否可用请以学校申请的准备包状态为准。",
@@ -2396,7 +2397,7 @@ const zh: WorkspaceCopy = {
     optionalHint: "留空即表示由您自行填写，未经核实。",
     statusDraft: "草稿",
     statusPreparing: "准备中",
-    statusPackagePrepared: "准备包已生成",
+    statusPackagePrepared: "准备材料已生成；此记录不代表已递交。",
     statusStale: "资料已变更，准备包已失效",
     statusArchived: "已归档",
     sourceHeading: "资料来源",
@@ -2595,6 +2596,8 @@ const zh: WorkspaceCopy = {
       linked_school_application: "关联的学校申请",
       oshc_evidence: "海外学生健康保险",
       study_evidence_route: "学习证据路径",
+      passport_country: "护照签发国家",
+      education_provider: "教育机构",
     },
     humanReviewHeading: "建议人工复核的原因",
     humanReview: {
@@ -2657,7 +2660,9 @@ const zh: WorkspaceCopy = {
     linkedSchoolHeading: "关联的学校申请",
     linkedSchoolUnavailable: "关联记录当前不可用（可能已被撤销或无权查看）。",
     linkedSchoolStatus: (status: string) =>
-      `学校申请状态：${status}（未经核实）`,
+      status === "package_prepared"
+        ? "准备材料已生成。此学校申请仍未经核实。"
+        : "已关联学校申请，尚未经独立核实。",
     disclosuresHeading: "重要说明",
     disclosure: {
       legal_sources_pending_verification: "法律来源尚未核实。",
@@ -2688,14 +2693,15 @@ const zh: WorkspaceCopy = {
     prepSchoolUnavailable: "无法加载就学证据列表。",
     prepSchoolNoLongerCurrent: "关联的就学证据已不再当前，请重新选择。",
     prepSchoolKind: {
-      admission_case: "入学申请案件（M5.2）",
+      admission_case: "入学申请记录",
       customer_reported_coe: "客户申报的 CoE",
       none: "未关联",
-      school_application: "学校申请（M5.1）",
+      school_application: "学校申请",
     },
     prepFactsHeading: "已选用的已授权事实",
     prepFactsEmpty:
       "还没有选用任何事实。只有您授权用于 AI 处理的事实才会进入草稿。",
+    prepFactsNoAvailable: "目前没有可再选用的事实。已选用的事实仍显示在上方。",
     prepFactsUnavailable: "当前无法读取事实授权状态，因此不会显示任何事实。",
     prepFactsSelect: "选用",
     prepFactsRemove: "移除",
@@ -3320,13 +3326,12 @@ const en: WorkspaceCopy = {
       "Refer application changes or unresolved unverified issues to the Project owner through the existing School Application business process.",
   },
   commercialPreparation: {
-    title: "School Application administrative requests",
+    title: "Application support and requests",
     notice:
       "This is a limited administrative request and reply channel between you and the specifically assigned domestic support worker. Your replies are customer-provided and unverified; they are not evidence, professional approval, or an application-completion state. This does not share files, Project Facts, private Chats, Student 500 material, or package contents; it does not change the application or send anything to a school.",
     loading: "Loading authorized administrative records…",
     retry: "Refresh",
-    unavailable:
-      "Administrative requests for this School Application are unavailable; records are not shown as empty.",
+    unavailable: "Unable to load support status. Please try again.",
     noAssignment:
       "There is no available named domestic support worker for this School Application.",
     assignmentUnavailable:
@@ -3832,8 +3837,8 @@ const en: WorkspaceCopy = {
       },
       commercialIntent: "Service intent",
       commercialIntentValue: {
-        self_service: "DIY",
-        managed_requested: "Managed service requested",
+        self_service: "Manage this application myself",
+        managed_requested: "Request professional support",
         unknown: "Not recorded",
       },
       setIntent: "Save service intent",
@@ -4169,11 +4174,11 @@ const en: WorkspaceCopy = {
     selfNotice:
       "Self-service: you prepare and submit outside this system. Only your own reported actions are recorded here.",
     managedNotice:
-      "Managed service requires a real engagement, assignment, disclosure grant, professional review and payment condition. The authorities are unavailable, so the result can only be UNKNOWN or not ready. Membership is not managed-service entitlement.",
+      "Managed service requires a real engagement, assignment, disclosure grant, professional review and payment condition. The workspace shows which service conditions can currently be verified. Membership is not managed-service entitlement.",
     checklistHeading: "Requirement checklist",
     requirement: {
       application_target_complete: "Institution and course complete",
-      evidence_fact_available: "Confirmed Project facts",
+      evidence_fact_available: "Confirmed Project information for preparation",
       evidence_document_available: "Authorised documents",
       education_source_resolved: "Education catalogue match",
       preparation_package_usable: "Usable immutable package",
@@ -4382,7 +4387,8 @@ const en: WorkspaceCopy = {
       "Leave the catalog IDs empty to record your own unverified details.",
     statusDraft: "Draft",
     statusPreparing: "Preparing",
-    statusPackagePrepared: "Package prepared",
+    statusPackagePrepared:
+      "Preparation package generated; this record does not establish submission.",
     statusStale: "Changed — package invalidated",
     statusArchived: "Archived",
     sourceHeading: "Source of information",
@@ -4601,6 +4607,8 @@ const en: WorkspaceCopy = {
       linked_school_application: "Linked school application",
       oshc_evidence: "Overseas student health cover",
       study_evidence_route: "Study evidence route",
+      passport_country: "Passport-issuing country",
+      education_provider: "Education provider",
     },
     humanReviewHeading: "Reasons for human review",
     humanReview: {
@@ -4666,7 +4674,9 @@ const en: WorkspaceCopy = {
     linkedSchoolUnavailable:
       "The linked record is currently unavailable (revoked, removed, or not yours).",
     linkedSchoolStatus: (status: string) =>
-      `School application status: ${status} (not verified)`,
+      status === "package_prepared"
+        ? "Preparation materials are ready. The School Application has not been independently verified."
+        : "A School Application is linked and has not been independently verified.",
     disclosuresHeading: "Important notices",
     disclosure: {
       legal_sources_pending_verification: "Legal sources are not verified yet.",
@@ -4703,14 +4713,16 @@ const en: WorkspaceCopy = {
     prepSchoolNoLongerCurrent:
       "The linked study evidence is no longer current. Select it again.",
     prepSchoolKind: {
-      admission_case: "Admission case (M5.2)",
+      admission_case: "Admissions record",
       customer_reported_coe: "Customer-reported CoE",
       none: "Not linked",
-      school_application: "School application (M5.1)",
+      school_application: "School Application",
     },
     prepFactsHeading: "Selected authorized facts",
     prepFactsEmpty:
       "No facts selected yet. Only facts you authorized for AI use can appear in a draft.",
+    prepFactsNoAvailable:
+      "No additional eligible facts are available. Any existing selections are listed above.",
     prepFactsUnavailable:
       "Fact authorization cannot be read right now, so no facts are shown.",
     prepFactsSelect: "Select",
@@ -5478,7 +5490,7 @@ export const student500DeepCopy = {
  * Phase 13 M8.1 - submission package copy (en / zh-Hans / zh-Hant).
  *
  * Chinese-first, and deliberately plain about what a package is not: it is not
- * legal advice, not professionally reviewed, and not submitted anywhere.
+ * legal advice or proof of professional review or external submission.
  */
 const M8_EN = {
   build: "Build package version",
@@ -5502,7 +5514,7 @@ const M8_EN = {
       "Legal coverage is partial and not independently verified.",
     not_professionally_reviewed: "No qualified professional has reviewed it.",
     not_submitted_to_any_authority:
-      "Nothing has been submitted to any school or government agency.",
+      "This package record does not establish submission to a school or government agency.",
     customer_reported_evidence_unverified:
       "Customer-reported evidence has not been verified.",
   } as Record<string, string>,
@@ -5573,7 +5585,7 @@ const M8_ZH_HANS: typeof M8_EN = {
     legal_coverage_partial_and_unverified:
       "法律依据覆盖不完整，且未经独立核实。",
     not_professionally_reviewed: "没有任何合资格专业人士审阅过。",
-    not_submitted_to_any_authority: "尚未向任何学校或政府机构提交。",
+    not_submitted_to_any_authority: "此材料记录不证明已向学校或政府机构递交。",
     customer_reported_evidence_unverified: "客户申报的证据尚未核实。",
   } as Record<string, string>,
   empty: "尚未生成材料版本。请先生成一个版本，以便查看并确认确切内容。",
@@ -5640,7 +5652,7 @@ const M8_ZH_HANT: typeof M8_EN = {
     legal_coverage_partial_and_unverified:
       "法律依據覆蓋不完整，且未經獨立核實。",
     not_professionally_reviewed: "沒有任何合資格專業人士審閱過。",
-    not_submitted_to_any_authority: "尚未向任何學校或政府機構提交。",
+    not_submitted_to_any_authority: "此材料記錄不證明已向學校或政府機構遞交。",
     customer_reported_evidence_unverified: "客戶申報的證據尚未核實。",
   } as Record<string, string>,
   empty: "尚未產生材料版本。請先產生一個版本，以便查看並確認確切內容。",

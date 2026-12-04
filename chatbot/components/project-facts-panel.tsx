@@ -10,7 +10,7 @@ import {
   ShieldOff,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   buildFactActionBody,
   type FactActionBody,
@@ -65,52 +65,83 @@ const STATE_STYLES: Record<string, string> = {
 export function ProjectFactsPanel({
   copy,
   enabled,
+  locale = "en",
+  onChanged,
   projectId,
+  reloadRevision,
+  refreshKey,
+  documentVersionId,
+  onExitDocumentReview,
+  onProjection,
 }: {
   copy: FactsCopy;
   enabled: boolean;
+  locale?: string;
+  onChanged?: () => void;
   projectId: string;
+  reloadRevision?: number;
+  refreshKey?: number;
+  documentVersionId?: string;
+  onExitDocumentReview?: () => void;
+  onProjection?: (view: ProjectFactsView | null) => void;
 }) {
   const [state, setState] = useState<PanelState>(
     enabled ? "loading" : "disabled"
   );
-  const [view, setView] = useState<ProjectFactsView | null>(null);
+  const scope = `${projectId}:${reloadRevision ?? 0}:${refreshKey ?? 0}`;
+  const [snapshot, setSnapshot] = useState<{
+    scope: string;
+    view: ProjectFactsView;
+  } | null>(null);
+  const view = snapshot?.scope === scope ? snapshot.view : null;
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ id: string; value: string } | null>(
     null
   );
 
+  const readGeneration = useRef(0);
   const load = useCallback(async () => {
+    const generation = ++readGeneration.current;
     try {
       const response = await fetch(`/api/projects/${projectId}/facts`, {
         cache: "no-store",
       });
       if (!response.ok) {
-        setState("error");
-        return;
+        throw new Error("facts_unavailable");
       }
       const payload = (await response.json()) as { projection?: unknown };
       const parsed = parseProjectFactsProjection(payload.projection);
       if (!parsed) {
-        setState("error");
-        return;
+        throw new Error("invalid_facts_projection");
       }
-      setView(parsed);
-      setState("ready");
+      if (readGeneration.current === generation) {
+        setSnapshot({ scope, view: parsed });
+        setState("ready");
+      }
     } catch {
-      setState("error");
+      if (readGeneration.current === generation) {
+        setSnapshot(null);
+        setState("error");
+      }
     }
-  }, [projectId]);
+  }, [projectId, scope]);
 
   useEffect(() => {
+    setSnapshot(null);
     if (!enabled) {
       setState("disabled");
       return;
     }
     setState("loading");
     load().catch(() => setState("error"));
+    return () => {
+      readGeneration.current += 1;
+    };
   }, [enabled, load]);
+  useEffect(() => {
+    onProjection?.(state === "ready" ? view : null);
+  }, [onProjection, state, view]);
 
   const run = useCallback(
     async (body: FactActionBody | null, busyKey: string) => {
@@ -134,19 +165,31 @@ export function ProjectFactsPanel({
         const payload = (await response.json()) as { projection?: unknown };
         const parsed = parseProjectFactsProjection(payload.projection);
         if (parsed) {
-          setView(parsed);
+          readGeneration.current += 1;
+          setSnapshot({ scope, view: parsed });
+          setState("ready");
+          setNotice(
+            locale.startsWith("zh")
+              ? "已保存。继续查看确认和 AI 使用权限，或返回您的准备工作。"
+              : "Saved. Review confirmation and AI use here, or return to your preparation."
+          );
+          onChanged?.();
         } else {
           await load();
+          setNotice(
+            locale.startsWith("zh")
+              ? "操作已受理。请检查当前事实状态后再继续。"
+              : "The request was acknowledged. Check the current fact status before trying again."
+          );
         }
         setEditing(null);
-        setNotice(copy.saved);
       } catch {
         setNotice(copy.actionError);
       } finally {
         setBusy(null);
       }
     },
-    [copy.actionError, copy.saved, load, projectId]
+    [copy.actionError, load, locale, onChanged, projectId, scope]
   );
 
   if (state === "disabled") {
@@ -161,9 +204,14 @@ export function ProjectFactsPanel({
     );
   }
 
-  const candidates = view?.actionableCandidates ?? [];
-  const confirmed = view?.confirmableForAI ?? [];
-  const authorized = view?.authorizedForAI ?? [];
+  const matchesDocument = (row: { sourceDocumentVersionId?: string }) =>
+    !documentVersionId || row.sourceDocumentVersionId === documentVersionId;
+  const candidates = (view?.actionableCandidates ?? []).filter(matchesDocument);
+  const confirmed = (view?.confirmableForAI ?? []).filter(matchesDocument);
+  const authorized = (view?.authorizedForAI ?? []).filter(matchesDocument);
+  const reviewControl = documentVersionId
+    ? `project-facts-review-${documentVersionId}`
+    : undefined;
 
   const rowLabel = (key: string) => copy.keyLabels[key] ?? key;
 
@@ -178,6 +226,26 @@ export function ProjectFactsPanel({
       <header className="space-y-1">
         <h3 className="text-sm font-semibold text-slate-950">{copy.title}</h3>
         <p className="text-xs leading-5 text-slate-600">{copy.subtitle}</p>
+        {documentVersionId ? (
+          <div className="flex flex-wrap items-center gap-2 rounded-lg bg-blue-50 p-2 text-sm text-blue-950">
+            <p>
+              {locale.startsWith("zh")
+                ? "正在查看此文件版本提取的信息"
+                : "Reviewing information from this file version"}
+            </p>
+            {onExitDocumentReview ? (
+              <button
+                className="font-semibold underline"
+                onClick={onExitDocumentReview}
+                type="button"
+              >
+                {locale.startsWith("zh")
+                  ? "查看项目全部信息"
+                  : "Show all Project information"}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
       </header>
 
       {state === "loading" ? (
@@ -203,7 +271,7 @@ export function ProjectFactsPanel({
         </p>
       ) : null}
 
-      {view && view.conflictCount > 0 ? (
+      {!documentVersionId && view && view.conflictCount > 0 ? (
         <p className="flex items-start gap-2 rounded-xl bg-amber-50 p-3 text-xs leading-5 text-amber-900">
           <AlertTriangle
             aria-hidden="true"
@@ -213,7 +281,18 @@ export function ProjectFactsPanel({
         </p>
       ) : null}
 
+      {documentVersionId &&
+      (view || state === "error") &&
+      candidates.length === 0 ? (
+        <p className="text-sm text-slate-700" data-testid={reviewControl}>
+          {locale.startsWith("zh")
+            ? "此文件目前没有可确认的信息。"
+            : "This file has no information available to confirm."}
+        </p>
+      ) : null}
+
       {state === "ready" &&
+      view &&
       candidates.length === 0 &&
       authorized.length === 0 &&
       confirmed.length === 0 ? (
@@ -228,7 +307,7 @@ export function ProjectFactsPanel({
             </h4>
             <button
               className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-slate-300 px-3 text-xs font-semibold text-slate-800 disabled:opacity-50"
-              data-testid="project-facts-confirm-all"
+              data-testid={reviewControl ?? "project-facts-confirm-all"}
               disabled={busy !== null}
               onClick={() =>
                 run(
@@ -382,7 +461,7 @@ export function ProjectFactsPanel({
         <div className="space-y-2" data-testid="project-facts-confirmed">
           <div className="flex items-center justify-between gap-2">
             <h4 className="text-xs font-semibold text-slate-950">
-              {copy.confirm}\u00a0\u00b7\u00a0{confirmed.length}
+              {`${locale.startsWith("zh") ? "已确认的信息" : "Confirmed information"} · ${confirmed.length}`}
             </h4>
             <button
               className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-[#001736] px-3 text-xs font-semibold text-white disabled:opacity-50"

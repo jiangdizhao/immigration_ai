@@ -1,3 +1,35 @@
+<!-- BEGIN D_P15_015_2026_12_04 -->
+## D-P15-015 — Accept T3 Final R2 with limitations
+
+**Date** 2026-12-04 (Australia/Sydney). `T3_FINAL_R2_OWNER_ACCEPTED_WITH_LIMITATIONS`. The owner closed the T3 Final local product-testing programme. `PHASE15_CLOSED_WITH_LIMITATIONS` and `LIVE_PRODUCTION_NO_GO` remain in effect. R3 and Phase 16 remain unstarted.
+
+The owner tested the retained Project **T3-FINAL-R1 — Synthetic Information and Recovery** in an authenticated browser. Fast recognized the latest saved Student 500 circumstances and offered a clickable action that opened GS preparation. The Project recommendation remained distinct from the selected step. The owner reused reviewed information from multiple uploaded documents, generated GS wording from selected and authorized information, adopted suggestions into the corresponding editable sections, saved a new draft and an updated summary, and reopened the saved draft. The Action Guide and progress view reflected the recorded results.
+
+The final owner screenshot showed one visa record with basic circumstances recorded, one current School preparation package, one current confirmed Admissions draft, two current GS draft and preparation-summary items, zero current versions requiring review, and zero recorded Offer or CoE outcomes. The counts describe preparation and recorded outcomes. Legal eligibility, professional approval and external submission require separate evidence.
+
+Earlier R2 engineering evidence remains separate from the owner run. It recorded 161 focused Node passes, six mounted Chromium passes, a normal build with 96 pages, 17 focused Python passes with five failures reproduced on the pre-R2 baseline, and 47 historical TypeScript diagnostics. The two earlier disk-blocked R1 engineering checks subsequently passed.
+
+Accepted limitations
+
+- Form autofill remains limited to existing compatible fields. Proactive guidance and parallel-task recommendations remain incomplete.
+- The owner did not independently replay the full School/Admissions recovery in R2. Real Legal Check and Premium acceptance remains outstanding.
+- The earlier reports of temporarily empty study bindings, selected Facts or GS content remain partly unexplained.
+- Repeated source display, individual GS suggestion adoption, unclear historical version labels and minor messaging defects are deferred.
+- Production document trust, privacy, authorization, AWS release and commercial/staff limitations remain in place. This acceptance covers the implemented local product scope.
+
+The next step is owner-controlled Git integration from the verified pathspec. Separately authorized AWS release preparation will define the restricted lawyer/business-owner testing cohort, confirm the AWS target and release scope, and establish migration, document trust, privacy, authorization, rollout and rollback conditions before any deployment.
+
+The final report and integration artifacts are under `/home/rico/` with the prefix `phase15_ux_v1_t3_final_`. The R2 engineering report and evidence remain unchanged.
+<!-- END D_P15_015_2026_12_04 -->
+
+## Historical Product UX V1 T3 Final R2 — engineering checkpoint (2026-12-04)
+
+R2 reuses authorized Project State and the existing navigation locator for read-only conversation actions. Business proposals continue through their existing preview, confirmation and owning services. A stale GS version remains immutable and can be reviewed and explicitly saved as a new version. No new schema migration or AI stage was introduced. This paragraph records the pre-owner engineering checkpoint. `LIVE_PRODUCTION_NO_GO` remains in effect.
+
+## Phase 15 UX V1 T3 Final R1 — private preparation (2026-12-04)
+
+The isolated synthetic product database accepts additive migration 0060 for an exact-version display name and an actor-specific interpretation and review record. The guarded development runtime is the only composition that can request interpretation. Its consent binds a fresh, tool-free provider request to one selected document version. It carries no standing grant for Project Chat or research. Student 500 drafting uses separately selected, reviewed fields and separate consent. Accepted wording passes through the existing customer draft save. No legal, professional, commercial or submission authority follows from either operation. Migration 0060 was applied only to the verified isolated product test socket after a private backup. The ledger now contains 61 entries. `LIVE_PRODUCTION_NO_GO` remains in effect.
+
 <!-- BEGIN D_P15_014_2026_11_30 -->
 ## D-P15-014 — Accept M5 with limitations and close Phase 15 engineering
 

@@ -46,14 +46,16 @@ import {
   evaluateWidgetSubmission,
   sanitizePoliticalHistory,
 } from "@/lib/political-gate";
+import { activeStepContextFailureResponse } from "@/lib/projects/active-step-http";
 import { guardProjectChatIngress } from "@/lib/projects/chat-ingress";
 import { projectContextRequestPayload } from "@/lib/projects/project-context";
 import { preservePublicAnswer } from "@/lib/public-answer-preservation";
 import { checkIpRateLimit } from "@/lib/ratelimit";
 import { LEGAL_SERVICE_TIMEOUT_MS } from "@/lib/server-http-timeouts";
-import type {
-  ActiveStepContextV1,
-  ActiveStepSelectionV1,
+import {
+  ActiveStepContextError,
+  type ActiveStepContextV1,
+  type ActiveStepSelectionV1,
 } from "@/lib/workspace/active-step-context";
 import { bindProjectActionSuggestion } from "@/lib/workspace/ai-action-suggestions";
 import { resolveWorkspaceContext } from "@/lib/workspace/context-resolver";
@@ -63,6 +65,7 @@ import {
   courseResearchScopeFingerprint,
   courseResearchSelectionScopeFingerprint,
 } from "@/lib/workspace/course-research";
+import { bindProjectNavigationAnswer } from "@/lib/workspace/project-platform-actions";
 
 export const maxDuration = 390;
 
@@ -820,6 +823,7 @@ export async function POST(request: Request) {
 }
 
 async function handleWidgetRequest(request: Request, requestId: string) {
+  let activeStepFailureLanguage: ResponseLanguage = "en";
   let failedTurn: {
     userId: string;
     chatId: string;
@@ -1059,6 +1063,7 @@ async function handleWidgetRequest(request: Request, requestId: string) {
         interactionPlan: null,
         retrievalDebug: replayFields.metadata.retrievalDebug ?? null,
         aiActionSuggestion: replayFields.metadata.aiActionSuggestion,
+        platformNavigation: replayFields.metadata.platformNavigation,
         courseResearchResult: replayFields.metadata.courseResearchResult,
         persistence: turnStart.persistence,
         replayed: true,
@@ -1105,6 +1110,7 @@ async function handleWidgetRequest(request: Request, requestId: string) {
         interactionPlan: null,
         retrievalDebug: resumedFields.metadata.retrievalDebug ?? null,
         aiActionSuggestion: resumedFields.metadata.aiActionSuggestion,
+        platformNavigation: resumedFields.metadata.platformNavigation,
         courseResearchResult: resumedFields.metadata.courseResearchResult,
         persistence: resumedPersistence,
         replayed: true,
@@ -1118,6 +1124,9 @@ async function handleWidgetRequest(request: Request, requestId: string) {
      * evidence stays scoped to this conversation, and the availability summary
      * tells the backend when the customer's files produced nothing usable.
      */
+    const responseLanguage: ResponseLanguage =
+      requestedResponseLanguage ?? detectResponseLanguage(question);
+    activeStepFailureLanguage = responseLanguage;
     const workspaceContext = await resolveWorkspaceContext({
       userId: frontendUserId,
       actorType: session.user.type,
@@ -1143,8 +1152,6 @@ async function handleWidgetRequest(request: Request, requestId: string) {
       });
     }
 
-    const responseLanguage: ResponseLanguage =
-      requestedResponseLanguage ?? detectResponseLanguage(question);
     /**
      * R1: the topic hint comes from the persisted binding snapshot, not from a
      * live lookup of the bound slug. An archived, withdrawn or superseded
@@ -1261,7 +1268,13 @@ async function handleWidgetRequest(request: Request, requestId: string) {
       data.customer_document_usage,
       customerDocumentEvidenceUsed
     );
-    const finalText = publicAnswer.text;
+    const navigation = bindProjectNavigationAnswer(
+      publicAnswer.text,
+      publicAnswer.preservedBackendAnswer ? currentProjectContext : null,
+      activeFrontendChatId
+    );
+    const finalText = navigation.text || publicAnswer.text;
+    const platformNavigation = navigation.navigation;
     const normalizedCitations = (data.citations ?? []).map((c) => ({
       source_id: c.source_id ?? null,
       title: c.title ?? "",
@@ -1311,6 +1324,7 @@ async function handleWidgetRequest(request: Request, requestId: string) {
       matterId: data.matter_id ?? effectiveMatterId,
       retrievalDebug,
       aiActionSuggestion,
+      platformNavigation,
       courseResearchResult,
     };
 
@@ -1405,20 +1419,31 @@ async function handleWidgetRequest(request: Request, requestId: string) {
       interactionPlan: normalizeInteractionPlan(data.interaction_plan),
       retrievalDebug,
       aiActionSuggestion,
+      platformNavigation,
       courseResearchResult,
     });
   } catch (error) {
-    console.error(
-      JSON.stringify({ event: "widget_request_error", request_id: requestId })
-    );
+    const contextError = error instanceof ActiveStepContextError ? error : null;
+    if (!contextError) {
+      console.error(
+        JSON.stringify({ event: "widget_request_error", request_id: requestId })
+      );
+    }
     if (failedTurn) {
       await failWidgetTurn({
         userId: failedTurn.userId,
         chatId: failedTurn.chatId,
         clientTurnId: failedTurn.clientTurnId,
-        errorCode: "assistant_generation_failed",
+        errorCode: contextError?.code ?? "assistant_generation_failed",
         executionOwnerId: failedTurn.executionOwnerId ?? null,
         executionAttempt: failedTurn.executionAttempt ?? null,
+      });
+    }
+    if (contextError) {
+      return activeStepContextFailureResponse(contextError, {
+        requestId,
+        language: activeStepFailureLanguage,
+        route: "widget-chat",
       });
     }
     if (error instanceof ChatbotError) {

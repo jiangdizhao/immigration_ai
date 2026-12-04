@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { createProjectFoundationRepository } from "@/lib/db/project-foundation";
 import { ProjectFoundationError } from "@/lib/db/project-foundation-utils";
+import { projectGoalSchema } from "./project-goal";
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -30,6 +31,13 @@ const renameProjectBody = z
     displayName: ProjectDisplayName,
   })
   .strict();
+const setProjectGoalBody = z
+  .object({
+    operationId: OperationId,
+    expectedRevision: ExpectedRevision,
+    goal: projectGoalSchema,
+  })
+  .strict();
 const closeProjectBody = z
   .object({ operationId: OperationId, expectedRevision: ExpectedRevision })
   .strict();
@@ -51,6 +59,7 @@ type Repository = Pick<
   | "getProjectForActor"
   | "closeProject"
   | "renameProject"
+  | "setProjectGoal"
   | "listProjectMembers"
   | "inviteProjectMember"
   | "listPendingInvitations"
@@ -381,6 +390,31 @@ export function createProjectFoundationHandlers(deps: HttpDependencies) {
             updatedAt,
             closedAt,
           },
+        });
+      });
+    },
+
+    setProjectGoal(request: Request, projectId: string) {
+      return invoke(request, { write: true }, async (actorUserId) => {
+        if (!UUID_PATTERN.test(projectId)) {
+          return errorResponse("Invalid project request.", 400);
+        }
+        const body = await parsedBody(request, setProjectGoalBody);
+        if ("response" in body) {
+          return body.response;
+        }
+        const { project, replayed } = await deps.repository.setProjectGoal({
+          actorUserId,
+          projectId,
+          ...body.value,
+        });
+        return jsonResponse({
+          project: {
+            id: project.id,
+            goal: project.goal,
+            revision: project.revision,
+          },
+          replayed,
         });
       });
     },

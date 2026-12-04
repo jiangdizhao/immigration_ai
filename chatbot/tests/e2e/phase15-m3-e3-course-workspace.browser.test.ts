@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { expect, type Route, test } from "@playwright/test";
+import { expect, type Page, type Route, test } from "@playwright/test";
 import tailwindcss from "@tailwindcss/postcss";
 import { build } from "esbuild";
 import postcss from "postcss";
@@ -15,9 +15,11 @@ const candidateId = "77777777-7777-4777-8777-777777777777";
 const secondCandidateId = "88888888-8888-4888-8888-888888888888";
 
 const fixtureSource = `
-import React, { useState } from "react";
+import React, { useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { CourseResearchWorkspace } from "./components/course-research-workspace";
+import { ProjectGuidanceCard } from "./components/project-guidance-card";
+import { locateGuidanceControl } from "./lib/workspace/project-guidance-navigation";
 
 const projectId = ${JSON.stringify(projectId)};
 const chatId = ${JSON.stringify(chatId)};
@@ -103,7 +105,22 @@ const result = {
 function Fixture() {
   const [draft, setDraft] = useState("unsent study preferences");
   const [refreshCount, setRefreshCount] = useState(0);
-  const [scope, setScope] = useState({ projectId, chatId, task, result });
+  const exploratory = new URLSearchParams(location.search).has("project");
+  const projectTask = { ...task, workflowKind: "project_planning", targetKind: "project", targetId: projectId, taskId: "phase15.project-workflows.v1:project_planning:school_discovery:project:" + projectId, sourceRevisions: [{targetKind: "project", targetId: projectId, revision: 4}] };
+  const [scope, setScope] = useState({ projectId, chatId, task: exploratory ? projectTask : task, result: exploratory ? { ...result, ...projectTask } : result });
+  const [destination, setDestination] = useState(null);
+  const [courseGuide, setCourseGuide] = useState(null);
+  const [open, setOpen] = useState(!exploratory);
+  const region = useRef(null);
+  const openDestination = (target) => {
+    setOpen(true);
+    setDestination({ ...target });
+  };
+  useLayoutEffect(() => {
+    if (!destination || !region.current) return;
+    return locateGuidanceControl(region.current, destination) ?? undefined;
+  }, [destination, open]);
+
   function switchChat() {
     const nextChatId = "99999999-9999-4999-8999-999999999999";
     setScope(current => ({
@@ -180,6 +197,7 @@ function Fixture() {
   return <main className="mx-auto grid min-w-0 max-w-5xl gap-4 p-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
     <section className="min-w-0 rounded-xl border bg-white p-3">
       <h2>Project Chat</h2>
+      <button type="button" onClick={() => openDestination({view: "home", control: "course-research-workspace", resultId: scope.result.assistantMessageId})}>Open these course results</button>
       <label className="mt-3 block text-xs">Composer<textarea data-testid="composer-draft" className="mt-1 w-full rounded border p-2" onChange={event => setDraft(event.currentTarget.value)} value={draft} /></label>
       <nav className="mt-2 flex flex-wrap gap-2">
         <button data-testid="scope-chat" onClick={switchChat}>Switch Chat</button>
@@ -191,8 +209,10 @@ function Fixture() {
         <button data-testid="ordinary-turn" onClick={() => setRefreshCount(value => value + 1)}>Ordinary answer</button>
       </nav>
     </section>
-    <section className="min-w-0 overflow-hidden rounded-xl border bg-white p-3">
-      <CourseResearchWorkspace result={scope.result} projectId={scope.projectId} chatId={scope.chatId} task={scope.task} locale="en" onApplied={() => setRefreshCount(value => value + 1)} />
+    <section ref={region} className="min-w-0 overflow-hidden rounded-xl border bg-white p-3">
+      {exploratory ? <ProjectGuidanceCard journey={{ project: { id: scope.projectId, status: "active" } }} node={null} task={scope.task} locale="en" busy={false} onNavigate={openDestination} interaction={{ view: "home", course: courseGuide ?? { resultId: scope.result.assistantMessageId, scopeKey: "", phase: "review" } }} /> : null}
+      {exploratory && !open ? <div data-guidance-result="different-message"><div data-testid="course-research-workspace">Another result</div></div> : null}
+      {open ? <CourseResearchWorkspace result={scope.result} projectId={scope.projectId} chatId={scope.chatId} task={scope.task} locale="en" onGuideChange={setCourseGuide} onApplied={() => setRefreshCount(value => value + 1)} /> : null}
       <output data-testid="refresh-count">{refreshCount}</output>
     </section>
   </main>;
@@ -223,15 +243,24 @@ test.beforeAll(async () => {
       sourcefile: "phase15-m3-e3-course-fixture.tsx",
     },
     target: "chrome116",
+    jsx: "automatic",
     write: false,
   });
   fixtureBundle = bundled.outputFiles[0]?.text ?? "";
   expect(fixtureBundle.length).toBeGreaterThan(0);
 });
 
+async function previewFirstCourse(page: Page) {
+  await page
+    .getByRole("button", { name: "Choose this course" })
+    .first()
+    .click();
+  await page.getByTestId("course-preview-action").click();
+}
+
 test("course research filtering, comparison, L3 field display, proposal and responsive layout", async ({
   page,
-}) => {
+}, testInfo) => {
   const verificationRequests: unknown[] = [];
   const proposalRequests: unknown[] = [];
   const confirmationRequests: unknown[] = [];
@@ -323,8 +352,12 @@ test("course research filtering, comparison, L3 field display, proposal and resp
     }
     if (url.pathname.endsWith("/action-proposals/confirm")) {
       confirmationRequests.push(route.request().postDataJSON());
+      if (confirmationRequests.length === 1) {
+        await route.fulfill({ status: 409, json: { error: "state_changed" } });
+        return;
+      }
       await route.fulfill({
-        json: { status: "applied", readback: "verified" },
+        json: { status: "applied", readback: "verified", targetId: schoolId },
       });
       return;
     }
@@ -334,7 +367,18 @@ test("course research filtering, comparison, L3 field display, proposal and resp
     });
   });
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto("http://127.0.0.1/phase15-m3-e3-course-workspace-test");
+  await page.goto(
+    "http://127.0.0.1/phase15-m3-e3-course-workspace-test?project"
+  );
+  const guide = page.getByTestId("project-action-guide");
+  await expect(guide).toHaveCount(1);
+  await expect(guide).toContainText("Review these course results");
+  await page.getByRole("button", { name: "Open these course results" }).click();
+  await expect(page.getByTestId("course-research-workspace")).toBeFocused();
+  await expect(page.getByTestId("course-research-workspace")).toHaveClass(
+    /outline-blue-700/u
+  );
+  await expect(guide).toContainText("Compare and choose a course");
 
   const cards = page.getByTestId("course-candidate-card");
   await expect(cards).toHaveCount(2);
@@ -349,6 +393,11 @@ test("course research filtering, comparison, L3 field display, proposal and resp
     .getByRole("button", { name: "Compare", exact: true })
     .click();
   await expect(page.getByTestId("course-comparison")).toBeVisible();
+  if (process.env.PHASE15_FINAL_SCREENSHOTS) {
+    await page.getByTestId("course-comparison").screenshot({
+      path: testInfo.outputPath("fixture-course-comparison-en.png"),
+    });
+  }
   await page
     .getByRole("button", { name: "Shortlist", exact: true })
     .first()
@@ -373,26 +422,46 @@ test("course research filtering, comparison, L3 field display, proposal and resp
   expect(proposalRequests).toHaveLength(0);
 
   await page
-    .getByRole("button", { name: "Select and preview" })
+    .getByRole("button", { name: "Choose this course" })
     .first()
     .click();
+  await expect(guide).toContainText("Choose where to save the course");
+  await guide
+    .getByRole("button", { name: "Choose where to save the course" })
+    .click();
+  await expect(page.getByTestId("course-save-destination")).toBeFocused();
+  await page.getByTestId("course-save-destination").selectOption("new");
+  await expect(guide).toContainText("Review your intended intake");
+  await page.getByLabel("Your intended intake (optional)").fill("July 2027");
+  await expect(guide).toContainText("Preview the School Application");
+  await page.getByTestId("course-preview-action").click();
+  await expect(guide).toContainText("Review and confirm the changes");
   await expect(page.getByTestId("course-selection-preview")).toBeVisible();
+  if (process.env.PHASE15_FINAL_SCREENSHOTS) {
+    await page.getByTestId("course-selection-preview").screenshot({
+      path: testInfo.outputPath("fixture-course-selection-en.png"),
+    });
+  }
   expect(proposalRequests).toHaveLength(1);
   expect(proposalRequests[0]).toMatchObject({
     operation: "select_school_course_candidate",
+    destination: { kind: "new" },
+    intendedIntake: "July 2027",
     verificationAttestations: ["synthetic-course-verification-attestation"],
   });
   expect(confirmationRequests).toHaveLength(0);
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   expect(confirmationRequests).toHaveLength(0);
-  await page
-    .getByRole("button", { name: "Select and preview" })
-    .first()
-    .click();
+  await previewFirstCourse(page);
+  await page.getByRole("button", { name: "Confirm and save" }).click();
+  await expect(
+    page.getByText("The save could not be verified.", { exact: false })
+  ).toBeVisible();
+  await expect(page.getByTestId("refresh-count")).toHaveText("0");
   await page.getByRole("button", { name: "Confirm and save" }).click();
   await expect(page.getByTestId("refresh-count")).toHaveText("1");
-  expect(confirmationRequests).toHaveLength(1);
-  expect(confirmationRequests[0]).toEqual({
+  expect(confirmationRequests).toHaveLength(2);
+  expect(confirmationRequests[1]).toEqual({
     confirmationToken: "server-issued-synthetic-token",
   });
   await expect(page.getByTestId("composer-draft")).toHaveValue(
@@ -491,7 +560,7 @@ test("mounted course workspace invalidates scoped state but retains it for ordin
     }
     if (url.pathname.endsWith("/action-proposals/confirm")) {
       await route.fulfill({
-        json: { status: "applied", readback: "verified" },
+        json: { status: "applied", readback: "verified", targetId: schoolId },
       });
       return;
     }
@@ -503,10 +572,7 @@ test("mounted course workspace invalidates scoped state but retains it for ordin
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("http://127.0.0.1/phase15-m3-e3-course-workspace-scope-test");
 
-  await page
-    .getByRole("button", { name: "Select and preview" })
-    .first()
-    .click();
+  await previewFirstCourse(page);
   await expect(page.getByTestId("course-selection-preview")).toBeVisible();
   await page.getByTestId("scope-chat").click();
   await expect(page.getByTestId("course-selection-preview")).toHaveCount(0);
@@ -517,10 +583,7 @@ test("mounted course workspace invalidates scoped state but retains it for ordin
     "unsent study preferences"
   );
 
-  await page
-    .getByRole("button", { name: "Select and preview" })
-    .first()
-    .click();
+  await previewFirstCourse(page);
   await expect(page.getByTestId("course-selection-preview")).toBeVisible();
   await page.getByTestId("ordinary-turn").click();
   await expect(page.getByTestId("course-selection-preview")).toBeVisible();
@@ -551,10 +614,7 @@ test("mounted course workspace invalidates scoped state but retains it for ordin
   await expect(page.getByTestId("course-comparison")).toHaveCount(0);
   await expect(page.getByTestId("course-shortlist-count")).toHaveCount(0);
 
-  await page
-    .getByRole("button", { name: "Select and preview" })
-    .first()
-    .click();
+  await previewFirstCourse(page);
   await expect(page.getByTestId("course-selection-preview")).toBeVisible();
   await page.getByTestId("scope-project").click();
   await expect(page.getByTestId("course-selection-preview")).toHaveCount(0);
@@ -562,10 +622,7 @@ test("mounted course workspace invalidates scoped state but retains it for ordin
     page.getByRole("button", { name: "Confirm and save" })
   ).toHaveCount(0);
 
-  await page
-    .getByRole("button", { name: "Select and preview" })
-    .first()
-    .click();
+  await previewFirstCourse(page);
   await expect(page.getByTestId("course-selection-preview")).toBeVisible();
   await page.getByTestId("scope-task").click();
   await expect(page.getByTestId("course-selection-preview")).toHaveCount(0);
@@ -574,10 +631,7 @@ test("mounted course workspace invalidates scoped state but retains it for ordin
   ).toHaveCount(0);
 
   holdPreview = true;
-  await page
-    .getByRole("button", { name: "Select and preview" })
-    .first()
-    .click();
+  await previewFirstCourse(page);
   await expect.poll(() => pendingPreviews.length).toBe(1);
   await page.getByTestId("scope-revision").click();
   await pendingPreviews[0]?.fulfill({

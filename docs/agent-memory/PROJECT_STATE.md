@@ -1,4 +1,32 @@
+## Product UX V1 T3 Final R2 — owner closeout (2026-12-04)
+
+`T3_FINAL_R2_OWNER_ACCEPTED_WITH_LIMITATIONS`. The owner closed the T3 Final local product-testing programme. `PHASE15_CLOSED_WITH_LIMITATIONS` and `LIVE_PRODUCTION_NO_GO` remain in effect. R3 and Phase 16 remain unstarted.
+
+The final owner screenshot showed one visa record with basic circumstances recorded, one current School preparation package, one current confirmed Admissions draft, two current GS draft and preparation-summary items, zero current versions requiring review, and zero recorded Offer or CoE outcomes. The counts describe preparation and recorded outcomes. Legal eligibility, professional approval and external submission require separate evidence.
+
+Owner-observed evidence and deferred work are recorded in [the current handoff](./CURRENT_HANDOFF.md) and [D-P15-015](./DECISIONS.md#d-p15-015--accept-t3-final-r2-with-limitations). Migration source ends at 0060. The earlier verification of 61 entries through 0060 applies to the isolated local product-test database.
+
+The next step is owner-controlled Git integration from the verified pathspec. Separately authorized AWS release preparation will define the restricted lawyer/business-owner testing cohort, confirm the AWS target and release scope, and establish migration, document trust, privacy, authorization, rollout and rollback conditions before any deployment.
+
+### Earlier R2 engineering checkpoint
+
+R2 binds Project conversation navigation to the authorized workflow projection and shows an independent Project recommendation alongside the selected task. Reviewed sources can populate supported empty form fields after preview and a fresh authorization check. Student 500 reads preparation again after a circumstance revision and can save an explicitly reviewed stale GS draft with its existing wording intact. Authenticated browser testing used separate synthetic records and controlled responses. See the R2 report for scenario results and remaining limitations. This paragraph records the pre-owner engineering checkpoint. `PHASE15_CLOSED_WITH_LIMITATIONS` and `LIVE_PRODUCTION_NO_GO` remain in effect.
+
+`/home/rico/phase15_ux_v1_t3_final_r2_report.md`
+
+## Historical Product UX V1 T3 Final R1 — intelligent preparation (2026-12-04)
+
+R1 adds private exact-version document interpretation and review, durable names, reuse in preparation forms, and prerequisite-aware School, Admissions and Student 500 guidance. Authenticated testing in the isolated synthetic product test database verified named uploads and native extraction, reviewed input reuse, School package v2 and linked Admissions draft v2 after withdrawal, and Student 500 GS draft v2 and preparation summary v1. Eight authorized synthetic provider requests were sent. The normal build passed; the separate database fixture did not complete because the system disk was full. Owner acceptance remains pending. `PHASE15_CLOSED_WITH_LIMITATIONS` and `LIVE_PRODUCTION_NO_GO` remain in effect.
+
+`/home/rico/phase15_ux_v1_t3_final_r1_report.md`
+
+**Historical initial UX V1 T3 Final checkpoint (2026-12-04):** the local product-test database was verified through 0059 (60 ledger entries). The dedicated synthetic Project exercised ClamAV, stored text inspection, exact Fact and document association, a confirmed linked Admissions draft, and a Student 500 preparation snapshot. The live structured course-to-School checkpoint remains blocked without authorized provider use or a saved authorized result. Fact-based AI context can use separately authorized Facts; raw-document AI interpretation remains unavailable. Owner acceptance is pending. `PHASE15_CLOSED_WITH_LIMITATIONS` and `LIVE_PRODUCTION_NO_GO` remain in effect. See `/home/rico/phase15_ux_v1_t3_final_report.md`.
+
 <!-- BEGIN PHASE15_FINAL_OWNER_CLOSEOUT_2026_11_30 -->
+**Historical UX V1 Task 3 checkpoint (2026-12-03):** commercial and staff UX implementation is pending independent review; authenticated browser and PostgreSQL acceptance remain pending. Task 3 and UX V1 are not owner-accepted. `PHASE15_CLOSED_WITH_LIMITATIONS` and `LIVE_PRODUCTION_NO_GO` remain unchanged.
+
+**Historical UX V1 Task 2 checkpoint (2026-12-03):** customer task presentation, target-aware business navigation and chat context are implemented for independent review. Browser and PostgreSQL acceptance remain pending; Task 2 and UX V1 are not accepted. `PHASE15_CLOSED_WITH_LIMITATIONS` and `LIVE_PRODUCTION_NO_GO` are unchanged.
+
 ## Project state — Phase 15 owner closeout with limitations (2026-11-30)
 
 - **Overall status:** `PHASE15_CLOSED_WITH_LIMITATIONS / LIVE_PRODUCTION_NO_GO`.
@@ -11,6 +39,8 @@
 - **Commit preparation:** the pre-closeout reviewed 41-path implementation patch SHA-256 is `e15802008e65e518b4ce759fad9f3fb547c1d9e19555f0921bad09ae065388d4`; this closeout updates the four project-record contents in the same path set. Human and NUL-delimited inventories are in the owner home directory. No files were staged or committed by this closeout.
 - **Release/next work:** `LIVE_PRODUCTION_NO_GO` remains unchanged. Phase 16 has not started.
 <!-- END PHASE15_FINAL_OWNER_CLOSEOUT_2026_11_30 -->
+
+**Post-closeout UX V1 Task 1 (2026-12-03):** Project Goal and workflow integration are implemented for independent review. Migration 0059 exists as source only. PostgreSQL and browser acceptance are pending.
 
 <!-- BEGIN PHASE15_M5_FINAL_ACCEPTANCE_PREPARATION_2026_11_30 -->
 ## Historical checkpoint — M5 synthetic acceptance evidence before owner closeout (2026-11-30)

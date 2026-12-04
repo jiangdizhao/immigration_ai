@@ -3,6 +3,7 @@ import type {
   BoundCourseResearchResultV1,
   CourseResearchDiagnosticsV1,
 } from "@/lib/workspace/course-research";
+import type { BoundProjectNavigation } from "@/lib/workspace/project-platform-actions";
 
 export interface CustomerDocumentSource {
   documentId: string;
@@ -149,6 +150,7 @@ export interface WidgetAssistantMessage {
   interactionPlan?: InteractionPlan | null;
   retrievalDebug?: RetrievalDebug | null;
   aiActionSuggestion?: BoundAIActionSuggestionV1 | null;
+  platformNavigation?: BoundProjectNavigation | null;
   courseResearchResult?: BoundCourseResearchResultV1 | null;
 }
 
@@ -205,6 +207,7 @@ export interface WidgetRouteResponse {
   interactionPlan?: InteractionPlan | null;
   retrievalDebug?: RetrievalDebug | null;
   aiActionSuggestion?: BoundAIActionSuggestionV1 | null;
+  platformNavigation?: BoundProjectNavigation | null;
   courseResearchResult?: BoundCourseResearchResultV1 | null;
 }
 

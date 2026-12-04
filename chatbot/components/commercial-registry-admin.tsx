@@ -293,9 +293,6 @@ export function CommercialRegistryAdmin() {
         {chinese ? "返回管理员门户" : "Back to Admin Portal"}
       </Link>
       <section className="mt-5 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
-        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">
-          M4
-        </p>
         <h1 className="mt-2 text-2xl font-semibold text-slate-950">
           {chinese ? "商业合作登记维护" : "Commercial registry maintenance"}
         </h1>
@@ -303,6 +300,11 @@ export function CommercialRegistryAdmin() {
           {chinese
             ? "这里只维护经服务器授权的身份元数据。登记不构成合同、专业资格、代表权或外部提交授权。"
             : "This interface maintains only metadata operations authorized by the server. A registry entry is not a contract, professional credential, representation grant, or external-submission authority."}
+        </p>
+        <p className="mt-2 text-sm leading-6 text-slate-700">
+          {chinese
+            ? "直接代表与一级代理是不同的已记录渠道。客户希望获得协助并不自动建立代表权或工作人员任务；任务与客户授权需通过各自的现有流程处理。一级代理确认不代表学校已收件。"
+            : "Direct representation and first-tier agency are distinct recorded channels. A customer's support preference does not create representation or a staff assignment; assignments and customer consent follow their own existing processes. A first-tier acknowledgement is not school receipt."}
         </p>
         <button
           className="mt-4 inline-flex min-h-9 items-center gap-2 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50"

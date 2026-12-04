@@ -1518,6 +1518,7 @@ export function createStudent500PreparationService(
       readonly projectId: string;
       readonly applicationId: string;
       readonly baseDraftId: string;
+      readonly reviewedUnchanged?: true;
       readonly edits: readonly {
         readonly sectionKey: string;
         readonly text: string;
@@ -1534,8 +1535,8 @@ export function createStudent500PreparationService(
         throw new Student500PreparationError("invalid_request");
       }
       if (
-        input.edits.length === 0 ||
-        input.edits.length > STUDENT_500_GS_MAX_SECTIONS
+        input.edits.length > STUDENT_500_GS_MAX_SECTIONS ||
+        (input.edits.length === 0) !== (input.reviewedUnchanged === true)
       ) {
         throw new Student500PreparationError("invalid_request");
       }
@@ -1543,6 +1544,7 @@ export function createStudent500PreparationService(
         action: "save_gs_draft",
         applicationId: input.applicationId,
         baseDraftId: input.baseDraftId,
+        ...(input.reviewedUnchanged ? { reviewedUnchanged: true } : {}),
         edits: input.edits.map((edit) => ({
           sectionKey: edit.sectionKey,
           text: edit.text,
@@ -1585,12 +1587,16 @@ export function createStudent500PreparationService(
       if (count >= STUDENT_500_PREPARATION_MAX_DRAFT_VERSIONS) {
         throw new Student500PreparationError("limit_exceeded");
       }
+      const state = await composeState(input);
+      const latest = state.draftViews.at(-1);
+      const reviewedLatestStaleDraft =
+        latest?.stale && latest.draftId === base.id;
       const editedSections: readonly Student500GsSection[] =
         normalizeEditedSections({
           edits: input.edits,
           previous: base.sections,
+          allowUnchanged: reviewedLatestStaleDraft,
         });
-      const state = await composeState(input);
       // A new version may not silently renew source-derived material whose fact
       // authorization or underlying source is no longer current. Such sections are
       // preserved verbatim but demoted to explicit customer-review material, and

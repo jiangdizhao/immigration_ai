@@ -43,11 +43,14 @@ import {
   evaluateWidgetSubmission,
   sanitizePoliticalHistory,
 } from "@/lib/political-gate";
+import { activeStepContextFailureResponse } from "@/lib/projects/active-step-http";
 import { guardProjectChatIngress } from "@/lib/projects/chat-ingress";
 import { projectContextRequestPayload } from "@/lib/projects/project-context";
 import { checkIpRateLimit } from "@/lib/ratelimit";
 import { isPremiumAllowed, premiumDeniedResponse } from "@/lib/vip/entitlement";
+import { ActiveStepContextError } from "@/lib/workspace/active-step-context";
 import { resolveWorkspaceContext } from "@/lib/workspace/context-resolver";
+import { bindProjectNavigationAnswer } from "@/lib/workspace/project-platform-actions";
 
 export const maxDuration = 390;
 
@@ -328,6 +331,7 @@ async function fetchLegalServiceDirect(params: {
 
 export async function POST(request: Request) {
   const requestId = crypto.randomUUID();
+  let activeStepFailureLanguage: ResponseLanguage = "en";
   let failedTurn: {
     userId: string;
     chatId: string;
@@ -540,6 +544,7 @@ export async function POST(request: Request) {
         factSlotStates: [],
         interactionPlan: null,
         retrievalDebug: storedFields.metadata.retrievalDebug ?? null,
+        platformNavigation: storedFields.metadata.platformNavigation,
         persistence: storedPersistence,
         replayed: true,
       });
@@ -551,6 +556,9 @@ export async function POST(request: Request) {
      * policy, but it must not get a different view of the customer's own files or
      * of the policy topic the conversation was started from.
      */
+    const responseLanguage: ResponseLanguage =
+      requestedResponseLanguage ?? detectResponseLanguage(question);
+    activeStepFailureLanguage = responseLanguage;
     const workspaceContext = await resolveWorkspaceContext({
       userId: frontendUserId,
       actorType: session.user.type,
@@ -574,8 +582,6 @@ export async function POST(request: Request) {
       });
     }
 
-    const responseLanguage: ResponseLanguage =
-      requestedResponseLanguage ?? detectResponseLanguage(question);
     /**
      * R1: the topic hint comes from the persisted binding snapshot, not from a
      * live lookup of the bound slug. An archived, withdrawn or superseded
@@ -658,12 +664,19 @@ export async function POST(request: Request) {
       data.response_language,
       responseLanguage
     );
+    const navigation = bindProjectNavigationAnswer(
+      data.answer?.trim() ?? "",
+      currentProjectContext,
+      frontendChatId
+    );
     const finalText =
-      data.answer?.trim() || legalServiceFallbackText(finalResponseLanguage);
+      navigation.text || legalServiceFallbackText(finalResponseLanguage);
+    const platformNavigation = navigation.navigation;
     const compactSources = data.compact_sources ?? [];
     const normalizedCitations: Record<string, any>[] = [];
     const persistedAssistantMetadata = {
       type: "metadata",
+      platformNavigation,
       compactSources,
       citations: normalizedCitations,
       customerDocumentEvidenceUsed,
@@ -756,6 +769,7 @@ export async function POST(request: Request) {
 
     return Response.json({
       text: finalText,
+      platformNavigation,
       assistantMessageId: persistedAssistantMessageId,
       persistence,
       responseLanguage: finalResponseLanguage,
@@ -784,15 +798,25 @@ export async function POST(request: Request) {
         : null,
     });
   } catch (error) {
-    console.error("widget-chat-direct error:", error);
+    const contextError = error instanceof ActiveStepContextError ? error : null;
+    if (!contextError) {
+      console.error("widget-chat-direct error:", error);
+    }
     if (failedTurn) {
       await failWidgetTurn({
         userId: failedTurn.userId,
         chatId: failedTurn.chatId,
         clientTurnId: failedTurn.clientTurnId,
-        errorCode: "assistant_generation_failed",
+        errorCode: contextError?.code ?? "assistant_generation_failed",
         executionOwnerId: failedTurn.executionOwnerId ?? null,
         executionAttempt: failedTurn.executionAttempt ?? null,
+      });
+    }
+    if (contextError) {
+      return activeStepContextFailureResponse(contextError, {
+        requestId,
+        language: activeStepFailureLanguage,
+        route: "widget-chat-direct",
       });
     }
     if (error instanceof ChatbotError) {

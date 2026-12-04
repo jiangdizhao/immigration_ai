@@ -1,10 +1,26 @@
 import assert from "node:assert/strict";
 import { performance } from "node:perf_hooks";
 import { test } from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { ProjectPreparationProgress } from "@/components/project-preparation-progress";
+import {
+  type BusinessSave,
+  courseGuidePhase,
+  currentBusinessSave,
+  materialReturnDestination,
+  projectGuidance,
+  recommendedProjectGuidance,
+} from "./project-guidance";
 import {
   buildProjectJourney,
   parseProjectStateResponse,
 } from "./project-journey";
+import {
+  projectPlatformActions,
+  readProjectNavigationSelection,
+  resolveProjectNavigation,
+} from "./project-platform-actions";
 import {
   buildProjectState,
   type ProjectStateAdmissionInput,
@@ -338,7 +354,7 @@ test("School-only profile keeps course, requirement, document and submission unc
       ?.reasonCodes.includes("package_does_not_prove_school_submission")
   );
   assert.equal(projection.progress.percent, null);
-  assert.ok(projection.progress.unknownApplicabilityCount > 0);
+  assert.ok(projection.progress.unavailableCount > 0);
   assert.equal(
     projection.tasks.some((entry) => entry.workflowKind === "student_500"),
     false
@@ -1411,5 +1427,571 @@ test("E2 projection scales locally without introducing a second Project State re
       })
     )?.stepKey,
     "project_goal"
+  );
+});
+
+test("Project Goal and exploratory research preserve recorded matters without earning progress", () => {
+  const baseline = {
+    schools: [school({ id: "school-a" })],
+    admissions: [admission({ id: "admissions-a", originKind: "existing_coe" })],
+    students: [student({ id: "visa-a", route: "existing_coe" })],
+  };
+  const unset = state({ ...baseline, project: { ...project, goal: null } });
+  assert.equal(unset.project.purpose.state, "unknown");
+  for (const goal of [
+    "school",
+    "student_500",
+    "school_and_student_500",
+    "undecided",
+  ] as const) {
+    const recorded = state({
+      ...baseline,
+      project: { ...project, goal, canEditGoal: true },
+    });
+    assert.deepEqual(recorded.matters, unset.matters);
+    assert.deepEqual(recorded.project.purpose, { state: "recorded", goal });
+    assert.deepEqual(recorded.project.serviceScope, unset.project.serviceScope);
+    assert.deepEqual(
+      parseProjectStateResponse({ state: recorded }, project.id)?.project
+        .purpose,
+      recorded.project.purpose
+    );
+
+    const projection = buildProjectJourney(recorded).workflowProjection;
+    const planning = projection.tasks.filter(
+      (task) => task.workflowKind === "project_planning"
+    );
+    assert.equal(planning.length, 2);
+    assert.equal(planning[1].stepKey, "school_discovery");
+    assert.equal(planning[1].targetKind, "project");
+    assert.equal(planning[1].progressCreditOwner, false);
+    assert.equal(planning[0].stepKey, "project_goal");
+    assert.equal(planning[0].progress, "completed");
+    assert.equal(planning[0].progressCreditOwner, false);
+    for (const targetId of ["school-a", "admissions-a", "visa-a"]) {
+      assert.ok(
+        projection.tasks.some((task) => task.targetId === targetId),
+        targetId
+      );
+    }
+  }
+  const emptyGoal = state({ project: { ...project, goal: "student_500" } });
+  const emptyProjection = buildProjectWorkflowProjection(emptyGoal);
+  assert.deepEqual(
+    emptyProjection.tasks.map((task) => task.stepKey),
+    ["project_goal", "school_discovery"]
+  );
+  assert.equal(emptyProjection.progress.percent, null);
+  assert.equal(emptyGoal.matters.schoolApplications?.length, 0);
+});
+
+test("a saved School package offers only that school's linked Admissions successor", () => {
+  const schools = [
+    school({ id: "school-a", packageUsable: true }),
+    school({ id: "school-b", packageStale: true }),
+  ];
+  const withoutLink = buildProjectJourney(state({ schools }));
+  const schoolA = withoutLink.nodes.find(
+    (node) => node.targetId === "school-a"
+  );
+  const schoolB = withoutLink.nodes.find(
+    (node) => node.targetId === "school-b"
+  );
+  assert.ok(schoolA && schoolB);
+  const discovery = (journey: typeof withoutLink, targetId: string) => {
+    const task = journey.workflowProjection.tasks.find(
+      (entry) =>
+        entry.targetId === targetId && entry.stepKey === "school_discovery"
+    );
+    assert.ok(task);
+    return task;
+  };
+  const save = {
+    kind: "school_application",
+    operation: "school_preparation_package",
+    targetId: schoolA.targetId,
+    artifactId: "package-school-a",
+  } satisfies BusinessSave;
+  const schoolDiscovery = discovery(withoutLink, schoolA.targetId);
+  const creation = projectGuidance(withoutLink, schoolA, schoolDiscovery, save);
+  assert.equal(creation?.title[0], "Start linked Admissions");
+  assert.deepEqual(creation?.destination, {
+    nodeId: schoolA.id,
+    view: "admissions",
+    linkedSchoolId: schoolA.targetId,
+    control: "admissions-application",
+  });
+  assert.equal(
+    projectGuidance(withoutLink, schoolA, schoolDiscovery)?.title[0],
+    "Compare courses for this application"
+  );
+  assert.equal(
+    projectGuidance(withoutLink, schoolA, schoolDiscovery, {
+      ...save,
+      artifactId: "superseded-package",
+    })?.title[0],
+    "Compare courses for this application"
+  );
+  assert.equal(currentBusinessSave(withoutLink, schoolB, save), null);
+  assert.equal(
+    currentBusinessSave(withoutLink, schoolB, {
+      ...save,
+      targetId: schoolB.targetId,
+      artifactId: "package-school-b",
+    }),
+    null
+  );
+  assert.equal(
+    projectGuidance(withoutLink, schoolB, null)?.destination?.control,
+    "school-application-build-package"
+  );
+  const linked = buildProjectJourney(
+    state({
+      schools,
+      admissions: [admission({ id: "a-case", applicationId: "school-a" })],
+    })
+  );
+  const linkedSchool = linked.nodes.find(
+    (node) => node.targetId === "school-a"
+  );
+  const caseNode = linked.nodes.find((node) => node.targetId === "a-case");
+  assert.ok(linkedSchool && caseNode);
+  const continuation = projectGuidance(
+    linked,
+    linkedSchool,
+    discovery(linked, linkedSchool.targetId),
+    save
+  );
+  assert.equal(continuation?.title[0], "Continue linked Admissions");
+  assert.deepEqual(continuation?.destination, {
+    nodeId: caseNode.id,
+    view: "admissions",
+    control: "admissions-detail",
+  });
+  const unavailable = buildProjectJourney(
+    state({
+      schools,
+      admissions: null,
+      capabilities: {
+        ...baseCapabilities,
+        schoolAdmissions: { reasonCode: null, state: "disabled" },
+      },
+    })
+  );
+  const unavailableSchool = unavailable.nodes.find(
+    (node) => node.targetId === "school-a"
+  );
+  assert.ok(unavailableSchool);
+  assert.equal(
+    projectGuidance(
+      unavailable,
+      unavailableSchool,
+      discovery(unavailable, unavailableSchool.targetId),
+      save
+    )?.destination,
+    undefined
+  );
+  assert.equal(
+    projectGuidance(linked, caseNode, null)?.alternative?.destination.nodeId,
+    linkedSchool.id
+  );
+  assert.equal(
+    projectGuidance(
+      { ...linked, project: { ...linked.project, status: "closed" } },
+      linkedSchool,
+      null
+    ),
+    null
+  );
+});
+
+test("a current Student 500 snapshot continues preparation until a task is selected", () => {
+  const visaId = "visa-a";
+  const prep = preparation({ applicationId: visaId, snapshots: 2 });
+  const input = {
+    students: [student({ id: visaId, route: "existing_offer" })],
+    capabilities: {
+      ...baseCapabilities,
+      submissionPackages: { reasonCode: null, state: "available" as const },
+    },
+  };
+  const journey = buildProjectJourney(
+    state({ ...input, preparations: [prep] })
+  );
+  const visa = journey.nodes.find((node) => node.targetId === visaId);
+  const genuineStudent = journey.workflowProjection.tasks.find(
+    (task) => task.stepKey === "genuine_student_preparation"
+  );
+  const financial = journey.workflowProjection.tasks.find(
+    (task) => task.stepKey === "financial_capacity"
+  );
+  assert.ok(visa && genuineStudent && financial);
+  const save = {
+    kind: "student500_application",
+    operation: "preparation",
+    targetId: visaId,
+    artifactId: "snapshot-visa-a-1",
+    artifactKind: "snapshot",
+  } satisfies BusinessSave;
+  const continuation = projectGuidance(journey, visa, genuineStudent, save);
+  assert.equal(
+    continuation?.destination?.control,
+    "submission-package-section"
+  );
+  assert.equal(
+    continuation?.alternative?.destination.control,
+    "prep-artifact-snapshot-visa-a-1"
+  );
+  assert.equal(
+    projectGuidance(journey, visa, financial)?.title[0],
+    "Record your financial preparation"
+  );
+  assert.equal(
+    projectGuidance(journey, visa, financial, {
+      ...save,
+      artifactId: "snapshot-visa-a-0",
+    })?.destination?.control,
+    "student500-financial-open"
+  );
+  assert.equal(
+    currentBusinessSave(journey, visa, { ...save, targetId: "visa-b" }),
+    null
+  );
+  const staleJourney = buildProjectJourney(
+    state({
+      ...input,
+      preparations: [
+        {
+          ...prep,
+          snapshots: prep.snapshots.map((snapshot) => ({
+            ...snapshot,
+            stale: true,
+            staleReasons: ["study_context_changed"],
+          })),
+        },
+      ],
+    })
+  );
+  const staleVisa = staleJourney.nodes.find((node) => node.targetId === visaId);
+  assert.ok(staleVisa);
+  assert.equal(currentBusinessSave(staleJourney, staleVisa, save), null);
+});
+
+test("course guidance follows the scoped research and pending form state", () => {
+  const journey = buildProjectJourney(
+    state({ project: { ...project, goal: "school" } })
+  );
+  const task = journey.workflowProjection.tasks.find(
+    (entry) => entry.stepKey === "school_discovery"
+  );
+  assert.ok(task);
+  const emptyGuide = projectGuidance(journey, null, task);
+  assert.equal(emptyGuide?.destination?.openCourseChat, true);
+  assert.equal(
+    emptyGuide?.alternative?.destination.control,
+    "school-application-create-open"
+  );
+  const base = {
+    current: true,
+    pending: false,
+    preview: false,
+    candidate: true,
+    destination: true,
+    intakeReviewed: true,
+  };
+  for (const [overrides, expected, control] of [
+    [{ current: false }, "review", "course-research-workspace"],
+    [{ candidate: false }, "candidate", "course-candidates"],
+    [{ destination: false }, "destination", "course-save-destination"],
+    [{ intakeReviewed: false }, "intake", "course-intake"],
+    [{}, "preview", "course-preview-action"],
+    [{ preview: true }, "confirm", "course-selection-preview"],
+    [{ preview: true, pending: true }, "pending", undefined],
+  ] as const) {
+    const phase = courseGuidePhase({ ...base, ...overrides });
+    assert.equal(phase, expected);
+    const guidance = projectGuidance(journey, null, task, null, {
+      view: "home",
+      course: { phase, resultId: "research-b", scopeKey: "current-scope" },
+    });
+    assert.equal(
+      guidance?.destination?.resultId,
+      control ? "research-b" : undefined
+    );
+    assert.equal(guidance?.destination?.control, control);
+  }
+});
+
+test("confirmed Admissions preparation prioritizes outstanding requirements and retains independent outcomes", () => {
+  const journey = buildProjectJourney(
+    state({
+      schools: [school({ id: "school-a", packageUsable: true })],
+      admissions: [
+        admission({
+          id: "case-a",
+          applicationId: "school-a",
+          preparationState: "customer_confirmed",
+          requirements: [
+            { code: "evidence_fact_available", status: "missing" },
+          ],
+        }),
+        admission({
+          id: "case-independent",
+          originKind: "existing_coe",
+          requirements: [
+            { code: "evidence_fact_available", status: "missing" },
+          ],
+        }),
+      ],
+    })
+  );
+  const schoolNode = journey.nodes.find(
+    (entry) => entry.targetId === "school-a"
+  );
+  const linked = journey.nodes.find((entry) => entry.targetId === "case-a");
+  const independent = journey.nodes.find(
+    (entry) => entry.targetId === "case-independent"
+  );
+  assert.ok(schoolNode && linked && independent);
+  const preparation = projectGuidance(journey, linked, null);
+  assert.equal(preparation?.category, "resolve");
+  assert.equal(preparation?.destination?.control, "admissions-requirements");
+  assert.equal(preparation?.alternative?.destination.nodeId, schoolNode.id);
+  assert.equal(
+    preparation?.alternative?.destination.control,
+    "school-supporting-materials"
+  );
+  assert.equal(
+    projectGuidance(journey, independent, null)?.destination?.control,
+    "admissions-record-coe"
+  );
+});
+
+test("Student 500 creation has workflow-level guidance and linked study evidence uses authorized records", () => {
+  const journey = buildProjectJourney(
+    state({
+      schools: [school({ id: "school-a" })],
+      students: [student({ id: "visa-a", route: null })],
+      preparations: [preparation({ applicationId: "visa-a" })],
+    })
+  );
+  const schoolNode = journey.nodes.find(
+    (entry) => entry.targetId === "school-a"
+  );
+  const visa = journey.nodes.find((entry) => entry.targetId === "visa-a");
+  const study = journey.workflowProjection.tasks.find(
+    (entry) => entry.stepKey === "study_evidence_coe"
+  );
+  assert.ok(schoolNode && visa && study);
+  const creation = projectGuidance(journey, schoolNode, null, null, {
+    view: "student500",
+  });
+  assert.deepEqual(creation?.destination, {
+    view: "student500",
+    control: "student500-create-open",
+  });
+  const link = projectGuidance(journey, visa, study);
+  assert.equal(link?.destination?.control, "prep-study-evidence");
+  assert.match(link?.reason[0] ?? "", /School school-a · Recorded course/u);
+  assert.match(link?.reason[0] ?? "", /does not establish an Offer or CoE/u);
+});
+
+test("material guidance follows the exact file and returns to the authorized originating School", () => {
+  const input = {
+    schools: [
+      school({
+        id: "school-material-a",
+        missing: ["no_application_references"],
+      }),
+      school({ id: "school-material-b" }),
+    ],
+    admissions: [
+      admission({
+        id: "admission-material",
+        applicationId: "school-material-a",
+      }),
+    ],
+  };
+  const capabilities = {
+    ...baseCapabilities,
+    projectDocuments: { state: "available" as const, reasonCode: null },
+  };
+  const journey = buildProjectJourney(state({ ...input, capabilities }));
+  const node = journey.nodes.find(
+    (entry) => entry.targetId === "school-material-a"
+  );
+  const caseNode = journey.nodes.find(
+    (entry) => entry.targetId === "admission-material"
+  );
+  assert.ok(node && caseNode);
+  const origin = { projectId: journey.project.id, nodeId: caseNode.id };
+  const destination = materialReturnDestination(journey, origin);
+  assert.equal(destination?.nodeId, node.id);
+  assert.equal(
+    materialReturnDestination(journey, { ...origin, projectId: "foreign" }),
+    undefined
+  );
+  for (const [phase, control] of [
+    ["pending", "project-document-scan-version-a"],
+    ["clean", "project-document-extract-version-a"],
+    ["review", "project-facts-review-version-a"],
+    ["complete", "school-supporting-materials"],
+    ["partial", "school-supporting-materials"],
+    ["extraction_failed", "school-supporting-materials"],
+    ["unsupported", "school-supporting-materials"],
+    ["rejected", "project-document-upload"],
+    ["permission", "project-document-upload"],
+  ] as const) {
+    const guide = projectGuidance(journey, caseNode, null, null, {
+      view: "documents",
+      material: { phase, assetId: "asset-a", versionId: "version-a" },
+      returnToMaterialOrigin: destination,
+    });
+    assert.equal(guide?.destination?.control, control);
+    if (phase === "review") {
+      assert.equal(guide?.destination?.documentVersionId, "version-a");
+    }
+    if (phase === "unsupported") {
+      assert.equal(guide?.destination?.nodeId, node.id);
+      assert.equal(guide?.destination?.materialReturn, true);
+    }
+  }
+  const restricted = buildProjectJourney(state(input));
+  assert.equal(
+    projectGuidance(restricted, null, null, null, { view: "documents" })
+      ?.destination,
+    undefined
+  );
+});
+
+test("a Project answer binds navigation to current missing circumstances and never reopens resolved fields", () => {
+  const id = "a1111111-1111-4111-8111-111111111111";
+  const chatId = "a2222222-2222-4222-8222-222222222222";
+  const row = student({
+    id: "visa-a",
+    route: "no_school_application",
+    coeStatus: "reported_not_held",
+    missing: ["dependants", "immigration_history", "oshc_evidence"],
+  });
+  const before = buildProjectJourney(
+    state({
+      project: { ...project, id },
+      students: [{ ...row, projectId: id }],
+    })
+  );
+  const recommended = recommendedProjectGuidance(before);
+  assert.equal(recommended?.destination?.control, "student500-edit-open");
+  assert.equal(recommended?.destination?.openForm, true);
+  assert.match(
+    recommended?.reason[0] ?? "",
+    /Accompanying family members.*Visa history declaration.*Overseas Student Health Cover/u
+  );
+  assert.match(
+    recommended?.reason[1] ?? "",
+    /随行家庭成员.*签证历史声明.*海外学生健康保险/u
+  );
+  const offered = projectPlatformActions(before).slice(0, 8);
+  const scope = { projectId: id, projectRevision: project.revision, chatId };
+  const answer = readProjectNavigationSelection(
+    "These declarations are missing.\n[[project-action:1]]",
+    offered,
+    scope
+  );
+  assert.equal(answer.text, "These declarations are missing.");
+  assert.ok(answer.navigation);
+  assert.equal(
+    resolveProjectNavigation(answer.navigation, before, chatId)?.guidance
+      .destination.openForm,
+    true
+  );
+  assert.equal(
+    resolveProjectNavigation(answer.navigation, before, id),
+    undefined
+  );
+  assert.equal(
+    readProjectNavigationSelection(
+      "Fabricated\n[[project-action:/evil]]",
+      offered,
+      scope
+    ).navigation,
+    null
+  );
+  assert.equal(
+    readProjectNavigationSelection("Unrelated discussion", offered, scope)
+      .navigation,
+    null
+  );
+
+  const after = buildProjectJourney(
+    state({
+      project: { ...project, id },
+      students: [
+        {
+          ...row,
+          projectId: id,
+          revision: 4,
+          context: { ...row.context, oshcEvidence: "reported_not_held" },
+          screening: { ...row.screening, missingFactCodes: [] },
+        },
+      ],
+      preparations: [
+        preparation({
+          applicationId: row.applicationId,
+          drafts: 1,
+          staleDraft: true,
+        }),
+      ],
+    })
+  );
+  assert.equal(
+    resolveProjectNavigation(answer.navigation, after, chatId),
+    undefined
+  );
+  assert.equal(
+    recommendedProjectGuidance(after)?.destination?.control,
+    "prep-draft-editor"
+  );
+  const node = after.nodes.find(
+    ({ kind }) => kind === "student500_application"
+  );
+  const task = after.workflowProjection.tasks.find(
+    ({ stepKey }) => stepKey === "visa_planning"
+  );
+  assert.ok(node && task);
+  const contextual = projectGuidance(after, node, task);
+  assert.equal(contextual?.title[0], "Visa circumstances are recorded");
+  assert.match(
+    contextual?.reason[0] ?? "",
+    /reported that you do not hold OSHC/u
+  );
+  assert.equal(
+    recommendedProjectGuidance(after)?.destination?.control,
+    "prep-draft-editor"
+  );
+});
+
+test("preparation counts never count route navigation entries as additional visa records", () => {
+  const journey = buildProjectJourney(
+    state({
+      students: [student({ id: "count-visa", route: "no_school_application" })],
+      preparations: [
+        preparation({ applicationId: "count-visa", drafts: 1, snapshots: 1 }),
+      ],
+    })
+  );
+  assert.equal(
+    journey.nodes.filter(({ kind }) => kind === "route_entry").length,
+    1
+  );
+  const html = renderToStaticMarkup(
+    createElement(ProjectPreparationProgress, { journey, locale: "en" })
+  );
+  assert.match(
+    html,
+    /Visa records with basic information recorded<\/dt><dd[^>]*>1<\/dd>/u
+  );
+  assert.match(
+    html,
+    /Current GS drafts and preparation summaries<\/dt><dd[^>]*>2<\/dd>/u
   );
 });

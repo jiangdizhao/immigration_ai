@@ -1,4 +1,8 @@
 // biome-ignore-all lint/suspicious/useAwait: this adapter implements an asynchronous persistence port.
+import {
+  authorizeLocalSupportingDocument,
+  localProjectDocuments,
+} from "@/lib/project-documents/local-runtime";
 import "server-only";
 
 import { randomUUID } from "node:crypto";
@@ -1478,6 +1482,8 @@ export function createPostgresSchoolAdmissionsDocumentResolver(): SchoolAdmissio
         .orderBy(desc(projectDocumentAsset.createdAt))
         .limit(40);
       const documents: SchoolAdmissionsDocumentOption[] = [];
+      const grantedMetadata =
+        await localProjectDocuments?.listGrantedMetadata(input);
       for (const asset of assets) {
         const [version] = await db
           .select({
@@ -1485,6 +1491,7 @@ export function createPostgresSchoolAdmissionsDocumentResolver(): SchoolAdmissio
             securityStatus: projectDocumentVersion.securityStatus,
             storageStatus: projectDocumentVersion.storageStatus,
             versionNumber: projectDocumentVersion.versionNumber,
+            versionId: projectDocumentVersion.versionId,
           })
           .from(projectDocumentVersion)
           .where(
@@ -1498,15 +1505,23 @@ export function createPostgresSchoolAdmissionsDocumentResolver(): SchoolAdmissio
         if (
           !version ||
           version.securityStatus !== "clean" ||
-          version.storageStatus !== "stored"
+          version.storageStatus !== "stored" ||
+          !(await authorizeLocalSupportingDocument({
+            actorUserId: input.actorUserId,
+            projectId: input.projectId,
+            assetId: asset.id,
+            versionId: version.versionId,
+          }))
         ) {
           // A pending or failed scan is never offered as attachable evidence.
           continue;
         }
         documents.push({
-          // Neutral, non-content label: version, MIME class and a short opaque
-          // suffix. No filename, no storage key, no extracted text.
-          label: `Document ${version.versionNumber} · ${version.canonicalMime} · ${asset.id.slice(0, 8)}`,
+          label:
+            grantedMetadata?.find(
+              (row) =>
+                row.assetId === asset.id && row.versionId === version.versionId
+            )?.displayName ?? null,
           referenceId: asset.id,
           version: version.versionNumber,
         });

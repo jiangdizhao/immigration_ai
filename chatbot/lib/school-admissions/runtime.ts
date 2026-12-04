@@ -9,6 +9,7 @@ import { evaluateManagedHandoffReadiness } from "@/lib/managed-handoff/evaluator
 import { denyAllManagedHandoffPorts } from "@/lib/managed-handoff/ports";
 import { managedHandoffPortsFromSnapshot } from "@/lib/managed-handoff/snapshot";
 import { unavailableManagedTargetProvider } from "@/lib/professional-review/target-provider";
+import { localProjectDocuments } from "@/lib/project-documents/local-runtime";
 import { projectChatWritesEnabled } from "@/lib/projects/chat-policy";
 import { SCHOOL_APPLICATION_TARGET_KIND } from "@/lib/school-applications/contracts";
 import {
@@ -223,6 +224,32 @@ const managedPort: SchoolAdmissionsManagedPort = {
 
 export const schoolAdmissionsService = createSchoolAdmissionsService({
   applicationPort,
+  async reviewedInformation(input) {
+    const fields =
+      (await localProjectDocuments?.application.reviewedInformation?.(input)) ??
+      [];
+    return fields.filter(
+      (field) =>
+        [
+          "education_institution",
+          "qualification",
+          "major",
+          "academic_average",
+          "english_test",
+          "english_date",
+          "english_overall",
+        ].includes(field.key) &&
+        input.references.some(
+          (ref) =>
+            ref.kind === "document" &&
+            ref.available &&
+            !ref.revoked &&
+            !ref.changed &&
+            ref.referenceId === field.document.assetId &&
+            ref.referenceVersion === field.document.versionNumber
+        )
+    );
+  },
   documentPort: postgresSchoolAdmissionsDocumentResolver,
   draftingPort: disabledSchoolAdmissionsDraftingPort,
   educationPort,

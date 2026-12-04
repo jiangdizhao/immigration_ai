@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   buildProjectJourney,
+  type ProjectJourney,
   type ProjectJourneyLoadAction,
   type ProjectJourneyLoadState,
   parseProjectStateResponse,
@@ -16,96 +17,156 @@ export type ProjectJourneyClientLoad =
   | { projectId: string; requestId: number; status: "loading" }
   | Extract<ProjectJourneyLoadState, { status: "ready" | "failed" }>;
 
+export async function readProjectJourney(
+  projectId: string,
+  signal: AbortSignal,
+  send: typeof fetch = fetch
+) {
+  const request = projectJourneyStateRequest(projectId, signal);
+  const response = await send(request.url, request.init);
+  if (!response.ok) {
+    return {
+      ok: false,
+      reason: projectJourneyFailureForStatus(response.status),
+    } as const;
+  }
+  const state = parseProjectStateResponse(await response.json(), projectId);
+  return state
+    ? ({ ok: true, state, journey: buildProjectJourney(state) } as const)
+    : ({ ok: false, reason: "invalid_response" } as const);
+}
+
+type ProjectJourneyRead = {
+  journey: ProjectJourney;
+  isCurrent: () => boolean;
+};
+
 export function useProjectJourney(projectId: string | null): {
   load: ProjectJourneyClientLoad;
   refresh: () => void;
+  readForTurn: () => Promise<ProjectJourneyRead | null>;
 } {
   const [loadState, setLoadState] = useState<ProjectJourneyLoadState | null>(
     null
   );
-  const [refreshRevision, setRefreshRevision] = useState(0);
+  const inFlight = useRef<{
+    projectId: string;
+    controller: AbortController;
+    result: Promise<ProjectJourneyRead | null>;
+  } | null>(null);
   const requestId = useRef(0);
 
   const dispatch = useCallback((action: ProjectJourneyLoadAction) => {
     setLoadState((current) => projectJourneyLoadReducer(current, action));
   }, []);
 
+  const startRead = useCallback(
+    (activeProjectId: string, updateProjection = true) => {
+      inFlight.current?.controller.abort();
+      const currentRequestId = ++requestId.current;
+      const controller = new AbortController();
+      if (updateProjection) {
+        dispatch({
+          type: "started",
+          projectId: activeProjectId,
+          requestId: currentRequestId,
+        });
+      }
+
+      async function load() {
+        try {
+          const result = await readProjectJourney(
+            activeProjectId,
+            controller.signal
+          );
+          if (controller.signal.aborted) {
+            return null;
+          }
+          if (!result.ok) {
+            if (updateProjection) {
+              dispatch({
+                type: "failed",
+                projectId: activeProjectId,
+                requestId: currentRequestId,
+                reason: result.reason,
+              });
+            }
+            return null;
+          }
+          const { state, journey } = result;
+          if (updateProjection) {
+            dispatch({
+              type: "loaded",
+              projectId: activeProjectId,
+              requestId: currentRequestId,
+              state,
+              journey,
+            });
+          }
+          return {
+            journey,
+            isCurrent: () =>
+              !controller.signal.aborted &&
+              requestId.current === currentRequestId,
+          };
+        } catch {
+          if (updateProjection && !controller.signal.aborted) {
+            dispatch({
+              type: "failed",
+              projectId: activeProjectId,
+              requestId: currentRequestId,
+              reason: "network_error",
+            });
+          }
+          return null;
+        }
+      }
+
+      const result = load().finally(() => {
+        if (inFlight.current?.controller === controller) {
+          inFlight.current = null;
+        }
+      });
+      inFlight.current = { projectId: activeProjectId, controller, result };
+      return result;
+    },
+    [dispatch]
+  );
+
   const refresh = useCallback(() => {
     if (projectId) {
-      setRefreshRevision((current) => current + 1);
+      startRead(projectId);
     }
-  }, [projectId]);
+  }, [projectId, startRead]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: refreshRevision deliberately invalidates this read effect.
+  const readForTurn = useCallback(() => {
+    if (!projectId) {
+      return Promise.resolve(null);
+    }
+    // Reuse an authorized refresh in flight. A turn-only read keeps the visible
+    // projection mounted, including any open business form.
+    const pending = inFlight.current;
+    return pending?.projectId === projectId
+      ? pending.result
+      : startRead(projectId, false);
+  }, [projectId, startRead]);
+
   useEffect(() => {
     if (!projectId) {
       setLoadState(null);
       return;
     }
-
-    const activeProjectId = projectId;
-    const currentRequestId = ++requestId.current;
-    const controller = new AbortController();
-    dispatch({
-      type: "started",
-      projectId: activeProjectId,
-      requestId: currentRequestId,
-    });
-
-    async function load() {
-      try {
-        const request = projectJourneyStateRequest(
-          activeProjectId,
-          controller.signal
-        );
-        const response = await fetch(request.url, request.init);
-        if (!response.ok) {
-          dispatch({
-            type: "failed",
-            projectId: activeProjectId,
-            requestId: currentRequestId,
-            reason: projectJourneyFailureForStatus(response.status),
-          });
-          return;
-        }
-
-        const body: unknown = await response.json();
-        const state = parseProjectStateResponse(body, activeProjectId);
-        if (!state) {
-          dispatch({
-            type: "failed",
-            projectId: activeProjectId,
-            requestId: currentRequestId,
-            reason: "invalid_response",
-          });
-          return;
-        }
-
-        dispatch({
-          type: "loaded",
-          projectId: activeProjectId,
-          requestId: currentRequestId,
-          state,
-          journey: buildProjectJourney(state),
-        });
-      } catch {
-        if (!controller.signal.aborted) {
-          dispatch({
-            type: "failed",
-            projectId: activeProjectId,
-            requestId: currentRequestId,
-            reason: "network_error",
-          });
-        }
+    startRead(projectId);
+    return () => {
+      if (inFlight.current?.projectId === projectId) {
+        inFlight.current.controller.abort();
+        inFlight.current = null;
       }
-    }
-
-    load();
-    return () => controller.abort();
-  }, [dispatch, projectId, refreshRevision]);
+    };
+  }, [projectId, startRead]);
 
   if (!projectId) {
-    return { load: { projectId: null, status: "idle" }, refresh };
+    return { load: { projectId: null, status: "idle" }, refresh, readForTurn };
   }
 
   const visibleState = loadState?.projectId === projectId ? loadState : null;
@@ -116,5 +177,6 @@ export function useProjectJourney(projectId: string | null): {
       status: "loading",
     },
     refresh,
+    readForTurn,
   };
 }

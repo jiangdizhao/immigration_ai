@@ -184,6 +184,9 @@ function storedMessageFields(message: StoredMessageRecord) {
     matterId: metadata.matterId,
     retrievalDebug: metadata.retrievalDebug,
     aiActionSuggestion: metadata.aiActionSuggestion,
+    ...(metadata.platformNavigation
+      ? { platformNavigation: metadata.platformNavigation }
+      : {}),
     courseResearchResult: metadata.courseResearchResult,
   };
 }

@@ -1,4 +1,5 @@
 import type { Student500ApplicationPlace } from "@/lib/student-500/contracts";
+import type { ProjectGoal, ProjectPurpose } from "../projects/project-goal";
 
 /**
  * Phase 15 M1 — deterministic, bounded Project State projection.
@@ -231,6 +232,9 @@ export type ProjectStateAdmission = {
   intakeLabel: string | null;
   serviceMode: "self_service" | "managed_service";
   preparationState: string;
+  preparationVersion?: number;
+  preparationStale?: boolean;
+  preparationConfirmed?: boolean;
   progress: ProjectStateProgressState;
   nextStepCodes: string[];
   requirements: Array<{ code: string; status: string }>;
@@ -271,6 +275,7 @@ export type ProjectStateSchoolApplication = {
     independentlyVerified: false;
   };
   missingInformationCodes: string[];
+  invalidReferenceRecordId?: string;
   package: {
     packageId: string;
     version: number;
@@ -295,6 +300,7 @@ export type ProjectStateStudent500 = {
   entryRoute: string | null;
   routeState: "recorded" | "unknown";
   coeStatus: string;
+  oshcEvidence?: string;
   schoolDependency:
     | { state: "linked"; schoolApplicationId: string }
     | { state: "linked"; admissionCaseId: string }
@@ -347,10 +353,8 @@ export type ProjectState = {
     id: string;
     status: "active" | "closed";
     revision: number;
-    purpose: {
-      state: "unknown";
-      reasonCode: "project_purpose_not_recorded";
-    };
+    purpose: ProjectPurpose;
+    canEditGoal?: boolean;
     serviceScope: {
       state: "available" | "restricted" | "unavailable";
       engagements: Array<{
@@ -403,6 +407,7 @@ export type ProjectStateSchoolApplicationInput = {
   intake: { id: string | null; label: string | null };
   source: { status: string };
   missingDataCodes: readonly string[];
+  invalidReferenceRecordId?: string;
   packageStale: boolean;
   latestPackage: {
     packageId: string;
@@ -437,6 +442,8 @@ export type ProjectStateAdmissionInput = {
   managedReadiness: { status: string; reasonCodes: readonly string[] };
   nextStepCodes: readonly string[];
   preparationStale: boolean;
+  preparationVersion?: number;
+  preparationConfirmed?: boolean;
   staleReasonCodes: readonly string[];
   createdAt: string;
   updatedAt: string;
@@ -459,6 +466,7 @@ export type ProjectStateStudent500Input = {
     applicationPlace: Student500ApplicationPlace;
     entryRoute: string | null;
     coeStatus: string;
+    oshcEvidence?: string;
     schoolApplicationId: string | null;
   };
   screening: {
@@ -502,7 +510,13 @@ export type ProjectStatePreparationInput = {
 
 export type ProjectStateInput = {
   generatedAt: string;
-  project: { id: string; status: "active" | "closed"; revision: number };
+  project: {
+    id: string;
+    status: "active" | "closed";
+    revision: number;
+    goal?: ProjectGoal | null;
+    canEditGoal?: boolean;
+  };
   capabilities: ProjectState["capabilities"];
   schoolApplications: readonly ProjectStateSchoolApplicationInput[] | null;
   admissionsCases: readonly ProjectStateAdmissionInput[] | null;
@@ -677,6 +691,9 @@ function toAdmission(
       .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
       .map((entry) => ({ ...entry })),
     preparationState: input.preparationState,
+    preparationStale: input.preparationStale,
+    preparationVersion: input.preparationVersion,
+    preparationConfirmed: input.preparationConfirmed,
     provenance: provenance({
       events: input.events,
       recordId: input.caseId,
@@ -812,6 +829,7 @@ function buildStudent500(input: {
     applicationPlace: application.context.applicationPlace,
     commercial: application.commercial ?? unavailableCommercialTarget(),
     coeStatus: application.context.coeStatus,
+    oshcEvidence: application.context.oshcEvidence,
     entryRoute: route,
     missingInformationCodes: [...application.screening.missingFactCodes],
     preparation: preparation
@@ -930,11 +948,8 @@ function addSchoolActionsAndIssues(input: {
       targetId: app.applicationId,
       targetKind: "school_application",
     });
-  } else if (
-    !app.package &&
-    input.admissionsAvailable &&
-    !input.hasLinkedAdmissionsCase
-  ) {
+  }
+  if (input.admissionsAvailable && !input.hasLinkedAdmissionsCase) {
     input.actions.push({
       actionability: "executable",
       code: "open_admissions_workflow",
@@ -1088,6 +1103,7 @@ export function buildProjectState(input: ProjectStateInput): ProjectState {
         byApplication.get(application.applicationId) ?? null,
       commercial: application.commercial ?? unavailableCommercialTarget(),
       missingInformationCodes: [...application.missingDataCodes],
+      invalidReferenceRecordId: application.invalidReferenceRecordId,
       package: application.latestPackage
         ? {
             contentSha256: application.latestPackage.contentSha256,
@@ -1277,10 +1293,12 @@ export function buildProjectState(input: ProjectStateInput): ProjectState {
         : [],
     project: {
       id: input.project.id,
-      purpose: {
-        reasonCode: "project_purpose_not_recorded",
-        state: "unknown",
-      },
+      purpose: input.project.goal
+        ? { state: "recorded", goal: input.project.goal }
+        : { state: "unknown", reasonCode: "project_purpose_not_recorded" },
+      ...(input.project.canEditGoal === undefined
+        ? {}
+        : { canEditGoal: input.project.canEditGoal }),
       revision: input.project.revision,
       serviceScope: {
         engagements:

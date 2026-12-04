@@ -19,6 +19,7 @@ import {
   studyJourneyProject,
   user,
 } from "@/lib/db/schema";
+import type { FactEvidencePreparer } from "@/lib/project-documents/fact-capabilities";
 import type {
   ProjectFactAssertion as Fact,
   ProjectFactRepository,
@@ -58,7 +59,11 @@ async function assertActor(
   write: boolean
 ) {
   const [project] = await tx
-    .select()
+    .select({
+      ownerUserId: studyJourneyProject.ownerUserId,
+      status: studyJourneyProject.status,
+      revision: studyJourneyProject.revision,
+    })
     .from(studyJourneyProject)
     .where(eq(studyJourneyProject.id, projectId))
     .for("update")
@@ -174,20 +179,9 @@ function knownOverlap(a: Fact, b: Fact) {
 
 export class PostgresProjectFactRepository implements ProjectFactRepository {
   private readonly database: Database;
-  private readonly verifyEvidence?: (input: {
-    actorUserId: string;
-    projectId: string;
-    evidenceRef: string;
-  }) => Promise<boolean>;
+  private readonly verifyEvidence?: FactEvidencePreparer;
 
-  constructor(
-    database: Database,
-    verifyEvidence?: (input: {
-      actorUserId: string;
-      projectId: string;
-      evidenceRef: string;
-    }) => Promise<boolean>
-  ) {
+  constructor(database: Database, verifyEvidence?: FactEvidencePreparer) {
     this.database = database;
     this.verifyEvidence = verifyEvidence;
   }
@@ -332,6 +326,13 @@ export class PostgresProjectFactRepository implements ProjectFactRepository {
       supersedesAssertionId: input.supersedesAssertionId,
     };
     const hash = factMutationRequestHash(base);
+    const checkEvidence = input.sourceEvidenceRef
+      ? await this.verifyEvidence?.prepareReferenceVerification({
+          actorUserId: input.actorUserId,
+          projectId: input.projectId,
+          evidenceRef: input.sourceEvidenceRef,
+        })
+      : null;
     return this.database.transaction(async (tx) => {
       const project = await assertActor(
         tx,
@@ -370,15 +371,7 @@ export class PostgresProjectFactRepository implements ProjectFactRepository {
       ) {
         fail("supersession_conflict");
       }
-      if (
-        input.sourceEvidenceRef &&
-        (!this.verifyEvidence ||
-          !(await this.verifyEvidence({
-            actorUserId: input.actorUserId,
-            projectId: input.projectId,
-            evidenceRef: input.sourceEvidenceRef,
-          })))
-      ) {
+      if (input.sourceEvidenceRef && !(await checkEvidence?.(tx))) {
         fail("evidence_unverified");
       }
       if (
@@ -502,6 +495,47 @@ export class PostgresProjectFactRepository implements ProjectFactRepository {
     const hash = factTransitionRequestHash({
       ...input,
     });
+    let evidenceRef: string | undefined;
+    if (input.to === "customer_confirmed" && this.verifyEvidence) {
+      const [link] = await this.database
+        .select({ evidenceRefId: projectFactAssertionEvidence.evidenceRefId })
+        .from(projectFactAssertionEvidence)
+        .innerJoin(
+          projectFactAssertion,
+          and(
+            eq(
+              projectFactAssertion.projectId,
+              projectFactAssertionEvidence.projectId
+            ),
+            eq(
+              projectFactAssertion.id,
+              projectFactAssertionEvidence.assertionId
+            ),
+            eq(
+              projectFactAssertion.version,
+              projectFactAssertionEvidence.assertionVersion
+            )
+          )
+        )
+        .where(
+          and(
+            eq(projectFactAssertion.projectId, input.projectId),
+            eq(projectFactAssertion.id, input.assertionId),
+            eq(projectFactAssertion.version, input.assertionVersion),
+            eq(projectFactAssertion.createdByUserId, input.actorUserId),
+            eq(projectFactAssertion.originKind, "document_extracted")
+          )
+        )
+        .limit(1);
+      evidenceRef = link?.evidenceRefId;
+    }
+    const checkEvidence = evidenceRef
+      ? await this.verifyEvidence?.prepareReferenceVerification({
+          actorUserId: input.actorUserId,
+          projectId: input.projectId,
+          evidenceRef,
+        })
+      : null;
     return this.database.transaction(async (tx) => {
       const project = await assertActor(
         tx,
@@ -569,13 +603,9 @@ export class PostgresProjectFactRepository implements ProjectFactRepository {
           )
           .limit(1);
         if (
-          !evidence ||
-          !this.verifyEvidence ||
-          !(await this.verifyEvidence({
-            actorUserId: input.actorUserId,
-            projectId: input.projectId,
-            evidenceRef: evidence.evidenceRefId,
-          }))
+          !evidenceRef ||
+          evidence?.evidenceRefId !== evidenceRef ||
+          !(await checkEvidence?.(tx))
         ) {
           fail("evidence_unverified");
         }

@@ -12,7 +12,7 @@
  * produced.
  */
 
-export const PROJECT_FACT_EXTRACTION_VERSION = "phase14b.labelled_fields.v1";
+export const PROJECT_FACT_EXTRACTION_VERSION = "phase14b.labelled_fields.v2";
 
 export type ProjectFactDocumentKind = "coe" | "oshc" | "visa" | "unknown";
 
@@ -42,7 +42,7 @@ export type ProjectFactCandidateDraft = {
   documentKind: ProjectFactDocumentKind;
   evidenceOrdinal: number;
   evidenceLocatorKind: string;
-  matchKind: "explicit_label";
+  matchKind: "explicit_label" | "source_linked_interpretation";
   /** True when a different value already exists for this key (never overwritten here). */
   conflictsWithExisting: boolean;
 };
@@ -89,7 +89,7 @@ const DOCUMENT_MARKERS: Array<{
     patterns: [
       /confirmation\s+of\s+enrolment\b/iu,
       /electronic\s+confirmation\s+of\s+enrolment/iu,
-      /\bcoe\b/iu,
+      /^\s*coe(?:\s+(?:reference|number|id)\s*:.*)?\s*$/imu,
     ],
   },
   {
@@ -97,7 +97,7 @@ const DOCUMENT_MARKERS: Array<{
     patterns: [
       /overseas\s+student\s+health\s+cover/iu,
       /overseas\s+student\s+health\s+insurance/iu,
-      /\boshc\b/iu,
+      /^\s*oshc\s*$/imu,
     ],
   },
   {
@@ -106,7 +106,7 @@ const DOCUMENT_MARKERS: Array<{
       /visa\s+grant\s+notice/iu,
       /grant\s+of\s+(?:a\s+)?visa/iu,
       /visa\s+conditions?\b/iu,
-      /subclass\s+\d{3}/iu,
+      /^\s*(?:visa\s+)?subclass\s*[:-]?\s*\d{3}\s*$/imu,
     ],
   },
 ];
@@ -135,7 +135,7 @@ function cleanValue(raw: string, maxChars: number): string | null {
   return collapsed;
 }
 
-function cleanName(raw: string): string | null {
+export function cleanName(raw: string): string | null {
   const value = cleanValue(raw, MAX_NAME_CHARS);
   if (!value) {
     return null;
@@ -274,6 +274,22 @@ function rule(input: {
 }
 
 const RULES: FieldRule[] = [
+  // Generic materials may identify the applicant explicitly. Historical study,
+  // scores and narrative remain text instead of becoming current enrolment facts.
+  rule({
+    key: "applicant.full_name",
+    valueType: "string",
+    kinds: ["unknown"],
+    labels: ["student\\s+name", "applicant\\s+name"],
+    validate: cleanName,
+  }),
+  rule({
+    key: "applicant.date_of_birth",
+    valueType: "date",
+    kinds: ["unknown"],
+    labels: ["(?:student|applicant)\\s+date\\s+of\\s+birth"],
+    validate: dateRuleValue,
+  }),
   rule({
     key: "applicant.full_name",
     valueType: "string",
@@ -500,13 +516,12 @@ export function extractProjectFactCandidates(input: {
       continue;
     }
     const unitKind = detectProjectFactDocumentKind(unit.excerpt);
-    const effectiveKinds = unitKind === "unknown" ? fallbackKinds : [unitKind];
+    const effectiveKinds: ProjectFactDocumentKind[] =
+      unitKind === "unknown" ? [...fallbackKinds, "unknown"] : [unitKind];
     for (const kind of effectiveKinds) {
-      documentKinds.add(kind);
-    }
-    if (effectiveKinds.length === 0) {
-      unitsWithoutFields += 1;
-      continue;
+      if (kind !== "unknown" || fallbackKinds.length === 0) {
+        documentKinds.add(kind);
+      }
     }
     const text = normalizeEvidenceText(unit.excerpt);
     let matchedInUnit = 0;

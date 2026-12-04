@@ -1,9 +1,19 @@
 "use client";
 
 import { FolderLock } from "lucide-react";
+import { useCallback, useState } from "react";
 import type { SiteLocale } from "@/lib/site-locale";
-import type { ProjectArtifactsSummary } from "@/lib/workspace/project-artifacts";
+import type {
+  ProjectArtifactReference,
+  ProjectArtifactsSummary,
+} from "@/lib/workspace/project-artifacts";
 import { projectDisplayLabel } from "@/lib/workspace/project-entry";
+import type { ProjectFactsView } from "@/lib/workspace/project-facts-view";
+import type {
+  BusinessSave,
+  GuidanceDestination,
+  MaterialProgress,
+} from "@/lib/workspace/project-guidance";
 import {
   PROJECT_WORKSPACE_VIEWS,
   type ProjectWorkspaceView,
@@ -63,6 +73,18 @@ export function ProjectWorkspaceHome({
   onOpenArtifactOwner,
   artifacts = null,
   presentation = "full",
+  initialTarget,
+  onBusinessChanged,
+  onBusinessDirtyChange,
+  onBusinessTargetChange,
+  onBusinessSaved,
+  linkedSchoolToPrepare,
+  onMaterialProgress,
+  onMaterialNavigate,
+  returnToMaterialOrigin,
+  documentReviewVersionId,
+  materialSelection,
+  customerStatements,
 }: {
   copy: ProjectHomeCopy;
   locale: string;
@@ -105,12 +127,66 @@ export function ProjectWorkspaceHome({
   onReturnToPreviousView?: () => void;
   returnToPreviousViewLabel?: string;
   /** Navigation into the workspace view that owns a generated artifact. */
-  onOpenArtifactOwner?: (view: ProjectWorkspaceView) => void;
+  onOpenArtifactOwner?: (
+    view: ProjectWorkspaceView,
+    target?: {
+      targetId: string | null;
+      kind: string;
+      referenceId: string;
+    }
+  ) => void;
   /** Metadata-only generated-artifact references (R1-05). */
   artifacts?: ProjectArtifactsSummary | null;
   /** Project sections can also render inside the M3-E1 Task region. */
   presentation?: "full" | "section";
+  initialTarget?: {
+    kind:
+      | "school_application"
+      | "school_admission_case"
+      | "student500_application";
+    id: string;
+  } | null;
+  onBusinessChanged?: () => void;
+  onBusinessDirtyChange?: (dirty: boolean) => void;
+  onBusinessTargetChange?: (
+    kind: BusinessSave["kind"],
+    id: string | null
+  ) => boolean | undefined;
+  onBusinessSaved?: (save: BusinessSave) => void;
+  linkedSchoolToPrepare?: string;
+  onMaterialProgress?: (progress: MaterialProgress | null) => void;
+  onMaterialNavigate?: (destination: GuidanceDestination) => void;
+  returnToMaterialOrigin?: GuidanceDestination;
+  documentReviewVersionId?: string;
+  customerStatements?: readonly { id: string; text: string }[];
+  materialSelection?: {
+    applicationId: string;
+    assetId: string;
+    versionId: string;
+  };
 }) {
+  const [factsRefresh, setFactsRefresh] = useState(0);
+  const [factsProjection, setFactsProjection] = useState<{
+    projectId: string;
+    revision: number;
+    view: ProjectFactsView | null;
+  } | null>(null);
+  const receiveFacts = useCallback(
+    (view: ProjectFactsView | null) => {
+      setFactsProjection({
+        projectId: project.id,
+        revision: project.revision,
+        view,
+      });
+    },
+    [project.id, project.revision]
+  );
+  const documentFacts =
+    projectFactsEnabled &&
+    factsProjection?.projectId === project.id &&
+    factsProjection.revision === project.revision
+      ? factsProjection.view
+      : null;
   const created = new Intl.DateTimeFormat(locale, {
     year: "numeric",
     month: "2-digit",
@@ -232,6 +308,19 @@ export function ProjectWorkspaceHome({
               <SchoolApplicationsPanel
                 copy={schoolApplicationsCopy}
                 enabled={schoolApplicationsEnabled}
+                initialTargetId={
+                  initialTarget?.kind === "school_application"
+                    ? initialTarget.id
+                    : null
+                }
+                locale={locale}
+                materialSelection={materialSelection}
+                onChanged={onBusinessChanged}
+                onDirtyChange={onBusinessDirtyChange}
+                onSaved={onBusinessSaved}
+                onSelectedTargetChange={(id) =>
+                  onBusinessTargetChange?.("school_application", id)
+                }
                 projectId={project.id}
               />
             ) : (
@@ -253,7 +342,20 @@ export function ProjectWorkspaceHome({
             {student500Ready ? (
               <Student500Panel
                 copy={student500Copy}
+                customerStatements={customerStatements}
                 enabled={student500Enabled}
+                initialTargetId={
+                  initialTarget?.kind === "student500_application"
+                    ? initialTarget.id
+                    : null
+                }
+                locale={locale}
+                onChanged={onBusinessChanged}
+                onDirtyChange={onBusinessDirtyChange}
+                onSaved={onBusinessSaved}
+                onSelectedTargetChange={(id) =>
+                  onBusinessTargetChange?.("student500_application", id)
+                }
                 projectId={project.id}
               />
             ) : (
@@ -276,7 +378,19 @@ export function ProjectWorkspaceHome({
               <SchoolAdmissionsWorkflowPanel
                 copy={schoolAdmissionsCopy}
                 enabled={schoolAdmissionsEnabled}
+                initialTargetId={
+                  initialTarget?.kind === "school_admission_case"
+                    ? initialTarget.id
+                    : null
+                }
+                linkedSchoolToPrepare={linkedSchoolToPrepare}
                 locale={locale as SiteLocale}
+                onChanged={onBusinessChanged}
+                onDirtyChange={onBusinessDirtyChange}
+                onSaved={onBusinessSaved}
+                onSelectedTargetChange={(id) =>
+                  onBusinessTargetChange?.("school_admission_case", id)
+                }
                 projectId={project.id}
               />
             ) : (
@@ -300,11 +414,22 @@ export function ProjectWorkspaceHome({
               dimension it shows is a server-reported state. When lawyer review is
               fail-closed the panel says so instead of offering a request that would fail.
             */}
+            {projectReviewEnabled ? null : (
+              <p className="rounded-lg border p-3 text-xs text-slate-700">
+                {locale.startsWith("zh")
+                  ? "当前无法在项目中发起审阅。您可以继续完善申请资料。"
+                  : "Project review is currently unavailable. You can continue preparing your application."}
+              </p>
+            )}
             <ProjectReviewPanel
               copy={projectReviewCopy}
               enabled={projectReviewEnabled}
-              onOpenOwnerView={(next) =>
-                onOpenArtifactOwner?.(next as ProjectWorkspaceView)
+              onOpenOwnerView={(next, item) =>
+                onOpenArtifactOwner?.(next as ProjectWorkspaceView, {
+                  targetId: item.exactVersion.targetId,
+                  kind: item.artifactKind,
+                  referenceId: item.referenceId,
+                })
               }
               projectId={project.id}
             />
@@ -313,18 +438,13 @@ export function ProjectWorkspaceHome({
 
         {view === "documents" ? (
           <div className="space-y-3" data-testid="project-home-documents">
-            <ProjectDocumentsCenter
-              artifactSourceState={summaryState}
-              artifacts={artifacts}
-              centreCopy={copy.projectWorkspace}
-              copy={copy.documents}
-              enabled={projectDocumentsEnabled}
-              onOpenArtifactOwner={onOpenArtifactOwner}
-              onReturnToPrevious={onReturnToPreviousView}
-              projectId={project.id}
-              projectRevision={project.revision}
-              returnLabel={returnToPreviousViewLabel}
-            />
+            {projectDocumentsEnabled ? null : (
+              <p className="rounded-lg border p-3 text-xs text-slate-700">
+                {locale.startsWith("zh")
+                  ? "当前无法上传项目文件。您仍可查看这里列出的已保存材料，并继续准备申请。"
+                  : "Project uploads are currently unavailable. You can still open saved preparation materials listed here."}
+              </p>
+            )}
             {/*
               Upload/import stay in the same authorized panel the M2 contracts already
               define. They are only offered while the document capability is open, so a
@@ -333,9 +453,22 @@ export function ProjectWorkspaceHome({
             {projectDocumentsEnabled ? (
               <ProjectDocumentsPanel
                 copy={copy.documents}
+                documentFacts={documentFacts}
                 enabled={projectDocumentsEnabled}
+                factLabels={copy.facts.keyLabels}
+                factsAvailable={projectFactsEnabled}
+                local
+                locale={locale}
+                onChanged={onBusinessChanged}
+                onFactsRefresh={() => {
+                  setFactsProjection(null);
+                  setFactsRefresh((current) => current + 1);
+                }}
+                onMaterialProgress={onMaterialProgress}
+                onNavigate={onMaterialNavigate}
                 projectId={project.id}
                 projectRevision={project.revision}
+                returnToOrigin={returnToMaterialOrigin}
               />
             ) : null}
             {/*
@@ -345,12 +478,47 @@ export function ProjectWorkspaceHome({
               the existing Phase 13/14-A surface.
             */}
             {projectFactsEnabled ? (
-              <ProjectFactsPanel
-                copy={copy.facts}
-                enabled={projectFactsEnabled}
-                projectId={project.id}
-              />
+              <div data-testid="project-document-facts">
+                <ProjectFactsPanel
+                  copy={copy.facts}
+                  documentVersionId={documentReviewVersionId}
+                  enabled={projectFactsEnabled}
+                  key={project.id}
+                  locale={locale}
+                  onChanged={onBusinessChanged}
+                  onExitDocumentReview={
+                    onMaterialNavigate
+                      ? () =>
+                          onMaterialNavigate({
+                            view: "documents",
+                            control: "project-document-facts",
+                          })
+                      : undefined
+                  }
+                  onProjection={receiveFacts}
+                  projectId={project.id}
+                  refreshKey={factsRefresh}
+                  reloadRevision={project.revision}
+                />
+              </div>
             ) : null}
+            <ProjectDocumentsCenter
+              artifactSourceState={summaryState}
+              artifacts={artifacts}
+              centreCopy={copy.projectWorkspace}
+              copy={copy.documents}
+              enabled={projectDocumentsEnabled}
+              local={projectDocumentsEnabled}
+              locale={locale}
+              onOpenArtifactOwner={(
+                view,
+                reference: ProjectArtifactReference
+              ) => onOpenArtifactOwner?.(view, reference)}
+              onReturnToPrevious={onReturnToPreviousView}
+              projectId={project.id}
+              projectRevision={project.revision}
+              returnLabel={returnToPreviousViewLabel}
+            />
           </div>
         ) : null}
       </div>

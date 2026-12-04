@@ -31,7 +31,10 @@ const evidenceRoute = readSource(
 test("the basic-information panel is gated, mounted once and reuses Workspace copy", () => {
   assert.match(home, /projectFactsEnabled = false/u);
   assert.match(home, /<ProjectFactsPanel[\s\S]*?copy=\{copy\.facts\}/u);
-  assert.match(home, /projectFactsEnabled \? \(\s*<ProjectFactsPanel/u);
+  assert.match(
+    home,
+    /projectFactsEnabled \? \(\s*<div data-testid="project-document-facts">\s*<ProjectFactsPanel/u
+  );
   // Mounted inside the documents section, not as a new navigation destination.
   const documentsBlock = home.slice(home.indexOf('view === "documents"'));
   assert.ok(documentsBlock.includes("<ProjectFactsPanel"));
@@ -54,6 +57,10 @@ test("the facts route delegates to the authenticated handler composition", () =>
   assert.match(route, /projectFactHandlers\.apply/u);
   assert.match(runtime, /PHASE14_PROJECT_FACTS_ENABLED/u);
   assert.match(runtime, /authorizeProjectAccess/u);
+  assert.match(
+    runtime,
+    /intent === "project_read"\s*\? await projectFoundationRepository\.authorizeProjectRead/u
+  );
   // The feature stays closed unless explicitly switched on.
   assert.match(runtime, /=== "true"/u);
 });
@@ -73,7 +80,10 @@ test("the capability is supplied by the server page, so the panel is reachable b
   assert.match(premium, /projectFactsEnabled\?: boolean;/u);
   assert.match(premium, /projectFactsEnabled=\{projectFactsEnabled\}/u);
   assert.match(workspace, /projectFactsEnabled=\{projectFactsEnabled\}/u);
-  assert.match(home, /projectFactsEnabled \? \(\s*<ProjectFactsPanel/u);
+  assert.match(
+    home,
+    /projectFactsEnabled \? \(\s*<div data-testid="project-document-facts">\s*<ProjectFactsPanel/u
+  );
   // Defaults stay closed.
   assert.match(premium, /projectFactsEnabled = false/u);
   assert.match(workspace, /projectFactsEnabled = false/u);
@@ -88,9 +98,9 @@ test("evidence verification is composed deterministically in every runtime that 
   // Both layers receive it: the service gate and the SQL repository gate.
   assert.match(
     factsRuntime,
-    /new PostgresProjectFactRepository\(database, verifyFactEvidence\)/u
+    /new PostgresProjectFactRepository\(\s*database,\s*verifyProjectFactEvidence\s*\)/u
   );
-  assert.match(factsRuntime, /verifyEvidence: verifyFactEvidence/u);
+  assert.match(factsRuntime, /verifyEvidence: verifyProjectFactEvidence/u);
   assert.match(
     resolver,
     /new PostgresProjectFactRepository\(database, verifyEvidence\)/u
@@ -100,14 +110,17 @@ test("evidence verification is composed deterministically in every runtime that 
   assert.doesNotMatch(factsRuntime, /registerProjectEvidenceRefValidator/u);
   assert.doesNotMatch(resolver, /getProjectEvidenceRefValidator/u);
   assert.doesNotMatch(documentsRuntime, /registerProjectEvidenceRefValidator/u);
-  // The documents runtime still owns the extraction completion hook and stays closed.
+  // The documents runtime owns the completion hook and requires trusted readiness.
   assert.match(documentsRuntime, /createEvidenceRunCompletedHook\(/u);
   assert.match(documentsRuntime, /onEvidenceRunCompleted/u);
   assert.match(
     documentsRuntime,
-    /trustedLiveReadiness:\s*async\s*\(\)\s*=>\s*false/u
+    /trustedLiveReadiness:\s*async\s*\(\)\s*=>\s*\(await projectDocumentReadiness\(\)\) === "available"/u
   );
-  assert.match(documentsRuntime, /application:\s*null/u);
+  assert.match(
+    documentsRuntime,
+    /application:\s*localProjectDocuments\?\.application \?\? null/u
+  );
 });
 
 test("the extraction action is a real, gated route", () => {

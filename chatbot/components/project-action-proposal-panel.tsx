@@ -29,6 +29,7 @@ type ProposalResponse = {
   confirmationToken?: string;
   error?: string;
   readback?: "verified";
+  targetId?: string;
 };
 
 function activeSelection(
@@ -61,7 +62,7 @@ export function ProjectActionProposalPanel({
 }: {
   aiActionSuggestion?: BoundAIActionSuggestionV1 | null;
   chatId: string | null;
-  onApplied: () => void;
+  onApplied: (targetId: string) => void;
   projectId: string;
   task: WorkflowTaskProjectionV1;
   locale: string;
@@ -255,13 +256,17 @@ export function ProjectActionProposalPanel({
         }
       );
       const body = await responseBody(response);
-      if (!response.ok || body.readback !== "verified") {
+      if (
+        !response.ok ||
+        body.readback !== "verified" ||
+        body.targetId !== task.targetId
+      ) {
         throw new Error(body.error ?? "confirmation_failed");
       }
       setPreview(null);
       setConfirmationToken(null);
       setMessage(copy.done);
-      onApplied();
+      onApplied(task.targetId);
     } catch {
       setMessage(copy.error);
     } finally {
@@ -291,13 +296,8 @@ export function ProjectActionProposalPanel({
         >
           <p className="font-semibold">{copy.aiSuggestion}</p>
           <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
-            <dt className="font-semibold">{copy.target}</dt>
-            <dd className="break-all">
-              {currentAiSuggestion.suggestion.targetReference ??
-                currentAiSuggestion.targetId}
-            </dd>
             <dt className="font-semibold">{copy.field}</dt>
-            <dd>{currentAiSuggestion.suggestion.fieldPath}</dd>
+            <dd>{schoolTask ? copy.intake : copy.applicationPlace}</dd>
             <dt className="font-semibold">{copy.proposed}</dt>
             <dd className="break-words">
               {currentAiSuggestion.suggestion.proposedValue}
@@ -380,20 +380,14 @@ export function ProjectActionProposalPanel({
       {preview ? (
         <div className="space-y-3 rounded-lg border border-slate-300 bg-white p-3 text-xs leading-5 text-slate-800">
           <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
-            <dt className="font-semibold">{copy.project}</dt>
-            <dd className="break-all">{preview.projectId}</dd>
             <dt className="font-semibold">{copy.target}</dt>
-            <dd className="break-all">
-              {preview.display.targetLabel} · {preview.targetId}
-            </dd>
+            <dd className="break-words">{preview.display.targetLabel}</dd>
             <dt className="font-semibold">{copy.field}</dt>
-            <dd>{preview.fieldPath}</dd>
+            <dd>{schoolTask ? copy.intake : copy.applicationPlace}</dd>
             <dt className="font-semibold">{copy.current}</dt>
             <dd>{preview.display.currentValue || "—"}</dd>
             <dt className="font-semibold">{copy.proposed}</dt>
             <dd>{preview.display.proposedValue || "—"}</dd>
-            <dt className="font-semibold">{copy.revision}</dt>
-            <dd>{preview.baseRevision}</dd>
             <dt className="font-semibold">{copy.source}</dt>
             <dd>{preview.display.sourceLabel}</dd>
             <dt className="font-semibold">{copy.dependency}</dt>

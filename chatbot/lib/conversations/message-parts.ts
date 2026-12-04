@@ -1,4 +1,8 @@
 import { persistedCustomerDocumentManifestForReload } from "@/lib/matter-documents/customer-document-provenance";
+import {
+  type BoundProjectNavigation,
+  boundProjectNavigationSchema,
+} from "@/lib/workspace/project-platform-actions";
 
 /**
  * Shared message-part contracts for durable conversation history.
@@ -33,6 +37,7 @@ export type StoredMetadataPart = {
   /** R2: bounded acknowledged document ids (this request's authorized subset). */
   customerDocumentUsedIds?: unknown;
   aiActionSuggestion?: unknown;
+  platformNavigation?: unknown;
   courseResearchResult?: unknown;
   confidence: string | null;
   researchStatus: "not_required" | "complete" | "incomplete" | null;
@@ -54,6 +59,7 @@ export type StoredAssistantMetadata = {
   matterId: string | null;
   retrievalDebug: unknown;
   aiActionSuggestion: BoundAIActionSuggestionV1 | null;
+  platformNavigation?: BoundProjectNavigation | null;
   courseResearchResult: BoundCourseResearchResultV1 | null;
 };
 
@@ -238,6 +244,13 @@ export function extractAssistantMetadata(
     ).success
       ? boundAiActionSuggestionV1Schema.parse(metadata.aiActionSuggestion)
       : null,
+    ...(metadata.platformNavigation
+      ? {
+          platformNavigation:
+            boundProjectNavigationSchema.safeParse(metadata.platformNavigation)
+              .data ?? null,
+        }
+      : {}),
     courseResearchResult: boundCourseResearchResultSchema.safeParse(
       metadata.courseResearchResult
     ).success

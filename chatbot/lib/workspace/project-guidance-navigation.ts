@@ -1,0 +1,58 @@
+import type { GuidanceDestination } from "./project-guidance";
+
+const highlight = ["outline-2", "outline-offset-4", "outline-blue-700"];
+
+/** Focus the rendered control only within the requested result and workspace. */
+export function locateGuidanceControl(
+  region: HTMLElement,
+  destination: GuidanceDestination
+): (() => void) | null {
+  const element = Array.from(
+    region.querySelectorAll<HTMLElement>("[data-testid]")
+  ).find(
+    (entry) =>
+      entry.dataset.testid === destination.control &&
+      (!destination.resultId ||
+        entry.closest<HTMLElement>("[data-guidance-result]")?.dataset
+          .guidanceResult === destination.resultId)
+  );
+  if (!element) {
+    return null;
+  }
+  for (
+    let parent: HTMLElement | null = element;
+    parent && parent !== region;
+    parent = parent.parentElement
+  ) {
+    if (parent instanceof HTMLDetailsElement) {
+      parent.open = true;
+    }
+  }
+  if (
+    destination.openForm &&
+    destination.view === "student500" &&
+    destination.control === "student500-edit-open"
+  ) {
+    if (!(element instanceof HTMLButtonElement) || element.disabled) {
+      return null;
+    }
+    element.click();
+  }
+  element.classList.add(...highlight);
+  element.scrollIntoView?.({ block: "center", inline: "nearest" });
+  const focusTarget =
+    element instanceof HTMLLabelElement
+      ? (element.control ?? element)
+      : element instanceof HTMLDetailsElement
+        ? (element.querySelector<HTMLElement>(":scope > summary") ?? element)
+        : element;
+  if (
+    !focusTarget.matches(
+      "button, input, select, textarea, a, summary, [tabindex]"
+    )
+  ) {
+    focusTarget.tabIndex = -1;
+  }
+  focusTarget.focus({ preventScroll: true });
+  return () => element.classList.remove(...highlight);
+}

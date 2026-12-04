@@ -870,6 +870,7 @@ export function createSchoolApplicationService(
       readonly operationId: string;
       readonly kind: SchoolApplicationReferenceKind;
       readonly referenceId: string;
+      readonly expectedReferenceVersion?: number;
     }): Promise<{
       readonly application: SchoolApplicationDetailView;
       readonly replayed: boolean;
@@ -891,6 +892,9 @@ export function createSchoolApplicationService(
       const identity = {
         applicationId: application.id,
         expectedRevision,
+        ...(input.expectedReferenceVersion === undefined
+          ? {}
+          : { expectedReferenceVersion: input.expectedReferenceVersion }),
         kind: input.kind,
         operationType: "school_application_reference_bind",
         projectId: input.projectId,
@@ -932,7 +936,11 @@ export function createSchoolApplicationService(
         projectId: input.projectId,
         referenceId: input.referenceId,
       });
-      if (resolution.status !== "resolved") {
+      if (
+        resolution.status !== "resolved" ||
+        (input.expectedReferenceVersion !== undefined &&
+          resolution.referenceVersion !== input.expectedReferenceVersion)
+      ) {
         throw new SchoolApplicationError("reference_invalid");
       }
       const result = await store.bindReference({

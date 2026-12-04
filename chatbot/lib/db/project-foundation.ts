@@ -11,6 +11,10 @@ import {
   requireProjectDisplayName,
 } from "@/lib/projects/project-display-name";
 import {
+  type ProjectGoal,
+  projectGoalSchema,
+} from "@/lib/projects/project-goal";
+import {
   hashProjectOperationRequest,
   ProjectFoundationError,
   resolveProjectOperationReplay,
@@ -82,6 +86,7 @@ export type ProjectFoundationProject = Pick<
   | "id"
   | "ownerUserId"
   | "displayName"
+  | "goal"
   | "status"
   | "revision"
   | "createdAt"
@@ -397,6 +402,104 @@ export function createProjectFoundationRepository(
   const database = options.database ?? db;
   const hooks = options.testHooks ?? {};
 
+  type OwnerProjectEdit = {
+    actorUserId: string;
+    projectId: string;
+    expectedRevision: number;
+    operationId: string;
+    now?: Date;
+  };
+
+  // The operation, Project revision, and audit event commit together.
+  function editOwnedProject(
+    input: OwnerProjectEdit &
+      (
+        | { operationType: "project_rename"; change: { displayName: string } }
+        | { operationType: "project_goal_set"; change: { goal: ProjectGoal } }
+      )
+  ): Promise<ProjectOperationOutcome> {
+    const operationId = validateProjectOperationId(input.operationId);
+    if (
+      !Number.isSafeInteger(input.expectedRevision) ||
+      input.expectedRevision < 1
+    ) {
+      throw new ProjectFoundationError("invalid_request");
+    }
+    const operationType = input.operationType;
+    assertOperationType(operationType);
+    const now = input.now ?? new Date();
+    const requestHash = hashProjectOperationRequest({
+      expectedRevision: input.expectedRevision,
+      projectId: input.projectId,
+      ...input.change,
+    });
+
+    return database.transaction(async (tx) => {
+      const operation = await claimOperation(
+        tx,
+        {
+          actorUserId: input.actorUserId,
+          operationId,
+          operationType,
+          requestHash,
+          resultId: input.projectId,
+          resultKind: "project",
+        },
+        hooks
+      );
+      await assertPersonalProjectActor(tx, input.actorUserId);
+      assertProjectWritesEnabled();
+      const project = await lockProject(tx, operation.resultId);
+      if (project.ownerUserId !== input.actorUserId) {
+        throw new ProjectFoundationError("project_forbidden");
+      }
+      if (
+        project.status !== "active" &&
+        (operationType === "project_goal_set" || !operation.replayed)
+      ) {
+        throw new ProjectFoundationError("project_closed");
+      }
+      if (operation.replayed) {
+        return { replayed: true, project };
+      }
+      if (project.revision !== input.expectedRevision) {
+        throw new ProjectFoundationError("revision_conflict");
+      }
+
+      const revision = project.revision + 1;
+      const [updated] = await tx
+        .update(studyJourneyProject)
+        .set({ ...input.change, revision, updatedAt: now })
+        .where(
+          and(
+            eq(studyJourneyProject.id, project.id),
+            eq(studyJourneyProject.revision, project.revision),
+            eq(studyJourneyProject.status, "active")
+          )
+        )
+        .returning();
+      if (!updated) {
+        throw new ProjectFoundationError("revision_conflict");
+      }
+      await afterWrite(hooks, "project_revised");
+      await appendEvent(tx, {
+        projectId: project.id,
+        actorUserId: input.actorUserId,
+        projectRevision: revision,
+        eventType:
+          operationType === "project_rename"
+            ? "project_renamed"
+            : "project_goal_changed",
+        subjectKind: "project",
+        subjectId: project.id,
+        operationRecordId: operation.id,
+        hooks,
+        createdAt: now,
+      });
+      return { replayed: false, project: updated };
+    });
+  }
+
   return {
     createProject(input: {
       actorUserId: string;
@@ -567,98 +670,23 @@ export function createProjectFoundationRepository(
       });
     },
 
-    /**
-     * Phase 14: owner-only rename of an active Project.
-     *
-     * CAS, idempotency and audit follow the established Project mutation contract:
-     * the operation is claimed first (a replay returns the current Project without a
-     * second write), the Project row is locked, ownership and ACTIVE status are
-     * re-checked inside the transaction, `expectedRevision` must match, the revision
-     * advances exactly once, and one `project_renamed` event is appended atomically.
-     * Members can never rename: authorization is ownership, not membership.
-     */
-    renameProject(input: {
-      actorUserId: string;
-      projectId: string;
-      expectedRevision: number;
-      operationId: string;
-      displayName: string;
-      now?: Date;
-    }): Promise<ProjectOperationOutcome> {
-      const operationId = validateProjectOperationId(input.operationId);
-      if (
-        !Number.isSafeInteger(input.expectedRevision) ||
-        input.expectedRevision < 1
-      ) {
+    renameProject(input: OwnerProjectEdit & { displayName: string }) {
+      return editOwnedProject({
+        ...input,
+        operationType: "project_rename",
+        change: { displayName: requireProjectDisplayName(input.displayName) },
+      });
+    },
+
+    setProjectGoal(input: OwnerProjectEdit & { goal: ProjectGoal }) {
+      const goal = projectGoalSchema.safeParse(input.goal);
+      if (!goal.success) {
         throw new ProjectFoundationError("invalid_request");
       }
-      const displayName = requireProjectDisplayName(input.displayName);
-      const operationType = "project_rename" as const;
-      assertOperationType(operationType);
-      const now = input.now ?? new Date();
-      const requestHash = hashProjectOperationRequest({
-        expectedRevision: input.expectedRevision,
-        projectId: input.projectId,
-        displayName,
-      });
-
-      return database.transaction(async (tx) => {
-        const operation = await claimOperation(
-          tx,
-          {
-            actorUserId: input.actorUserId,
-            operationId,
-            operationType,
-            requestHash,
-            resultId: input.projectId,
-            resultKind: "project",
-          },
-          hooks
-        );
-        await assertPersonalProjectActor(tx, input.actorUserId);
-        assertProjectWritesEnabled();
-        const project = await lockProject(tx, operation.resultId);
-        if (project.ownerUserId !== input.actorUserId) {
-          throw new ProjectFoundationError("project_forbidden");
-        }
-        if (operation.replayed) {
-          return { replayed: true, project };
-        }
-        if (project.status !== "active") {
-          throw new ProjectFoundationError("project_closed");
-        }
-        if (project.revision !== input.expectedRevision) {
-          throw new ProjectFoundationError("revision_conflict");
-        }
-
-        const revision = project.revision + 1;
-        const [renamed] = await tx
-          .update(studyJourneyProject)
-          .set({ displayName, revision, updatedAt: now })
-          .where(
-            and(
-              eq(studyJourneyProject.id, project.id),
-              eq(studyJourneyProject.revision, project.revision),
-              eq(studyJourneyProject.status, "active")
-            )
-          )
-          .returning();
-        if (!renamed) {
-          throw new ProjectFoundationError("revision_conflict");
-        }
-        await afterWrite(hooks, "project_revised");
-        await appendEvent(tx, {
-          projectId: project.id,
-          actorUserId: input.actorUserId,
-          projectRevision: revision,
-          eventType: "project_renamed",
-          subjectKind: "project",
-          subjectId: project.id,
-          operationRecordId: operation.id,
-          hooks,
-          createdAt: now,
-        });
-        return { replayed: false, project: renamed };
+      return editOwnedProject({
+        ...input,
+        operationType: "project_goal_set",
+        change: { goal: goal.data },
       });
     },
 
@@ -686,6 +714,7 @@ export function createProjectFoundationRepository(
         .select({
           id: studyJourneyProject.id,
           displayName: studyJourneyProject.displayName,
+          goal: studyJourneyProject.goal,
           status: studyJourneyProject.status,
           revision: studyJourneyProject.revision,
           createdAt: studyJourneyProject.createdAt,
@@ -724,6 +753,7 @@ export function createProjectFoundationRepository(
         .select({
           id: studyJourneyProject.id,
           displayName: studyJourneyProject.displayName,
+          goal: studyJourneyProject.goal,
           status: studyJourneyProject.status,
           revision: studyJourneyProject.revision,
           createdAt: studyJourneyProject.createdAt,

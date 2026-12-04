@@ -381,24 +381,38 @@ export async function loadLinkableStudyEvidence(input: {
   readonly projectId: string;
   readonly fetchImpl?: FetchLike;
 }): Promise<
-  | { readonly ok: true; readonly evidence: LinkableStudyEvidence[] }
+  | {
+      readonly ok: true;
+      readonly evidence: LinkableStudyEvidence[];
+      readonly unavailableKinds: LinkableStudyEvidence["kind"][];
+    }
   | { readonly ok: false; readonly error: PreparationErrorKind }
 > {
   const fetchImpl: FetchLike =
     input.fetchImpl ?? ((request, init) => fetch(request, init));
   const base = `/api/projects/${encodeURIComponent(input.projectId)}`;
   const evidence: LinkableStudyEvidence[] = [];
+  const unavailableKinds: LinkableStudyEvidence["kind"][] = [];
+  let sourceError: PreparationErrorKind = "request_failed";
   for (const [path, kind] of [
     [`${base}/school-applications`, "school_application"],
     [`${base}/school-admissions`, "admission_case"],
   ] as const) {
     const result = await request(fetchImpl, path);
     if (!result.ok) {
-      return { error: result.error, ok: false };
+      sourceError = result.error;
+      unavailableKinds.push(kind);
+      continue;
     }
     const body = result.body;
-    if (!isRecord(body)) {
-      return { error: "request_failed", ok: false };
+    if (
+      !isRecord(body) ||
+      !Array.isArray(
+        kind === "school_application" ? body.applications : body.cases
+      )
+    ) {
+      unavailableKinds.push(kind);
+      continue;
     }
     if (kind === "school_application") {
       for (const entry of Array.isArray(body.applications)
@@ -411,7 +425,16 @@ export async function loadLinkableStudyEvidence(input: {
           continue;
         }
         evidence.push({
-          detail: asString(entry.status),
+          detail: [
+            isRecord(entry.course)
+              ? asString(entry.course.title)
+              : asString(entry.courseTitle),
+            isRecord(entry.intake)
+              ? asString(entry.intake.label)
+              : asString(entry.intakeLabel),
+          ]
+            .filter(Boolean)
+            .join(" · "),
           id: entry.applicationId,
           kind,
           label: `${asString(
@@ -426,7 +449,9 @@ export async function loadLinkableStudyEvidence(input: {
           continue;
         }
         evidence.push({
-          detail: `${asString(entry.originKind)} · ${asString(entry.preparationState)}`,
+          detail: [asString(entry.courseTitle), asString(entry.intakeLabel)]
+            .filter(Boolean)
+            .join(" · "),
           id: entry.caseId,
           kind,
           label: asString(entry.institutionName, "Admission case"),
@@ -434,7 +459,9 @@ export async function loadLinkableStudyEvidence(input: {
       }
     }
   }
-  return { evidence, ok: true };
+  return unavailableKinds.length === 2
+    ? { error: sourceError, ok: false }
+    : { evidence, unavailableKinds, ok: true };
 }
 
 /**
@@ -549,7 +576,11 @@ export function createStudent500PreparationController(
       pendingAction: null,
       projectId,
       // Switching application must never show the previous preparation.
-      view: snapshot.applicationId === applicationId ? snapshot.view : null,
+      view:
+        snapshot.applicationId === applicationId &&
+        snapshot.projectId === projectId
+          ? snapshot.view
+          : null,
     });
     const result = await request(preparationPath(projectId, applicationId));
     if (sequence !== loadSequence) {
@@ -560,7 +591,11 @@ export function createStudent500PreparationController(
       return result.error;
     }
     const view = parseView(result.body);
-    if (!view || view.applicationId !== applicationId) {
+    if (
+      !view ||
+      view.applicationId !== applicationId ||
+      view.projectId !== projectId
+    ) {
       set({ error: "request_failed", loading: false });
       return "request_failed";
     }
@@ -649,7 +684,7 @@ export function createStudent500PreparationController(
       const draft = snapshot.view?.drafts.find(
         (entry) => entry.draftId === baseDraftId
       );
-      if (!draft) {
+      if (!draft || (!edits.length && !draft.stale)) {
         set({ error: "state_changed" });
         return Promise.resolve<PreparationActionResult>("state_changed");
       }
@@ -657,6 +692,7 @@ export function createStudent500PreparationController(
         action: "save_gs_draft",
         body: {
           baseDraftId,
+          ...(edits.length === 0 ? { reviewedUnchanged: true } : {}),
           edits: edits.map((edit) => ({
             sectionKey: edit.sectionKey,
             text: edit.text,

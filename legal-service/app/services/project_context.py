@@ -49,7 +49,15 @@ def render_project_assistant_context_prompt_section(packet: Any | None) -> str:
             "This task was recomputed from the authorized current Project State and E2 workflow projection for this persisted Project Chat. Use it to understand the selected matter and task, but continue to answer whole-Project or unrelated questions normally. It does not make unavailable sources available, prove a legal or admissions requirement, or authorize any business update. Only a separate authenticated user confirmation through the owning business service can change a record.",
             json.dumps(active_step, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
         ])
+    actions = data.get("platformActions") or []
+    if actions:
+        lines.extend([
+            "## Available Project navigation",
+            "For platform-operation questions, use only these available operations and their labels. If there is no matching operation, explain what is unavailable. Never invent controls, URLs or form fields. Opening a form does not save it. Only when your answer recommends one available operation, put its selection marker on the final line: [[project-action:NUMBER]], replacing NUMBER with the supplied number. Leave out the marker on unrelated turns. The workspace validates this choice and renders the real control.",
+            json.dumps(actions, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
+        ])
     project_data = dict(data)
+    project_data.pop("platformActions", None)
     project_data.pop("activeStep", None)
     lines.append(json.dumps(project_data, ensure_ascii=False, sort_keys=True, separators=(",", ":")))
     return "\n".join(lines)

@@ -26,6 +26,8 @@ type SectionProps = {
   readonly projectId: string;
   readonly targetId: string;
   readonly targetKind: ManagedTargetKind;
+  readonly onChanged?: () => void;
+  readonly onVerified?: (recordId: string) => void;
 };
 
 type SubmissionAuthorizationCopy =
@@ -118,6 +120,8 @@ export function SubmissionAuthorizationSection({
   projectId,
   targetId,
   targetKind,
+  onChanged,
+  onVerified,
 }: SectionProps) {
   const [locale, setLocale] =
     useState<keyof typeof submissionAuthorizationCopy>("en");
@@ -148,15 +152,21 @@ export function SubmissionAuthorizationSection({
         return;
       }
       const view = parseSubmissionAuthorizationView(await response.json());
-      if (!view) {
+      if (
+        !view ||
+        view.projectId !== projectId ||
+        view.targetId !== targetId ||
+        view.targetKind !== targetKind
+      ) {
         setState({ message: copy.error, status: "error" });
         return;
       }
       setState({ status: "ready", view });
+      return view;
     } catch {
       setState({ message: copy.error, status: "error" });
     }
-  }, [copy.error, copy.unavailable, path]);
+  }, [copy.error, copy.unavailable, path, projectId, targetId, targetKind]);
 
   useEffect(() => {
     load().catch(() => undefined);
@@ -184,14 +194,50 @@ export function SubmissionAuthorizationSection({
           setMessage(copy.error);
           return;
         }
-        await load();
+        const recorded = await response.json().catch(() => null);
+        const current = await load();
+        const authorizationId = recorded?.authorization?.authorizationId;
+        const handoffId = recorded?.handoff?.handoffId;
+        const recordId = recorded?.record?.recordId;
+        if (
+          current &&
+          typeof authorizationId === "string" &&
+          current.authorizations.some(
+            (entry) => entry.authorizationId === authorizationId
+          )
+        ) {
+          onVerified?.(authorizationId);
+        } else if (
+          current &&
+          typeof handoffId === "string" &&
+          current.handoffs.some(
+            (entry) =>
+              entry.handoffId === handoffId &&
+              entry.revision === recorded.handoff.revision
+          )
+        ) {
+          onVerified?.(handoffId);
+        } else if (
+          current &&
+          typeof recordId === "string" &&
+          current.externalRecords.some((entry) => entry.recordId === recordId)
+        ) {
+          onVerified?.(recordId);
+        } else {
+          setMessage(
+            locale.startsWith("zh")
+              ? "操作已受理。请刷新并检查当前状态后再继续。"
+              : "The request was acknowledged. Refresh and check its status before trying again."
+          );
+        }
+        onChanged?.();
       } catch {
         setMessage(copy.error);
       } finally {
         setPending(null);
       }
     },
-    [copy.error, load, projectId]
+    [copy.error, load, locale, onChanged, onVerified, projectId]
   );
 
   if (state.status === "loading") {

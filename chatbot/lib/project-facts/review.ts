@@ -284,7 +284,7 @@ export function createProjectFactReviewService(input: {
         }
         const operationId = subOperationId(
           inputValue.operationId,
-          `propose-${index}-${proposalRequestKey({
+          `propose-${proposalRequestKey({
             action: "propose",
             actorUserId: inputValue.actor.actorUserId,
             projectId: inputValue.actor.projectId,

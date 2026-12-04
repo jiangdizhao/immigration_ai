@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { SiteLocale } from "@/lib/site-locale";
+import { projectGoalLabel } from "@/lib/workspace/project-goal-presentation";
 import {
   type ProjectJourney,
   type ProjectJourneyNode,
@@ -219,7 +220,6 @@ function SourceStateLine({
           <CircleHelp aria-hidden="true" className="size-3.5" />
         )}
         {copy.capability[source.state]}
-        {source.recordCount === null ? null : ` · ${source.recordCount}`}
       </span>
     </div>
   );
@@ -728,7 +728,7 @@ export function ProjectGuidedJourneyContent({
           />
         </div>
         <p className="mt-3 text-sm text-slate-600">
-          {copy.projectPurposeUnknown}
+          {projectGoalLabel(journey.project.purpose, locale)}
         </p>
       </header>
 
@@ -1355,11 +1355,6 @@ function JourneyDetails({
             {copy.updatedAt}: {date}
           </p>
         ) : null}
-        {node.provenance ? (
-          <p>
-            {copy.revision}: {node.provenance.revision}
-          </p>
-        ) : null}
         {node.provenance?.historyTruncated ? (
           <p
             className="rounded-lg bg-amber-50 p-2.5 text-amber-950"
@@ -1452,18 +1447,6 @@ function selectedRouteText(
   return copy.route[node.route.kind];
 }
 
-function TechnicalCode({ code, copy }: { code: string; copy: JourneyCopy }) {
-  if (!code.trim()) {
-    return null;
-  }
-  return (
-    <details className="mt-1 text-xs text-slate-500">
-      <summary className="inline-flex min-h-7 cursor-pointer items-center rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-800">
-        {copy.technicalDetails}
-      </summary>
-      <code className="mt-1 block break-all rounded bg-slate-100 p-2">
-        {code}
-      </code>
-    </details>
-  );
+function TechnicalCode(_props: { code: string; copy: JourneyCopy }) {
+  return null;
 }

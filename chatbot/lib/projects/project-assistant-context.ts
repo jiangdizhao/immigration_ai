@@ -125,6 +125,13 @@ export type ProjectAssistantContext = {
   nextActions: Record<string, unknown>[];
   /** One server-resolved task overlay; it never replaces whole-Project state. */
   activeStep: ActiveStepContextV1 | null;
+  platformActions?: Array<{
+    number: number;
+    label: string;
+    labelZh: string;
+    missing: string[];
+    targetId: string | null;
+  }>;
   omissions: Record<DetailSection, number> & {
     linkedAdmissions: number;
     admissionsCases: number;
@@ -689,6 +696,7 @@ export function buildProjectAssistantContext(
       (item) => ({
         ...item,
         commercial: undefined,
+        oshcEvidence: undefined,
         preparation: {
           ...item.preparation,
           drafts: [...item.preparation.drafts]

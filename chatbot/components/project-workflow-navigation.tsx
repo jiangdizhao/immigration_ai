@@ -14,6 +14,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { type ReactNode, useState } from "react";
+import { projectPreparationOrder } from "@/lib/workspace/project-goal-presentation";
 import type {
   ProjectJourney,
   ProjectJourneyNode,
@@ -522,6 +523,27 @@ export function ProjectWorkflowNavigation({
     });
   };
 
+  const preparationGroups = {
+    applications: {
+      label: journeyCopy.groups.schools,
+      source: "schoolApplications",
+      nodes: schools,
+      icon: <School aria-hidden="true" className="size-4" />,
+    },
+    admissions: {
+      label: journeyCopy.groups.admissions,
+      source: "schoolAdmissions",
+      nodes: admissions,
+      icon: <GraduationCap aria-hidden="true" className="size-4" />,
+    },
+    student500: {
+      label: journeyCopy.groups.student500,
+      source: "student500",
+      nodes: studentApplications,
+      icon: <BookOpenCheck aria-hidden="true" className="size-4" />,
+    },
+  } as const;
+
   const projectSelected = selectedWorkflowTaskId
     ? projectWorkflowTaskById(
         journey.workflowProjection.tasks,
@@ -588,63 +610,17 @@ export function ProjectWorkflowNavigation({
         </p>
       ) : null}
 
-      <section aria-label={journeyCopy.groups.schools} className="space-y-2">
-        <h4 className="px-1 text-[10px] font-semibold tracking-wide text-slate-500 uppercase">
-          {journeyCopy.groups.schools}
-        </h4>
-        {renderSourceGroup(
-          "schoolApplications",
-          schools,
-          <School aria-hidden="true" className="size-4" />
-        )}
-      </section>
-
-      <section aria-label={journeyCopy.groups.admissions} className="space-y-2">
-        <h4 className="px-1 text-[10px] font-semibold tracking-wide text-slate-500 uppercase">
-          {journeyCopy.groups.admissions}
-        </h4>
-        {renderSourceGroup(
-          "schoolAdmissions",
-          admissions,
-          <GraduationCap aria-hidden="true" className="size-4" />
-        )}
-      </section>
-
-      <section aria-label={journeyCopy.groups.student500} className="space-y-2">
-        <h4 className="px-1 text-[10px] font-semibold tracking-wide text-slate-500 uppercase">
-          {journeyCopy.groups.student500}
-        </h4>
-        {renderSourceGroup(
-          "student500",
-          studentApplications,
-          <BookOpenCheck aria-hidden="true" className="size-4" />
-        )}
-      </section>
-
-      {journey.sources.some((source) => source.state !== "available") ? (
-        <section
-          className="space-y-1.5"
-          data-testid="project-navigation-other-sources"
-        >
-          {journey.sources
-            .filter(
-              (source) =>
-                source.state !== "available" &&
-                ![
-                  "schoolApplications",
-                  "schoolAdmissions",
-                  "student500",
-                ].includes(source.key)
-            )
-            .map((source) => (
-              <SourceUnavailable
-                copy={journeyCopy}
-                key={source.key}
-                source={source}
-              />
-            ))}
-        </section>
-      ) : null}
+      {projectPreparationOrder(journey.project.purpose).map((view) => {
+        const group = preparationGroups[view];
+        return (
+          <section aria-label={group.label} className="space-y-2" key={view}>
+            <h4 className="px-1 text-[10px] font-semibold tracking-wide text-slate-500 uppercase">
+              {group.label}
+            </h4>
+            {renderSourceGroup(group.source, group.nodes, group.icon)}
+          </section>
+        );
+      })}
     </nav>
   );
 }

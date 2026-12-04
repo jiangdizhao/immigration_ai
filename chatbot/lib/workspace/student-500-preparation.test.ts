@@ -1,8 +1,12 @@
+// biome-ignore-all lint/suspicious/useAwait: injected fetch mocks implement an asynchronous interface.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Student500PreparationView } from "@/components/student-500-preparation-section";
+import {
+  hasUnsavedPreparationEdits,
+  Student500PreparationView,
+} from "@/components/student-500-preparation-section";
 import { getWorkspaceCopy } from "@/lib/workspace-copy";
 import {
   createStudent500PreparationController,
@@ -462,33 +466,54 @@ test("first use of a school kind defers the mutation until a record is chosen", 
 
 test("a pending kind shows the selector before any binding exists", () => {
   const copy = getWorkspaceCopy("en").student500;
-  const markup = renderToStaticMarkup(
-    React.createElement(Student500PreparationView, {
-      copy,
-      evidence: [
-        {
-          detail: "existing_offer",
-          id: ADMISSION_CASE,
-          kind: "admission_case",
-          label: "Example University",
+  const option = {
+    detail: "Master of Computing · July 2027",
+    id: ADMISSION_CASE,
+    kind: "admission_case",
+    label: "Example University",
+  } as const;
+  const render = (proposed: boolean, saving = false) =>
+    renderToStaticMarkup(
+      React.createElement(Student500PreparationView, {
+        copy,
+        evidence: [option],
+        proposedRecord: proposed ? option : null,
+        evidenceState: "loaded",
+        handlers: noopHandlers(),
+        onSelectRecord: () => undefined,
+        pendingKind: "admission_case",
+        state: {
+          applicationId: APP_A,
+          error: null,
+          loading: false,
+          pendingAction: saving ? "set_school_context" : null,
+          projectId: PROJECT,
+          view: minimalView(),
         },
-      ],
-      evidenceState: "loaded",
-      handlers: noopHandlers(),
-      onSelectRecord: () => undefined,
-      pendingKind: "admission_case",
-      state: {
-        applicationId: APP_A,
-        error: null,
-        loading: false,
-        pendingAction: null,
-        projectId: PROJECT,
-        view: minimalView(),
-      },
-    })
-  );
+      })
+    );
+  const markup = render(false);
   // No binding yet (schoolContext is null) but the first-use selector is offered.
   assert.match(markup, /data-testid="prep-school-record-select"/u);
   assert.match(markup, new RegExp(`<option value="${ADMISSION_CASE}"`, "u"));
   assert.match(markup, /data-testid="prep-school-kind-admission_case"/u);
+  assert.match(markup, /value="" selected=""/u);
+  assert.doesNotMatch(markup, /prep-save-study-association/u);
+  assert.match(render(true), /No study evidence linked yet/u);
+  assert.match(render(true), /Selected\. Save to link this record/u);
+  assert.match(render(true), /Save study association/u);
+  assert.match(render(true, true), /Saving association/u);
+});
+
+test("GS edits remain dirty only while they differ from the recorded draft", () => {
+  const sections = [{ sectionKey: "study", text: "Recorded text" }];
+  assert.equal(hasUnsavedPreparationEdits(sections, {}), false);
+  assert.equal(
+    hasUnsavedPreparationEdits(sections, { study: "Recorded text" }),
+    false
+  );
+  assert.equal(
+    hasUnsavedPreparationEdits(sections, { study: "Changed text" }),
+    true
+  );
 });

@@ -15,6 +15,7 @@ export type ProjectFactRow = {
   originKind: string;
   state: string;
   sourceEvidenceRef: string | null;
+  sourceDocumentVersionId?: string;
   conflicts: boolean;
 };
 
@@ -27,6 +28,7 @@ export type ProjectFactAiRow = {
   effectiveFrom: string | null;
   effectiveTo: string | null;
   sourceEvidenceRef: string | null;
+  sourceDocumentVersionId?: string;
 };
 
 export type ProjectFactsView = {
@@ -92,6 +94,8 @@ function parseRow(entry: unknown): ProjectFactRow | null {
         : "customer_stated",
     state: record.state,
     sourceEvidenceRef: boundedString(record.sourceEvidenceRef, 160),
+    sourceDocumentVersionId:
+      boundedString(record.sourceDocumentVersionId, 80) ?? undefined,
     conflicts: record.conflicts === true,
   };
 }
@@ -124,6 +128,8 @@ function parseAiRow(entry: unknown): ProjectFactAiRow | null {
     effectiveFrom: boundedString(record.effectiveFrom, 40),
     effectiveTo: boundedString(record.effectiveTo, 40),
     sourceEvidenceRef: boundedString(record.sourceEvidenceRef, 160),
+    sourceDocumentVersionId:
+      boundedString(record.sourceDocumentVersionId, 80) ?? undefined,
   };
 }
 

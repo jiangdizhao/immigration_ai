@@ -1,5 +1,6 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
+import { Suspense } from "react";
 import { auth } from "@/app/(auth)/auth";
 import { SiteHeader } from "@/components/site-header";
 import { StaffCopilotWorkspace } from "@/components/staff-copilot-workspace";
@@ -8,7 +9,15 @@ import { normalizeSiteLocale, SITE_LOCALE_COOKIE } from "@/lib/site-locale";
 import { staffCopilotEnabled } from "@/lib/staff-copilot/runtime";
 import { getWorkspaceCopy } from "@/lib/workspace-copy";
 
-export default async function StaffCopilotPage() {
+export default function StaffCopilotPage() {
+  return (
+    <Suspense fallback={<div className="min-h-dvh bg-slate-50" />}>
+      <StaffCopilotPageContent />
+    </Suspense>
+  );
+}
+
+async function StaffCopilotPageContent() {
   const session = await auth();
   if (
     !session?.user ||

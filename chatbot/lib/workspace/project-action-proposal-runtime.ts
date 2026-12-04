@@ -30,8 +30,11 @@ import {
   isCourseSelectionClaims,
   isSingleProposalTargetRevisionAdvance,
   issueActionConfirmationToken,
+  issueProjectCourseToken,
+  type ProjectCourseConfirmation,
   proposalFromClaims,
   verifyActionConfirmationToken,
+  verifyProjectCourseToken,
 } from "./action-proposals";
 import {
   ActiveStepContextError,
@@ -74,6 +77,15 @@ const courseSelectionRequestSchema = z
     selection: activeStepSelectionV1Schema,
     assistantMessageId: z.string().uuid(),
     candidateId: z.string().uuid(),
+    destination: z
+      .discriminatedUnion("kind", [
+        z.object({ kind: z.literal("new") }).strict(),
+        z
+          .object({ kind: z.literal("existing"), targetId: z.string().uuid() })
+          .strict(),
+      ])
+      .optional(),
+    intendedIntake: z.string().trim().max(120).nullable().optional(),
     verificationAttestations: z
       .array(z.string().min(1).max(5000))
       .max(3)
@@ -602,7 +614,18 @@ async function createCourseSelectionProposal(input: {
       chatId,
       fieldPath: "schoolApplication.intakeLabel",
     });
+    if (active.targetKind === "project") {
+      return await previewProjectCourse({
+        request,
+        projectId,
+        actor,
+        parsed,
+        state,
+        configuredSecret,
+      });
+    }
     if (
+      parsed.destination ||
       active.workflowKind !== "school_application" ||
       active.stepKey !== "school_discovery" ||
       active.targetKind !== "school_application"
@@ -691,9 +714,13 @@ async function createCourseSelectionProposal(input: {
       attestationByField.set(attestation.fieldKey, attestation);
     }
     const currentOldTarget = schoolTargetFromApplication(application);
-    const intakeValue = candidate.fields.find(
-      (field) => field.key === "intake"
-    )?.value;
+    const intakeValue =
+      parsed.intendedIntake !== undefined
+        ? parsed.intendedIntake
+        : candidate.institutionName === currentOldTarget.institutionName &&
+            candidate.courseTitle === currentOldTarget.courseTitle
+          ? currentOldTarget.intakeLabel
+          : null;
     let proposedTarget: z.infer<typeof schoolTargetSchema>;
     try {
       const customerReported = resolveSchoolApplicationTarget({
@@ -821,6 +848,267 @@ async function createCourseSelectionProposal(input: {
       );
     }
     return fail("proposal_unavailable", 503);
+  }
+}
+
+type ProjectCoursePreview = {
+  request: Request;
+  projectId: string;
+  actor: Session;
+  parsed: z.infer<typeof courseSelectionRequestSchema>;
+  state: Awaited<ReturnType<typeof authorizeProjectChat>>;
+  configuredSecret: string;
+};
+
+async function previewProjectCourse(input: ProjectCoursePreview) {
+  const { request, projectId, actor, parsed, state } = input;
+  if (
+    parsed.selection.workflowKind !== "project_planning" ||
+    parsed.selection.stepKey !== "school_discovery" ||
+    parsed.selection.targetId !== projectId ||
+    !parsed.destination ||
+    !state.project.canEditGoal ||
+    state.capabilities.schoolApplications.state !== "available"
+  ) {
+    return fail("proposal_not_allowed_for_active_task", 409);
+  }
+  const bound = await candidateFromPersistedAssistantMessage({
+    ...parsed,
+    projectId,
+    state,
+  });
+  if (!bound) {
+    return fail("candidate_not_current_or_not_found", 409);
+  }
+  let destination: ProjectCourseConfirmation["destination"] = { kind: "new" };
+  if (parsed.destination.kind === "existing") {
+    const targetId = parsed.destination.targetId;
+    const linkage = courseReplacementAvailable({ state, targetId });
+    if (linkage !== "available") {
+      return fail(linkage, 409);
+    }
+    const read = await readTarget({
+      projectId,
+      targetKind: "school_application",
+      targetId,
+      requestUrl: request.url,
+    });
+    if ("response" in read) {
+      return read.response;
+    }
+    if (
+      read.kind !== "school_application" ||
+      read.value.projectId !== projectId ||
+      read.value.applicationId !== targetId ||
+      read.value.archivedAt !== null
+    ) {
+      return fail("target_unavailable", 409);
+    }
+    destination = {
+      kind: "existing",
+      targetId,
+      revision: read.value.revision,
+      oldTarget: schoolTargetFromApplication(read.value),
+    };
+  }
+  const candidate = bound.candidate;
+  const sameCourse =
+    destination.kind === "existing" &&
+    destination.oldTarget.institutionName === candidate.institutionName &&
+    destination.oldTarget.courseTitle === candidate.courseTitle;
+  const proposedTarget = schoolTargetSchema.parse(
+    resolveSchoolApplicationTarget({
+      fields: schoolApplicationTargetWithCandidate({
+        institutionName: candidate.institutionName,
+        courseTitle: candidate.courseTitle,
+        intakeLabel:
+          parsed.intendedIntake !== undefined
+            ? parsed.intendedIntake
+            : sameCourse && destination.kind === "existing"
+              ? destination.oldTarget.intakeLabel
+              : null,
+      }),
+      resolution: { status: "unresolved" },
+    }).target
+  );
+  if (
+    destination.kind === "existing" &&
+    sameSchoolTarget(destination.oldTarget, proposedTarget)
+  ) {
+    return fail("proposal_has_no_change", 409);
+  }
+  const issuedAt = Date.now();
+  const confirmationToken = issueProjectCourseToken(
+    {
+      schemaVersion: "phase15.action-confirmation.v1",
+      kind: "apply_project_course",
+      actorUserId: actor.userId,
+      projectId,
+      chatId: parsed.chatId,
+      selection: parsed.selection,
+      assistantMessageId: parsed.assistantMessageId,
+      candidateId: parsed.candidateId,
+      destination,
+      proposedTarget,
+      operationId: `e3-${randomUUID()}`,
+      issuedAt,
+      expiresAt: issuedAt + ACTION_PROPOSAL_TTL_MS,
+    },
+    input.configuredSecret
+  );
+  const changes =
+    destination.kind === "existing"
+      ? coursePreviewChanges(destination.oldTarget, proposedTarget)
+      : [
+          {
+            field: "Institution",
+            oldValue: null,
+            proposedValue: proposedTarget.institutionName,
+          },
+          {
+            field: "Course",
+            oldValue: null,
+            proposedValue: proposedTarget.courseTitle,
+          },
+          {
+            field: "Intake",
+            oldValue: null,
+            proposedValue: proposedTarget.intakeLabel,
+          },
+        ];
+  return json({
+    display: {
+      targetLabel:
+        destination.kind === "new"
+          ? "New School Application"
+          : destination.oldTarget.institutionName,
+      changes,
+      evidenceLabel: courseEvidenceLabel(candidate.identityEvidenceLevel),
+      limitations: [
+        ...candidate.limitations,
+        ...bound.result.limitations,
+      ].slice(0, 6),
+    },
+    confirmationToken,
+  });
+}
+
+async function confirmProjectCourse(
+  request: Request,
+  actor: Session,
+  projectId: string,
+  claims: ProjectCourseConfirmation
+) {
+  if (claims.projectId !== projectId) {
+    return fail("confirmation_invalid_or_expired", 409);
+  }
+  try {
+    const state = await authorizeProjectChat({
+      actor,
+      chatId: claims.chatId,
+      projectId,
+    });
+    if (
+      state.project.status !== "active" ||
+      !state.project.canEditGoal ||
+      state.capabilities.schoolApplications.state !== "available"
+    ) {
+      return fail("project_not_writable", 409);
+    }
+    const step = resolveActiveStepContext({
+      state,
+      projectId,
+      chatId: claims.chatId,
+      selection: claims.selection,
+    });
+    const bound = await candidateFromPersistedAssistantMessage({
+      ...claims,
+      state,
+    });
+    if (!step || step.task.applicability !== "applicable" || !bound) {
+      return fail("candidate_not_current_or_not_found", 409);
+    }
+    const destination = claims.destination;
+    const fields = schoolApplicationFieldsWithTarget(claims.proposedTarget);
+    const businessRequest = new Request(request.url, {
+      method: destination.kind === "new" ? "POST" : "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        ...fields,
+        operationId: claims.operationId,
+        ...(destination.kind === "existing"
+          ? { expectedRevision: destination.revision }
+          : {}),
+      }),
+    });
+    if (destination.kind === "existing") {
+      const linkage = courseReplacementAvailable({
+        state,
+        targetId: destination.targetId,
+      });
+      if (linkage !== "available") {
+        return fail(linkage, 409);
+      }
+    }
+    const applied =
+      destination.kind === "new"
+        ? await schoolApplicationHandlers.create(businessRequest, projectId)
+        : await schoolApplicationHandlers.update(
+            businessRequest,
+            projectId,
+            destination.targetId
+          );
+    if (!applied.ok) {
+      return applied;
+    }
+    const body = await applied.json();
+    const targetId = body.application?.applicationId;
+    if (
+      typeof targetId !== "string" ||
+      (destination.kind === "existing" && destination.targetId !== targetId)
+    ) {
+      return fail("readback_mismatch", 503);
+    }
+    const readback = await readTarget({
+      projectId,
+      targetId,
+      targetKind: "school_application",
+      requestUrl: request.url,
+    });
+    if (
+      "response" in readback ||
+      readback.kind !== "school_application" ||
+      readback.value.applicationId !== targetId ||
+      readback.value.projectId !== projectId ||
+      readback.value.archivedAt !== null ||
+      !sameSchoolTarget(
+        schoolTargetFromApplication(readback.value),
+        claims.proposedTarget
+      ) ||
+      (destination.kind === "existing" &&
+        (readback.value.revision <= destination.revision ||
+          (readback.value.currentPackage?.status === "current" &&
+            readback.value.currentPackage.usable)))
+    ) {
+      return fail("readback_mismatch", 503);
+    }
+    return json({
+      status: "applied",
+      readback: "verified",
+      targetKind: "school_application",
+      targetId,
+      revision: readback.value.revision,
+      replayed: body.replayed === true,
+      application: readback.value,
+    });
+  } catch (error) {
+    if (error instanceof ActiveStepContextError) {
+      return fail(
+        error.code,
+        error.code === "active_step_context_unavailable" ? 503 : 409
+      );
+    }
+    return fail("confirmation_unavailable", 503);
   }
 }
 
@@ -1182,6 +1470,19 @@ export async function confirmActionProposal(
   const configuredSecret = secret();
   if (!configuredSecret) {
     return fail("confirmation_unavailable", 503);
+  }
+  const projectCourse = verifyProjectCourseToken({
+    token: parsed.data.confirmationToken,
+    secret: configuredSecret,
+    actorUserId: authResult.session.userId,
+  });
+  if (projectCourse) {
+    return confirmProjectCourse(
+      request,
+      authResult.session,
+      projectId,
+      projectCourse
+    );
   }
   const claims = verifyActionConfirmationToken({
     token: parsed.data.confirmationToken,

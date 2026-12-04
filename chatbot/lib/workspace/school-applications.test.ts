@@ -552,3 +552,40 @@ test("required and optional fields render exactly what was typed", () => {
     );
   }
 });
+
+test("a delayed application read cannot replace a newer selected target", async () => {
+  const otherId = "44444444-4444-4444-8444-444444444402";
+  const pending = new Map<string, (response: Response) => void>();
+  const controller = createSchoolApplicationsController({
+    fetchImpl: (input) =>
+      new Promise<Response>((resolve) => pending.set(String(input), resolve)),
+  });
+  const first = controller.open(projectId, applicationId);
+  const second = controller.open(projectId, otherId);
+  assert.equal(controller.getSnapshot().detail, null);
+  pending.get(`/api/projects/${projectId}/school-applications/${otherId}`)?.(
+    Response.json({ application: payload({ applicationId: otherId }) })
+  );
+  await second;
+  pending.get(
+    `/api/projects/${projectId}/school-applications/${applicationId}`
+  )?.(Response.json({ application: payload() }));
+  await first;
+  assert.equal(controller.getSnapshot().detail?.applicationId, otherId);
+});
+
+test("an application response for another Project or target is rejected", async () => {
+  const controller = createSchoolApplicationsController({
+    fetchImpl: async () =>
+      Response.json({
+        application: payload({
+          projectId: "22222222-2222-4222-8222-222222222299",
+        }),
+      }),
+  });
+  assert.equal(
+    await controller.open(projectId, applicationId),
+    "request_failed"
+  );
+  assert.equal(controller.getSnapshot().detail, null);
+});

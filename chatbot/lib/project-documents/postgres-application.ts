@@ -1,7 +1,6 @@
 import "server-only";
 
 import { createHash } from "node:crypto";
-import type { ProjectDocumentS3ObjectStore } from "./aws/s3-object-store";
 import type {
   ProjectDocumentCustomerApplication,
   ProjectDocumentDownload,
@@ -9,6 +8,7 @@ import type {
   ProjectDocumentPublicMetadata,
 } from "./http";
 import { ProjectDocumentApplicationError } from "./http";
+import type { ExactProjectDocumentObjectStore } from "./ports";
 import {
   type PostgresProjectDocumentRepository,
   ProjectDocumentPersistenceError,
@@ -46,7 +46,15 @@ export type ProjectDocumentDownloadScanGate = (input: {
 
 export function createPostgresProjectDocumentApplication(input: {
   repository: RepositoryPort;
-  objectStore: ProjectDocumentS3ObjectStore;
+  objectStore: ExactProjectDocumentObjectStore;
+  extractEvidence?: ProjectDocumentCustomerApplication["extractEvidence"];
+  scanDocument?: ProjectDocumentCustomerApplication["scanDocument"];
+  completeStoredUpload?: (input: {
+    request: Parameters<
+      ProjectDocumentCustomerApplication["createDirectUpload"]
+    >[0];
+    receipt: ProjectDocumentOperationResponse;
+  }) => Promise<ProjectDocumentOperationResponse>;
   /** Existing trusted persistence boundary validates this issued capability. */
   issueVerifiedStorageResult?: (value: StorageExpectation) => Promise<unknown>;
   /** No production implementation exists until B2 producer authentication is accepted. */
@@ -102,7 +110,19 @@ export function createPostgresProjectDocumentApplication(input: {
     throw new ProjectDocumentApplicationError("unavailable");
   };
 
+  const complete = async (
+    request: Parameters<
+      ProjectDocumentCustomerApplication["createDirectUpload"]
+    >[0],
+    receipt: ProjectDocumentOperationResponse
+  ) =>
+    receipt.storageStatus === "stored" && input.completeStoredUpload
+      ? await input.completeStoredUpload({ request, receipt })
+      : receipt;
+
   return {
+    extractEvidence: input.extractEvidence,
+    scanDocument: input.scanDocument,
     async listMetadata({
       actorUserId,
       projectId,
@@ -119,7 +139,9 @@ export function createPostgresProjectDocumentApplication(input: {
           lifecycle: row.lifecycle,
           originKind: row.originKind,
           canonicalMime: row.canonicalMime,
+          displayName: row.displayName,
           byteSize: row.byteSize,
+          createdAt: row.createdAt?.toISOString(),
           storageStatus: row.storageStatus,
           securityStatus: row.securityStatus,
         }));
@@ -140,6 +162,7 @@ export function createPostgresProjectDocumentApplication(input: {
           projectId: request.projectId,
           operationId: request.operationId,
           expectedProjectRevision: request.expectedProjectRevision,
+          filename: request.filename,
           metadata: {
             sha256: request.sha256,
             byteSize: request.bytes.byteLength,
@@ -154,7 +177,10 @@ export function createPostgresProjectDocumentApplication(input: {
           ) {
             throw new ProjectDocumentApplicationError("recovery_needed");
           }
-          return asOperationResponse(request.operationId, intent);
+          return await complete(
+            request,
+            asOperationResponse(request.operationId, intent)
+          );
         }
         if (
           intent.status !== "intent_created" ||
@@ -212,15 +238,18 @@ export function createPostgresProjectDocumentApplication(input: {
           if (!storageStatus || finalized.securityStatus !== "pending") {
             throw new ProjectDocumentApplicationError("recovery_needed");
           }
-          return asOperationResponse(request.operationId, {
-            assetId: intent.assetId,
-            versionId: intent.versionId,
-            status: storageStatus,
-            storageStatus,
-            securityStatus: "pending",
-            projectRevision: finalized.projectRevision,
-            replayed: finalized.replayed,
-          });
+          return await complete(
+            request,
+            asOperationResponse(request.operationId, {
+              assetId: intent.assetId,
+              versionId: intent.versionId,
+              status: storageStatus,
+              storageStatus,
+              securityStatus: "pending",
+              projectRevision: finalized.projectRevision,
+              replayed: finalized.replayed,
+            })
+          );
         } catch {
           // The durable intent may now correspond to an object or a completed
           // finalization. Do not retry putNew here; an operator/reconciler must
@@ -263,6 +292,7 @@ export function createPostgresProjectDocumentApplication(input: {
               lifecycle: row.lifecycle,
               originKind: row.originKind,
               canonicalMime: row.canonicalMime,
+              displayName: row.displayName,
               byteSize: row.byteSize,
               storageStatus: row.storageStatus,
               securityStatus: row.securityStatus,

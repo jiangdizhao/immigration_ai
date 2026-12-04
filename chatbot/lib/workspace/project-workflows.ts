@@ -93,7 +93,7 @@ export const PROJECT_WORKFLOW_DEFINITIONS: readonly ProjectWorkflowDefinitionV1[
   [
     {
       applicabilityRuleId: "project_exists_for_planning",
-      completionRuleId: "no_project_goal_completion_field_in_m1",
+      completionRuleId: "customer_recorded_project_goal",
       definitionVersion: PROJECT_WORKFLOW_DEFINITION_VERSION,
       dependencyRuleIds: [],
       descriptionKey: "project_goal",
@@ -104,15 +104,15 @@ export const PROJECT_WORKFLOW_DEFINITIONS: readonly ProjectWorkflowDefinitionV1[
       workflowKind: "project_planning",
     },
     {
-      applicabilityRuleId: "project_scope_requires_confirmed_goal",
-      completionRuleId: "scope_unknown_while_project_purpose_unknown",
+      applicabilityRuleId: "project_school_preparation_available",
+      completionRuleId: "exploration_is_not_application_progress",
       definitionVersion: PROJECT_WORKFLOW_DEFINITION_VERSION,
       dependencyRuleIds: [],
-      descriptionKey: "workflow_scope",
+      descriptionKey: "school_discovery",
       panelKind: "planning",
-      stepKey: "workflow_scope",
+      stepKey: "school_discovery",
       targetKinds: ["project"],
-      titleKey: "workflow_scope",
+      titleKey: "school_discovery",
       workflowKind: "project_planning",
     },
     {
@@ -685,7 +685,10 @@ function schoolTasks(
       targetId,
       revision: ownRevision,
       progress: "needs_information",
-      reasonCodes: ["project_purpose_not_recorded", "planning_not_completed"],
+      reasonCodes:
+        state.project.purpose.state === "recorded"
+          ? ["planning_not_completed"]
+          : ["project_purpose_not_recorded", "planning_not_completed"],
       sourceRevisions: [
         revision("project", state.project.id, state.project.revision),
       ],
@@ -1609,19 +1612,41 @@ export function buildProjectWorkflowProjection(
       targetKind: "project",
       targetId: state.project.id,
       revision: revision("project", state.project.id, state.project.revision),
-      progress: "needs_information",
-      reasonCodes: ["project_purpose_not_recorded"],
-    }),
-    unknownTask({
-      projectId: state.project.id,
-      workflowKind: "project_planning",
-      stepKey: "workflow_scope",
-      targetKind: "project",
-      targetId: state.project.id,
-      reasonCode: "project_goal_source_not_recorded",
-      revision: revision("project", state.project.id, state.project.revision),
+      progress:
+        state.project.purpose.state === "recorded"
+          ? "completed"
+          : "needs_information",
+      reasonCodes:
+        state.project.purpose.state === "recorded"
+          ? []
+          : ["project_purpose_not_recorded"],
+      responsibleActor: "customer",
+      // Recording intent does not earn credit toward application preparation.
+      progressCreditOwner: false,
     })
   );
+
+  if (isAvailable(sourceCapability(state, "schoolApplications"))) {
+    const selectedCourse = state.matters.schoolApplications?.some(
+      (application) =>
+        application.progress !== "archived" &&
+        application.course.title.trim().length > 0
+    );
+    tasks.push(
+      applicableTask({
+        projectId: state.project.id,
+        workflowKind: "project_planning",
+        stepKey: "school_discovery",
+        targetKind: "project",
+        targetId: state.project.id,
+        revision: revision("project", state.project.id, state.project.revision),
+        progress: selectedCourse ? "in_progress" : "not_started",
+        reasonCodes: selectedCourse ? ["school_selection_recorded"] : [],
+        responsibleActor: "customer",
+        progressCreditOwner: false,
+      })
+    );
+  }
 
   if (!isAvailable(sourceCapability(state, "schoolApplications"))) {
     tasks.push(

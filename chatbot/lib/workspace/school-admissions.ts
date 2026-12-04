@@ -90,6 +90,7 @@ export type SchoolAdmissionsCase = {
   nextStepCodes: string[];
   disclosures: string[];
   preparationStale: boolean;
+  reviewedInformation?: ReviewedDocumentField[];
   staleReasonCodes: string[];
   requirements: SchoolAdmissionsRequirement[];
   preparation: {
@@ -364,6 +365,9 @@ export function parseSchoolAdmissionsCase(
     preparation,
     preparationState: value.preparationState,
     preparationStale: value.preparationStale === true,
+    reviewedInformation: reviewedDocumentFields.safeParse(
+      value.reviewedInformation
+    ).data,
     projectId: value.projectId,
     requirements: requirements as SchoolAdmissionsRequirement[],
     revision: value.revision,
@@ -490,6 +494,7 @@ export function createSchoolAdmissionsController(
     pendingAction: null,
   };
   const listeners = new Set<() => void>();
+  let detailRequestSeq = 0;
 
   function set(patch: Partial<SchoolAdmissionsSnapshot>) {
     snapshot = { ...snapshot, ...patch };
@@ -561,7 +566,8 @@ export function createSchoolAdmissionsController(
   async function mutate(
     action: string,
     path: string,
-    body: unknown
+    body: unknown,
+    verify: (detail: SchoolAdmissionsCase) => boolean = () => true
   ): Promise<SchoolAdmissionsErrorKind | null> {
     set({ error: null, pendingAction: action });
     const result = await request(path, {
@@ -577,6 +583,10 @@ export function createSchoolAdmissionsController(
     if (!detail) {
       set({ error: "request_failed" });
       return "request_failed";
+    }
+    if (!verify(detail)) {
+      set({ error: "state_changed" });
+      return "state_changed";
     }
     mergeDetail(detail);
     return null;
@@ -663,15 +673,23 @@ export function createSchoolAdmissionsController(
     },
 
     async open(projectId, caseId) {
-      set({ error: null, loading: true });
+      const requestId = ++detailRequestSeq;
+      set({ detail: null, error: null, loading: true });
       const result = await request(casePath(projectId, caseId));
+      if (requestId !== detailRequestSeq) {
+        return null;
+      }
       set({ loading: false });
       if (!result.ok) {
         set({ error: result.error });
         return result.error;
       }
       const detail = applyDetail(result.body);
-      if (!detail) {
+      if (
+        !detail ||
+        detail.caseId !== caseId ||
+        detail.projectId !== projectId
+      ) {
         set({ error: "request_failed" });
         return "request_failed";
       }
@@ -718,7 +736,13 @@ export function createSchoolAdmissionsController(
         {
           expectedRevision: detail.revision,
           operationId: newOperationId(),
-        }
+        },
+        (saved) =>
+          saved.projectId === projectId &&
+          saved.caseId === detail.caseId &&
+          (saved.preparation?.version ?? 0) >
+            (detail.preparation?.version ?? 0) &&
+          !saved.preparationStale
       );
     },
 
@@ -819,3 +843,8 @@ export function createSchoolAdmissionsController(
     },
   };
 }
+
+import {
+  type ReviewedDocumentField,
+  reviewedDocumentFields,
+} from "@/lib/project-documents/interpretation";

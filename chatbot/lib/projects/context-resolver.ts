@@ -4,6 +4,7 @@ import { projectFoundationRepository } from "@/lib/db/project-foundation";
 import { projectFoundationSchemaStatus } from "@/lib/db/project-foundation-schema-availability";
 import { getLazyDatabase } from "@/lib/db/runtime-client";
 import { createDatabaseProjectFactEvidenceVerifier } from "@/lib/project-documents/fact-capabilities";
+import { verifyLocalProjectDocumentScan } from "@/lib/project-documents/local-runtime";
 import {
   createProjectFactManagementService,
   PROJECT_STATE_FACT_SOURCE_MAX,
@@ -75,6 +76,7 @@ const productionDependencies = (): Dependencies => {
   const database = getLazyDatabase();
   const verifyEvidence = createDatabaseProjectFactEvidenceVerifier({
     database,
+    verifyAuthenticatedScan: verifyLocalProjectDocumentScan,
   });
   const factService = createProjectFactManagementService({
     repository: new PostgresProjectFactRepository(database, verifyEvidence),
@@ -85,9 +87,9 @@ const productionDependencies = (): Dependencies => {
    * Project Document trust boundary stays encapsulated in `lib/project-documents` (an
    * existing architectural guard enforces that). While no composition supplies
    * `verifyEvidenceRef`, every `document_extracted` fact is excluded from the provider
-   * packet (fail closed), which is the current production state: the Project Document
-   * runtime is `application: null` / `trustedLiveReadiness: false`, so no Project
-   * document evidence is producible at all. Customer-stated facts are unaffected.
+   * packet. The guarded local verifier can authenticate a source only while the
+   * local runtime is available. This supplies Fact verification, not a raw-document
+   * grant or an excerpt issuer. Customer-stated facts are unaffected.
    */
   return {
     schemaStatus: projectFoundationSchemaStatus,

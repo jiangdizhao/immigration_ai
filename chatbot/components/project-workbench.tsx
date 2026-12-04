@@ -13,7 +13,8 @@ import {
   ShieldAlert,
   TriangleAlert,
 } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { ProjectPreparationProgress } from "@/components/project-preparation-progress";
 import {
   courseResearchWorkspaceContextKey,
   projectActionProposalContextKey,
@@ -30,6 +31,17 @@ import {
   courseResearchResultMatchesTask,
 } from "@/lib/workspace/course-research";
 import type { ProjectEntryProject } from "@/lib/workspace/project-entry";
+import {
+  projectGoalCopy,
+  projectGoalLabel,
+} from "@/lib/workspace/project-goal-presentation";
+import type {
+  BusinessSave,
+  CourseGuideState,
+  GuidanceDestination,
+  MaterialProgress,
+} from "@/lib/workspace/project-guidance";
+import { locateGuidanceControl } from "@/lib/workspace/project-guidance-navigation";
 import type {
   ProjectJourney,
   ProjectJourneyEdge,
@@ -54,7 +66,8 @@ import type { WorkspaceCopy } from "@/lib/workspace-copy";
 import { CommercialPreparationPanel } from "./commercial-preparation-panel";
 import { CourseResearchWorkspace } from "./course-research-workspace";
 import { ProjectActionProposalPanel } from "./project-action-proposal-panel";
-import { ProjectGuidedJourneyContent } from "./project-guided-journey";
+import { ProjectGoalPanel } from "./project-goal-panel";
+import { ProjectGuidanceCard } from "./project-guidance-card";
 import {
   ProjectWorkflowProgressDetails,
   ProjectWorkflowProgressSummary,
@@ -155,7 +168,6 @@ function SourceState({
         className={`shrink-0 rounded-full px-2 py-1 font-semibold ${sourceState === "available" ? "bg-emerald-50 text-emerald-900" : "bg-amber-50 text-amber-950"}`}
       >
         {copy.capability[sourceState]}
-        {source?.recordCount == null ? "" : ` · ${source.recordCount}`}
       </span>
     </div>
   );
@@ -580,7 +592,7 @@ export function ProjectWorkbenchTargetRail({
   );
 }
 
-function connectedEdges(
+function _connectedEdges(
   journey: ProjectJourney,
   node: ProjectJourneyNode
 ): ProjectJourneyEdge[] {
@@ -601,11 +613,11 @@ function destinationForNode(node: ProjectJourneyNode): ProjectWorkspaceView {
   return "student500";
 }
 
-function actionText(code: string, copy: ProjectJourneyCopy): string {
+function _actionText(code: string, copy: ProjectJourneyCopy): string {
   return copy.actionLabels[code] ?? copy.genericReason;
 }
 
-function relationshipText(
+function _relationshipText(
   edge: ProjectJourneyEdge,
   copy: ProjectJourneyCopy
 ): string {
@@ -766,109 +778,139 @@ function ProjectCommercialStatusPanel({
         </p>
       ) : (
         <>
-          <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs leading-5">
-            <dt className="text-slate-500">{copy.commercialIntent}</dt>
-            <dd className="break-words text-right text-slate-800">
-              {commercialText(
-                copy.commercialIntentValue,
-                status.intent.value,
-                copy.commercialIntentValue.unknown
-              )}
-            </dd>
-            <dt className="text-slate-500">{copy.commercialEngagement}</dt>
-            <dd className="break-words text-right text-slate-800">
-              {commercialText(
-                copy.commercialEngagementState,
-                status.engagement.state,
-                copy.commercialEngagementState.unavailable
-              )}
-            </dd>
-            <dt className="text-slate-500">{copy.commercialAgreement}</dt>
-            <dd className="break-words text-right text-slate-800">
-              {commercialText(
-                copy.commercialAgreementState,
-                status.engagement.agreement,
-                copy.commercialAgreementState.unknown
-              )}
-            </dd>
-            {status.engagement.lifecycle ? (
-              <>
-                <dt className="text-slate-500">{copy.commercialLifecycle}</dt>
-                <dd className="break-words text-right text-slate-800">
-                  {commercialText(
-                    copy.commercialLifecycleState,
-                    status.engagement.lifecycle,
-                    copy.commercialLifecycleState.unknown
-                  )}
-                </dd>
-              </>
-            ) : null}
-            <dt className="text-slate-500">{copy.commercialRoute}</dt>
-            <dd className="break-words text-right text-slate-800">
-              {commercialText(
-                copy.commercialRouteState,
-                status.route.state,
-                copy.commercialRouteState.unavailable
-              )}
-              {" · "}
-              {commercialText(
-                copy.commercialRouteMode,
-                status.route.mode,
-                copy.commercialRouteMode.unknown
-              )}
-            </dd>
-            <dt className="text-slate-500">{copy.commercialForm}</dt>
-            <dd className="break-words text-right text-slate-800">
-              {commercialText(
-                copy.commercialFormApplicability,
-                status.form.applicability,
-                copy.commercialFormApplicability.unknown
-              )}
-              {" · "}
-              {commercialText(
-                copy.commercialFormAvailability,
-                status.form.availability,
-                copy.commercialFormAvailability.unknown
-              )}
-              {status.form.version === null ? "" : ` · v${status.form.version}`}
-            </dd>
-            <dt className="text-slate-500">{copy.commercialAssignment}</dt>
-            <dd className="break-words text-right text-slate-800">
-              {commercialText(
-                copy.commercialAssignmentState,
-                status.assignment.state,
-                copy.commercialAssignmentState.unavailable
-              )}
-            </dd>
-            <dt className="text-slate-500">{copy.commercialHandoff}</dt>
-            <dd className="break-words text-right text-slate-800">
-              {commercialText(
-                copy.commercialAuthorization,
-                status.handoff.authorization,
-                copy.commercialAuthorization.unknown
-              )}
-              {" · "}
-              {commercialText(
-                copy.commercialHandoffState,
-                status.handoff.lifecycle,
-                copy.commercialHandoffState.not_recorded
-              )}
-            </dd>
-            <dt className="text-slate-500">{copy.nextAction}</dt>
-            <dd className="break-words text-right text-slate-800">
-              {commercialText(
-                copy.commercialNextAction,
-                status.handoff.nextAction,
-                copy.commercialNextAction.unavailable
-              )}
-              {" · "}
-              {commercialText(
-                copy.commercialNextParty,
-                status.handoff.nextParty,
-                copy.commercialNextParty.unknown
-              )}
-            </dd>
-          </dl>
+          <p className="text-xs text-slate-700">
+            <strong>{copy.commercialIntent}:</strong>{" "}
+            {commercialText(
+              copy.commercialIntentValue,
+              status.intent.value,
+              copy.commercialIntentValue.unknown
+            )}
+          </p>
+          <p className="text-xs text-slate-700">
+            <strong>{copy.commercialEngagement}:</strong>{" "}
+            {commercialText(
+              copy.commercialEngagementState,
+              status.engagement.state,
+              copy.commercialEngagementState.unavailable
+            )}
+          </p>
+          <p className="text-xs text-slate-600">
+            {locale.startsWith("zh")
+              ? "服务意向本身不构成协议、付款、代理或递交授权。"
+              : "A support preference does not itself establish an agreement, payment, representation or submission authority."}
+          </p>
+          <details className="text-xs">
+            <summary className="cursor-pointer font-semibold">
+              {locale.startsWith("zh")
+                ? "查看服务及授权详情"
+                : "View service and authorization details"}
+            </summary>
+            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs leading-5">
+              <dt className="text-slate-500">{copy.commercialIntent}</dt>
+              <dd className="break-words text-right text-slate-800">
+                {commercialText(
+                  copy.commercialIntentValue,
+                  status.intent.value,
+                  copy.commercialIntentValue.unknown
+                )}
+              </dd>
+              <dt className="text-slate-500">{copy.commercialEngagement}</dt>
+              <dd className="break-words text-right text-slate-800">
+                {commercialText(
+                  copy.commercialEngagementState,
+                  status.engagement.state,
+                  copy.commercialEngagementState.unavailable
+                )}
+              </dd>
+              <dt className="text-slate-500">{copy.commercialAgreement}</dt>
+              <dd className="break-words text-right text-slate-800">
+                {commercialText(
+                  copy.commercialAgreementState,
+                  status.engagement.agreement,
+                  copy.commercialAgreementState.unknown
+                )}
+              </dd>
+              {status.engagement.lifecycle ? (
+                <>
+                  <dt className="text-slate-500">{copy.commercialLifecycle}</dt>
+                  <dd className="break-words text-right text-slate-800">
+                    {commercialText(
+                      copy.commercialLifecycleState,
+                      status.engagement.lifecycle,
+                      copy.commercialLifecycleState.unknown
+                    )}
+                  </dd>
+                </>
+              ) : null}
+              <dt className="text-slate-500">{copy.commercialRoute}</dt>
+              <dd className="break-words text-right text-slate-800">
+                {commercialText(
+                  copy.commercialRouteState,
+                  status.route.state,
+                  copy.commercialRouteState.unavailable
+                )}
+                {" · "}
+                {commercialText(
+                  copy.commercialRouteMode,
+                  status.route.mode,
+                  copy.commercialRouteMode.unknown
+                )}
+              </dd>
+              <dt className="text-slate-500">{copy.commercialForm}</dt>
+              <dd className="break-words text-right text-slate-800">
+                {commercialText(
+                  copy.commercialFormApplicability,
+                  status.form.applicability,
+                  copy.commercialFormApplicability.unknown
+                )}
+                {" · "}
+                {commercialText(
+                  copy.commercialFormAvailability,
+                  status.form.availability,
+                  copy.commercialFormAvailability.unknown
+                )}
+                {status.form.version === null
+                  ? ""
+                  : ` · v${status.form.version}`}
+              </dd>
+              <dt className="text-slate-500">{copy.commercialAssignment}</dt>
+              <dd className="break-words text-right text-slate-800">
+                {commercialText(
+                  copy.commercialAssignmentState,
+                  status.assignment.state,
+                  copy.commercialAssignmentState.unavailable
+                )}
+              </dd>
+              <dt className="text-slate-500">{copy.commercialHandoff}</dt>
+              <dd className="break-words text-right text-slate-800">
+                {commercialText(
+                  copy.commercialAuthorization,
+                  status.handoff.authorization,
+                  copy.commercialAuthorization.unknown
+                )}
+                {" · "}
+                {commercialText(
+                  copy.commercialHandoffState,
+                  status.handoff.lifecycle,
+                  copy.commercialHandoffState.not_recorded
+                )}
+              </dd>
+              <dt className="text-slate-500">{copy.nextAction}</dt>
+              <dd className="break-words text-right text-slate-800">
+                {commercialText(
+                  copy.commercialNextAction,
+                  status.handoff.nextAction,
+                  copy.commercialNextAction.unavailable
+                )}
+                {" · "}
+                {commercialText(
+                  copy.commercialNextParty,
+                  status.handoff.nextParty,
+                  copy.commercialNextParty.unknown
+                )}
+              </dd>
+            </dl>
+          </details>
 
           {status.intent.source === "admission_case" ? (
             <p className="text-xs leading-5 text-slate-600">
@@ -969,14 +1011,12 @@ function ProjectCommercialStatusPanel({
               <ul className="list-disc pl-5">
                 {Array.from(
                   new Set([...status.handoff.reasonCodes, ...status.blockers])
-                )
-                  .slice(0, 12)
-                  .map((code) => (
-                    <li key={code}>
-                      {journeyCopy.reasonLabels[code] ??
-                        journeyCopy.genericReason}
-                    </li>
-                  ))}
+                ).map((code) => (
+                  <li key={code}>
+                    {journeyCopy.reasonLabels[code] ??
+                      journeyCopy.genericReason}
+                  </li>
+                ))}
               </ul>
             </div>
           ) : null}
@@ -1066,6 +1106,7 @@ function TargetRecordDetails({
   locale,
   projectId,
   onMutation,
+  showCommercial = false,
 }: {
   journey: ProjectJourney;
   node: ProjectJourneyNode;
@@ -1074,6 +1115,7 @@ function TargetRecordDetails({
   locale: string;
   projectId: string;
   onMutation: () => void;
+  showCommercial?: boolean;
 }) {
   const record = node.record;
   if (!record) {
@@ -1106,7 +1148,11 @@ function TargetRecordDetails({
         </dl>
         {record.package ? (
           <div className="rounded-lg bg-slate-50 p-2 text-xs leading-5 text-slate-700">
-            <p>{journeyCopy.packageRecorded(record.package.version)}</p>
+            <p>
+              {locale.startsWith("zh")
+                ? "准备材料已生成；此记录不代表已递交。"
+                : "Preparation package generated; this record does not establish submission."}
+            </p>
             <p>
               {record.package.usable
                 ? journeyCopy.packageUsable
@@ -1134,20 +1180,22 @@ function TargetRecordDetails({
             {journeyCopy.sourceNotVerified}
           </p>
         )}
-        <ProjectCommercialStatusPanel
-          closed={journey.project.status === "closed"}
-          copy={workbenchCopy}
-          journeyCopy={journeyCopy}
-          key={`${projectId}:${record.applicationId}:${record.commercial.sourceRevision}`}
-          locale={locale}
-          onChanged={onMutation}
-          projectId={projectId}
-          projectRevision={journey.project.revision}
-          status={record.commercial}
-          targetId={record.applicationId}
-          targetKind="managed_school_application"
-          targetRevision={record.commercial.sourceRevision}
-        />
+        {showCommercial ? (
+          <ProjectCommercialStatusPanel
+            closed={journey.project.status === "closed"}
+            copy={workbenchCopy}
+            journeyCopy={journeyCopy}
+            key={`${projectId}:${record.applicationId}:${record.commercial.sourceRevision}`}
+            locale={locale}
+            onChanged={onMutation}
+            projectId={projectId}
+            projectRevision={journey.project.revision}
+            status={record.commercial}
+            targetId={record.applicationId}
+            targetKind="managed_school_application"
+            targetRevision={record.commercial.sourceRevision}
+          />
+        ) : null}
       </section>
     );
   }
@@ -1259,25 +1307,103 @@ function TargetRecordDetails({
               : journeyCopy.genericReason}
           </p>
         ))}
-        <ProjectCommercialStatusPanel
-          closed={journey.project.status === "closed"}
-          copy={workbenchCopy}
-          journeyCopy={journeyCopy}
-          key={`${projectId}:${record.applicationId}:${record.commercial.sourceRevision}`}
-          locale={locale}
-          onChanged={onMutation}
-          projectId={projectId}
-          projectRevision={journey.project.revision}
-          status={record.commercial}
-          targetId={record.applicationId}
-          targetKind="student_500_visa_application"
-          targetRevision={record.commercial.sourceRevision}
-        />
+        {showCommercial ? (
+          <ProjectCommercialStatusPanel
+            closed={journey.project.status === "closed"}
+            copy={workbenchCopy}
+            journeyCopy={journeyCopy}
+            key={`${projectId}:${record.applicationId}:${record.commercial.sourceRevision}`}
+            locale={locale}
+            onChanged={onMutation}
+            projectId={projectId}
+            projectRevision={journey.project.revision}
+            status={record.commercial}
+            targetId={record.applicationId}
+            targetKind="student_500_visa_application"
+            targetRevision={record.commercial.sourceRevision}
+          />
+        ) : null}
       </section>
     );
   }
 
   return null;
+}
+
+function ServiceDisclosure({
+  journey,
+  node,
+  locale,
+  projectId,
+  onMutation,
+  onBusinessSaved,
+  journeyCopy,
+  workbenchCopy,
+  commercialPreparationCopy,
+}: {
+  journey: ProjectJourney;
+  node: ProjectJourneyNode;
+  locale: string;
+  projectId: string;
+  onMutation: () => void;
+  onBusinessSaved?: (save: BusinessSave) => void;
+  journeyCopy: ProjectJourneyCopy;
+  workbenchCopy: ProjectWorkbenchCopy;
+  commercialPreparationCopy: WorkspaceCopy["commercialPreparation"];
+}) {
+  const [visited, setVisited] = useState(false);
+  return (
+    <details
+      className="mb-4 rounded-lg border border-slate-200 p-3"
+      data-testid="project-service-disclosure"
+      onToggle={(event) => {
+        if (event.currentTarget.open) {
+          setVisited(true);
+        }
+      }}
+    >
+      <summary className="cursor-pointer text-xs font-semibold">
+        {locale.startsWith("zh")
+          ? "服务意向与协作"
+          : "Service preference and support"}
+      </summary>
+      {visited ? (
+        <div className="mt-3 space-y-3">
+          <TargetRecordDetails
+            journey={journey}
+            journeyCopy={journeyCopy}
+            locale={locale}
+            node={node}
+            onMutation={onMutation}
+            projectId={projectId}
+            showCommercial
+            workbenchCopy={workbenchCopy}
+          />
+          {node.kind === "school_application" ? (
+            <CommercialPreparationPanel
+              copy={commercialPreparationCopy}
+              key={`${projectId}:${node.targetId}`}
+              locale={locale}
+              onSaved={() =>
+                onBusinessSaved?.({
+                  kind: "school_application",
+                  targetId: node.targetId,
+                  operation: "collaboration",
+                })
+              }
+              pendingStaff={Boolean(
+                node.record &&
+                  "commercial" in node.record &&
+                  node.record.commercial.assignment.state === "pending"
+              )}
+              projectId={projectId}
+              schoolApplicationId={node.targetId}
+            />
+          ) : null}
+        </div>
+      ) : null}
+    </details>
+  );
 }
 
 function SelectedMatterDetails({
@@ -1299,134 +1425,65 @@ function SelectedMatterDetails({
   onMutation?: () => void;
   navigationBusy: boolean;
 }) {
+  const zh = locale.startsWith("zh");
   if (!node) {
     return (
-      <div className="space-y-3" data-testid="project-task-no-target">
-        <p className="text-sm leading-6 text-slate-700">
-          {workbenchCopy.noTarget}
-        </p>
-        <p className="text-xs leading-5 text-slate-600">
-          {workbenchCopy.chooseTarget}
-        </p>
-        {journey.sources.map((source) => (
-          <SourceState
-            copy={journeyCopy}
-            fallbackSourceKey={source.key}
-            key={source.key}
-            source={source}
-          />
-        ))}
+      <div className="space-y-2" data-testid="project-task-no-target">
+        <p className="text-sm text-slate-700">{workbenchCopy.noTarget}</p>
+        <p className="text-xs text-slate-600">{workbenchCopy.chooseTarget}</p>
       </div>
     );
   }
-
-  const panelKind = projectWorkbenchPanelKind(
-    journey,
-    node,
-    journey.project.id
-  );
-  if (panelKind === "unavailable") {
-    return (
-      <p
-        className="rounded-lg bg-amber-50 p-3 text-sm leading-6 text-amber-950"
-        role="alert"
-      >
-        {workbenchCopy.targetUnavailable}
-      </p>
-    );
+  if (
+    projectWorkbenchPanelKind(journey, node, journey.project.id) ===
+    "unavailable"
+  ) {
+    return <p role="alert">{workbenchCopy.targetUnavailable}</p>;
   }
-
-  const source = journey.sources.find((entry) => entry.key === node.sourceKey);
-  const edges = connectedEdges(journey, node);
-  const closed = journey.project.status === "closed";
   const destination = destinationForNode(node);
-  const routeDetails = node.kind === "route_entry" && node.route;
-  const record = node.record;
-  const missing = node.missingInformationCodes.map(
-    (code) => journeyCopy.reasonLabels[code] ?? journeyCopy.genericReason
-  );
-  const issues = node.issueCodes.map(
-    (code) => journeyCopy.reasonLabels[code] ?? journeyCopy.genericReason
-  );
-
+  const actionLabel =
+    destination === "applications"
+      ? zh
+        ? "准备学校申请"
+        : "Prepare school application"
+      : destination === "admissions"
+        ? zh
+          ? "准备申请及记录 Offer / CoE"
+          : "Prepare admissions and record Offer / CoE"
+        : destination === "student500"
+          ? zh
+            ? "准备学生签证"
+            : "Prepare student visa"
+          : zh
+            ? "查看相关工作"
+            : "View related work";
+  const missing = [
+    ...new Set(
+      node.missingInformationCodes.map(
+        (code) => journeyCopy.reasonLabels[code] ?? journeyCopy.genericReason
+      )
+    ),
+  ];
+  const issues = [
+    ...new Set(
+      node.issueCodes.map(
+        (code) => journeyCopy.reasonLabels[code] ?? journeyCopy.genericReason
+      )
+    ),
+  ];
   return (
-    <div
-      className="space-y-4"
-      data-panel-kind={panelKind}
-      data-testid="project-task-selected"
-    >
-      <section className="space-y-2">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="min-w-0">
-            <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-              {workbenchCopy.selectedTarget}
-            </p>
-            <h3 className="mt-1 break-words text-base font-semibold text-slate-950">
-              {nodeTitle(node, journeyCopy)}
-            </h3>
-            {node.kind !== "route_entry" && node.subtitle ? (
-              <p className="mt-1 break-words text-xs leading-5 text-slate-600">
-                {node.subtitle}
-              </p>
-            ) : null}
-          </div>
-          <span
-            className={`inline-flex max-w-full items-center gap-1 rounded-full px-2 py-1 text-[10px] font-semibold ${statusStyle(node.progress)}`}
-          >
-            <StatusMark progress={node.progress} />
-            {nodeStatus(node, journeyCopy)}
-          </span>
-        </div>
-        {routeDetails ? (
-          <p
-            className="rounded-lg bg-indigo-50 p-2 text-xs leading-5 text-indigo-950"
-            data-testid="project-task-route"
-          >
-            {workbenchCopy.recordedAlternative}:{" "}
-            {journeyCopy.route[routeDetails.kind]}
-          </p>
+    <div className="space-y-3" data-testid="project-task-selected">
+      <div>
+        <h3 className="text-sm font-semibold text-slate-950">
+          {nodeTitle(node, journeyCopy)}
+        </h3>
+        {node.subtitle ? (
+          <p className="text-xs text-slate-600">{node.subtitle}</p>
         ) : null}
-        <SourceState
-          copy={journeyCopy}
-          fallbackSourceKey={node.sourceKey}
-          source={source}
-        />
-        <p className="text-xs leading-5 text-slate-600">
-          {workbenchCopy.targetReadOnly}
+        <p className="text-xs text-slate-600">
+          {nodeStatus(node, journeyCopy)}
         </p>
-      </section>
-
-      {node.missingInformationCodes.length > 0 ? (
-        <section
-          className="space-y-2"
-          data-testid="project-task-missing-information"
-        >
-          <h4 className="text-xs font-semibold text-slate-800">
-            {journeyCopy.actionsTitle}
-          </h4>
-          <ul className="list-disc space-y-1 pl-5 text-xs leading-5 text-slate-700">
-            {missing.map((label, index) => (
-              <li key={`${node.missingInformationCodes[index]}-${index}`}>
-                {label}
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
-
-      {issues.length > 0 ? (
-        <section className="space-y-2" data-testid="project-task-issues">
-          <h4 className="text-xs font-semibold text-slate-800">
-            {journeyCopy.projectIssuesTitle}
-          </h4>
-          <ul className="list-disc space-y-1 pl-5 text-xs leading-5 text-slate-700">
-            {issues.map((label, index) => (
-              <li key={`${node.issueCodes[index]}-${index}`}>{label}</li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
-
+      </div>
       <TargetRecordDetails
         journey={journey}
         journeyCopy={journeyCopy}
@@ -1436,133 +1493,59 @@ function SelectedMatterDetails({
         projectId={journey.project.id}
         workbenchCopy={workbenchCopy}
       />
-
-      {edges.length > 0 ? (
-        <section
-          className="space-y-2"
-          data-testid="project-task-recorded-relations"
-        >
-          <h4 className="text-xs font-semibold text-slate-800">
-            {journeyCopy.relatedRecords}
-          </h4>
-          <ul className="space-y-1.5 text-xs leading-5 text-slate-700">
-            {edges.map((edge) => (
-              <li className="rounded-lg bg-slate-50 p-2" key={edge.id}>
-                {relationshipText(edge, journeyCopy)}
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
-
-      {record ? (
-        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs leading-5">
-          <dt className="text-slate-500">{journeyCopy.responsibilityTitle}</dt>
-          <dd className="break-words text-right text-slate-800">
-            {journeyCopy.responsibility[node.responsibleActor ?? "unknown"]}
-          </dd>
-          {node.provenance ? (
-            <>
-              <dt className="text-slate-500">{journeyCopy.updatedAt}</dt>
-              <dd className="break-words text-right text-slate-800">
-                {new Date(node.provenance.updatedAt).toLocaleString(locale, {
-                  timeZone: "UTC",
-                })}{" "}
-                UTC
-              </dd>
-              <dt className="text-slate-500">{journeyCopy.revision}</dt>
-              <dd className="text-right text-slate-800">
-                {node.provenance.revision}
-              </dd>
-              {node.provenance.historyTruncated ? (
-                <dt className="col-span-2 rounded-lg bg-amber-50 p-2 text-amber-950">
-                  {journeyCopy.historyTruncated}
-                </dt>
-              ) : null}
-            </>
-          ) : null}
-        </dl>
-      ) : null}
-
-      {node.provenance && node.provenance.history.length > 0 ? (
-        <section
-          className="space-y-2"
-          data-testid="project-task-record-history"
-        >
-          <h4 className="text-xs font-semibold text-slate-800">
-            {workbenchCopy.recordHistoryTitle}
-          </h4>
-          <ol className="space-y-1.5">
-            {node.provenance.history.map((event) => (
-              <li
-                className="rounded-lg bg-slate-50 p-2 text-xs leading-5 text-slate-700"
-                key={`${event.eventType}-${event.revision}-${event.createdAt}`}
-              >
-                <span className="block font-medium capitalize">
-                  {event.eventType.replaceAll("_", " ")}
-                </span>
-                <span className="block text-[10px] text-slate-600">
-                  {new Date(event.createdAt).toLocaleString(locale, {
-                    timeZone: "UTC",
-                  })}{" "}
-                  UTC · {workbenchCopy.recordHistoryRevision(event.revision)}
-                </span>
-              </li>
-            ))}
-          </ol>
-        </section>
-      ) : null}
-
-      {node.actions.length > 0 ? (
-        <section className="space-y-2" data-testid="project-task-next-actions">
-          <h4 className="text-xs font-semibold text-slate-800">
-            {journeyCopy.actionsTitle}
-          </h4>
-          <ul className="space-y-1.5">
-            {node.actions.map((action) => (
-              <li
-                className="rounded-lg border border-slate-200 bg-white p-2 text-xs leading-5"
-                key={`${action.code}-${action.targetId}`}
-              >
-                <span className="font-medium text-slate-800">
-                  {actionText(action.code, journeyCopy)}
-                </span>
-                <span className="mt-0.5 block text-[10px] text-slate-500">
-                  {action.actionability === "executable"
-                    ? journeyCopy.executableAction
-                    : journeyCopy.advisoryAction}
-                  {" · "}
-                  {journeyCopy.responsibility[action.responsibleActor]}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
-
-      {closed ? (
+      {journey.project.status === "closed" ? (
         <p
-          className="rounded-lg bg-slate-100 p-2 text-xs leading-5 text-slate-700"
+          className="rounded-lg bg-slate-100 p-2 text-xs"
           data-testid="project-task-closed-read-only"
         >
           {journeyCopy.closedActionNotice}
         </p>
       ) : (
-        <div className="space-y-2 border-t border-slate-200 pt-3">
-          <button
-            className="inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-lg border border-blue-700 bg-white px-3 py-2 text-xs font-semibold text-blue-900 hover:bg-blue-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-800 disabled:cursor-not-allowed disabled:opacity-60"
-            disabled={navigationBusy}
-            onClick={() => onOpenWorkspace(destination)}
-            type="button"
-          >
-            {workbenchCopy.openExistingWorkspace}
-            <ArrowRight aria-hidden="true" className="size-3.5" />
-          </button>
-          <p className="text-[10px] leading-4 text-slate-500">
-            {journeyCopy.sectionNavigationOnly}
-          </p>
-        </div>
+        <button
+          className="inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-lg bg-blue-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-60"
+          disabled={navigationBusy}
+          onClick={() => onOpenWorkspace(destination)}
+          type="button"
+        >
+          {actionLabel}
+          <ArrowRight aria-hidden="true" className="size-3.5" />
+        </button>
       )}
+      {missing.length || issues.length ? (
+        <section className="rounded-lg bg-amber-50 p-2 text-xs leading-5 text-amber-950">
+          <h4 className="font-semibold">
+            {zh ? "需要留意" : "Needs attention"}
+          </h4>
+          <ul>
+            {[...new Set([...missing, ...issues])].map((item) => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+      {node.provenance?.history.length ? (
+        <details
+          className="text-xs text-slate-600"
+          data-testid="project-task-record-history"
+        >
+          <summary className="cursor-pointer font-semibold">
+            {zh ? "记录历史" : "Record history"}
+          </summary>
+          <ul>
+            {node.provenance.history.map((event) => (
+              <li
+                key={`${event.eventType}:${event.revision}:${event.createdAt}`}
+              >
+                {new Date(event.createdAt).toLocaleString(locale)} ·{" "}
+                {zh ? "已记录的操作" : "Recorded activity"}
+              </li>
+            ))}
+          </ul>
+          {node.provenance.historyTruncated ? (
+            <p>{journeyCopy.historyTruncated}</p>
+          ) : null}
+        </details>
+      ) : null}
     </div>
   );
 }
@@ -1577,6 +1560,7 @@ export function ProjectTaskWorkspacePanel({
   onOpenWorkspace,
   onRefresh,
   onMutation,
+  onGoalSaved,
   onReturnToTarget,
   projectId,
   selectedNodeId,
@@ -1588,6 +1572,15 @@ export function ProjectTaskWorkspacePanel({
   projectView,
   locale,
   navigationBusy,
+  businessTargetId,
+  openedCourseResultId,
+  onBusinessSaved,
+  onGuidanceNavigate,
+  onOpenCourseChat,
+  businessSave,
+  controlFocus,
+  materialProgress,
+  returnToMaterialOrigin,
 }: {
   children?: ReactNode;
   aiActionSuggestion?: BoundAIActionSuggestionV1 | null;
@@ -1598,6 +1591,7 @@ export function ProjectTaskWorkspacePanel({
   onOpenWorkspace: (view: ProjectWorkspaceView) => void;
   onRefresh: () => void;
   onMutation?: () => void;
+  onGoalSaved?: (projectId: string, revision: number) => void;
   onReturnToTarget: () => void;
   projectId: string;
   selectedNodeId: string | null;
@@ -1609,9 +1603,103 @@ export function ProjectTaskWorkspacePanel({
   projectView: ProjectWorkspaceView;
   locale: string;
   navigationBusy: boolean;
+  businessTargetId?: string | null;
+  openedCourseResultId?: string | null;
+  onBusinessSaved?: (save: BusinessSave) => void;
+  onGuidanceNavigate?: (destination: GuidanceDestination) => void;
+  onOpenCourseChat?: () => void;
+  businessSave?: BusinessSave | null;
+  controlFocus?: GuidanceDestination | null;
+  materialProgress?: MaterialProgress | null;
+  returnToMaterialOrigin?: GuidanceDestination;
 }) {
-  const journey = journeyLoad.status === "ready" ? journeyLoad.journey : null;
+  const lastJourney = useRef<ProjectJourney | null>(null);
+  if (
+    journeyLoad.status === "ready" &&
+    journeyLoad.journey.project.id === projectId
+  ) {
+    lastJourney.current = journeyLoad.journey;
+  }
+  const journey =
+    journeyLoad.status === "ready"
+      ? journeyLoad.journey
+      : projectView !== "home" &&
+          journeyLoad.status === "loading" &&
+          lastJourney.current?.project.id === projectId
+        ? lastJourney.current
+        : null;
   const selectedNode = projectWorkbenchNodeById(journey, selectedNodeId);
+  const formRegion = useRef<HTMLDivElement | null>(null);
+  const [located, setLocated] = useState<{
+    destination: GuidanceDestination;
+    found: boolean;
+  } | null>(null);
+  const [courseGuide, setCourseGuide] = useState<CourseGuideState | null>(null);
+  useEffect(() => {
+    const region = formRegion.current;
+    if (
+      !region ||
+      controlFocus?.view !== projectView ||
+      !controlFocus.control ||
+      (controlFocus.nodeId && controlFocus.nodeId !== selectedNodeId)
+    ) {
+      return;
+    }
+
+    let removeHighlight: (() => void) | null = null;
+    function applyFocus() {
+      if (!(region && controlFocus)) {
+        return false;
+      }
+      removeHighlight = locateGuidanceControl(region, controlFocus);
+      if (!removeHighlight) {
+        return false;
+      }
+      setLocated({ destination: controlFocus, found: true });
+      return true;
+    }
+
+    const observer = new MutationObserver(() => {
+      if (applyFocus()) {
+        observer.disconnect();
+        window.clearTimeout(deadline);
+      }
+    });
+    const deadline = window.setTimeout(() => {
+      observer.disconnect();
+      setLocated({ destination: controlFocus, found: false });
+    }, 8000);
+    if (applyFocus()) {
+      window.clearTimeout(deadline);
+    } else {
+      observer.observe(region, {
+        attributes: true,
+        attributeFilter: ["disabled"],
+        childList: true,
+        subtree: true,
+      });
+    }
+    return () => {
+      observer.disconnect();
+      window.clearTimeout(deadline);
+      removeHighlight?.();
+    };
+  }, [controlFocus, projectView, selectedNodeId]);
+  const navigationFeedback = controlFocus?.control ? (
+    <output className="block text-xs font-medium text-slate-700">
+      {located?.destination === controlFocus
+        ? located.found
+          ? locale.startsWith("zh")
+            ? "已定位并标出所选位置。"
+            : "The requested section is highlighted."
+          : locale.startsWith("zh")
+            ? "此位置暂不可用。您可刷新或检查当前表单。"
+            : "This destination is unavailable. Refresh or check the current form."
+        : locale.startsWith("zh")
+          ? "正在查找所选位置…"
+          : "Locating the requested section…"}
+    </output>
+  ) : null;
   const effectiveTask = journey
     ? projectWorkbenchEffectiveTask({
         journey,
@@ -1623,15 +1711,83 @@ export function ProjectTaskWorkspacePanel({
   const selectedWorkflowTask =
     effectiveTask?.status === "available" ? effectiveTask.task : null;
   const courseResearchResult = selectedWorkflowTask
-    ? ([...(courseResearchResults ?? [])].reverse().find((result) =>
-        courseResearchResultMatchesTask({
-          result,
-          projectId,
-          chatId: chatId ?? null,
-          task: selectedWorkflowTask,
-        })
+    ? ([...(courseResearchResults ?? [])].reverse().find(
+        (result) =>
+          (!openedCourseResultId ||
+            result.assistantMessageId === openedCourseResultId) &&
+          courseResearchResultMatchesTask({
+            result,
+            projectId,
+            chatId: chatId ?? null,
+            task: selectedWorkflowTask,
+          })
       ) ?? null)
     : null;
+
+  const courseScopeKey = selectedWorkflowTask
+    ? courseResearchWorkspaceContextKey({
+        chatId: chatId ?? null,
+        projectId,
+        task: selectedWorkflowTask,
+        researchAssistantMessageId:
+          courseResearchResult?.assistantMessageId ?? null,
+      })
+    : "";
+
+  const lastSelectedNode =
+    journeyLoad.status === "loading" &&
+    lastJourney.current?.project.id === projectId
+      ? projectWorkbenchNodeById(lastJourney.current, selectedNodeId)
+      : null;
+  const checkingSuccess =
+    businessSave &&
+    lastSelectedNode?.targetKind === businessSave.kind &&
+    lastSelectedNode.targetId === businessSave.targetId &&
+    (businessTargetId === undefined ||
+      businessTargetId === businessSave.targetId) ? (
+      <output className="block text-xs text-slate-700">
+        {locale.startsWith("zh")
+          ? "已保存，正在读取下一步。"
+          : "Saved. Checking what comes next."}
+      </output>
+    ) : null;
+  const guidance =
+    journeyLoad.status === "ready" &&
+    journey?.project.id === projectId &&
+    onGuidanceNavigate &&
+    (projectView !== "home" ||
+      selectedWorkflowTaskId === null ||
+      effectiveTask?.status === "available") ? (
+      <ProjectGuidanceCard
+        busy={navigationBusy}
+        interaction={{
+          view: projectView,
+          material: materialProgress,
+          returnToMaterialOrigin,
+          course: courseResearchResult?.candidates.length
+            ? courseGuide && courseGuide.scopeKey === courseScopeKey
+              ? courseGuide
+              : {
+                  phase: "review",
+                  resultId: courseResearchResult.assistantMessageId,
+                  scopeKey: courseScopeKey,
+                }
+            : undefined,
+        }}
+        journey={journey}
+        locale={locale}
+        node={selectedNode}
+        onNavigate={(destination) => {
+          if (destination.openCourseChat) {
+            onOpenCourseChat?.();
+          } else {
+            onGuidanceNavigate(destination);
+          }
+        }}
+        saved={businessSave}
+        task={selectedWorkflowTask}
+      />
+    ) : null;
 
   return (
     <section
@@ -1645,6 +1801,29 @@ export function ProjectTaskWorkspacePanel({
             ? workbenchCopy.panelTitle
             : workbenchCopy.selectedTarget}
         </h2>
+        <button
+          className="shrink-0 rounded-md border border-slate-300 px-2 py-1 text-sm font-semibold text-slate-900 disabled:opacity-50"
+          disabled={navigationBusy}
+          onClick={() => onOpenWorkspace("documents")}
+          type="button"
+        >
+          {locale.startsWith("zh") ? "项目文件" : "Project files"}
+        </button>
+        {guidance ? (
+          <button
+            className="ml-auto shrink-0 rounded-md border border-sky-300 px-2 py-1 text-sm font-semibold text-sky-950"
+            onClick={() => {
+              const guide = formRegion.current?.querySelector<HTMLElement>(
+                '[data-testid="project-action-guide"]'
+              );
+              guide?.scrollIntoView({ block: "start" });
+              guide?.focus({ preventScroll: true });
+            }}
+            type="button"
+          >
+            {locale.startsWith("zh") ? "行动指南" : "Action Guide"}
+          </button>
+        ) : null}
         <button
           aria-label={workbenchCopy.refresh}
           className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-800 disabled:opacity-50"
@@ -1661,6 +1840,7 @@ export function ProjectTaskWorkspacePanel({
         <div
           className="min-h-0 flex-1 overflow-y-auto p-3"
           data-testid="project-task-existing-workspace"
+          ref={formRegion}
         >
           {journey.project.id !== projectId ? (
             <p
@@ -1675,6 +1855,12 @@ export function ProjectTaskWorkspacePanel({
             </p>
           ) : (
             <>
+              {checkingSuccess}
+              {navigationFeedback}
+              {businessTargetId === undefined ||
+              businessTargetId === selectedNode?.targetId
+                ? guidance
+                : null}
               <button
                 className="mb-3 inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-300 px-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
                 disabled={navigationBusy}
@@ -1687,21 +1873,38 @@ export function ProjectTaskWorkspacePanel({
                 />
                 {workbenchCopy.selectedTarget}
               </button>
-              {children}
-              {selectedNode?.kind === "school_application" ? (
-                <div className="mt-4">
-                  <CommercialPreparationPanel
-                    copy={commercialPreparationCopy}
-                    projectId={projectId}
-                    schoolApplicationId={selectedNode.targetId}
-                  />
-                </div>
+              {selectedNode &&
+              (businessTargetId === undefined ||
+                businessTargetId === selectedNode.targetId) &&
+              ((selectedNode.kind === "school_application" &&
+                projectView === "applications") ||
+                (selectedNode.kind === "student500_application" &&
+                  projectView === "student500")) ? (
+                <ServiceDisclosure
+                  commercialPreparationCopy={commercialPreparationCopy}
+                  journey={journey}
+                  journeyCopy={journeyCopy}
+                  key={`${projectId}:${selectedNode.id}`}
+                  locale={locale}
+                  node={selectedNode}
+                  onBusinessSaved={onBusinessSaved}
+                  onMutation={onMutation ?? onRefresh}
+                  projectId={projectId}
+                  workbenchCopy={workbenchCopy}
+                />
               ) : null}
+              {children}
             </>
           )}
         </div>
       ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto p-3">
+        <div
+          className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3"
+          ref={formRegion}
+        >
+          {guidance}
+          {navigationFeedback}
+          {checkingSuccess}
           {journeyLoad.status === "idle" || journeyLoad.status === "loading" ? (
             <p
               aria-busy="true"
@@ -1734,6 +1937,15 @@ export function ProjectTaskWorkspacePanel({
             <p className="text-sm leading-6 text-amber-950" role="alert">
               {workbenchCopy.targetUnavailable}
             </p>
+          ) : selectedWorkflowTask?.stepKey === "project_goal" ? (
+            <ProjectGoalPanel
+              busy={navigationBusy}
+              journey={journey}
+              key={`${journey.project.id}:${journey.project.revision}`}
+              locale={locale}
+              onOpenWorkspace={onOpenWorkspace}
+              onSaved={onGoalSaved ?? onRefresh}
+            />
           ) : (
             <div
               className="space-y-3"
@@ -1760,12 +1972,63 @@ export function ProjectTaskWorkspacePanel({
                 journey={journey}
                 journeyCopy={journeyCopy}
                 locale={locale}
-                navigationBusy={navigationBusy}
+                navigationBusy={
+                  navigationBusy ||
+                  (selectedWorkflowTaskId !== null &&
+                    effectiveTask?.status === "unavailable")
+                }
                 node={selectedNode}
                 onMutation={onMutation ?? onRefresh}
                 onOpenWorkspace={onOpenWorkspace}
                 workbenchCopy={workbenchCopy}
               />
+              {selectedWorkflowTask ? (
+                <CourseResearchWorkspace
+                  chatId={chatId ?? null}
+                  diagnostics={courseResearchDiagnosticsForTask({
+                    value: courseResearchDiagnostics,
+                    projectId,
+                    chatId: chatId ?? null,
+                    task: selectedWorkflowTask,
+                  })}
+                  key={courseScopeKey}
+                  locale={locale}
+                  onApplied={(targetId) =>
+                    onBusinessSaved
+                      ? onBusinessSaved({
+                          kind: "school_application",
+                          targetId,
+                          operation: "course",
+                        })
+                      : (onMutation ?? onRefresh)()
+                  }
+                  onGuideChange={setCourseGuide}
+                  projectId={projectId}
+                  result={courseResearchResult}
+                  schools={journey.nodes
+                    .filter(
+                      (node) =>
+                        node.kind === "school_application" &&
+                        node.progress !== "archived" &&
+                        node.record &&
+                        "institution" in node.record &&
+                        !node.record.linkedAdmissionsCase &&
+                        !journey.edges.some(
+                          (edge) =>
+                            edge.kind === "student_school_dependency" &&
+                            (edge.fromNodeId === node.id ||
+                              edge.toNodeId === node.id)
+                        )
+                    )
+                    .map((node) => ({
+                      id: node.targetId,
+                      label: [node.title, node.subtitle]
+                        .filter(Boolean)
+                        .join(" · "),
+                    }))}
+                  task={selectedWorkflowTask}
+                />
+              ) : null}
               {selectedWorkflowTask ? (
                 <ProjectActionProposalPanel
                   aiActionSuggestion={
@@ -1785,38 +2048,24 @@ export function ProjectTaskWorkspacePanel({
                     task: selectedWorkflowTask,
                   })}
                   locale={locale}
-                  onApplied={onMutation ?? onRefresh}
+                  onApplied={(targetId) => {
+                    if (
+                      onBusinessSaved &&
+                      (selectedWorkflowTask.targetKind ===
+                        "school_application" ||
+                        selectedWorkflowTask.targetKind ===
+                          "student500_application")
+                    ) {
+                      onBusinessSaved({
+                        kind: selectedWorkflowTask.targetKind,
+                        targetId,
+                        operation: "details",
+                      });
+                    } else {
+                      (onMutation ?? onRefresh)();
+                    }
+                  }}
                   projectId={projectId}
-                  task={selectedWorkflowTask}
-                />
-              ) : null}
-              {selectedNode?.kind === "school_application" ? (
-                <CommercialPreparationPanel
-                  copy={commercialPreparationCopy}
-                  projectId={projectId}
-                  schoolApplicationId={selectedNode.targetId}
-                />
-              ) : null}
-              {selectedWorkflowTask ? (
-                <CourseResearchWorkspace
-                  chatId={chatId ?? null}
-                  diagnostics={courseResearchDiagnosticsForTask({
-                    value: courseResearchDiagnostics,
-                    projectId,
-                    chatId: chatId ?? null,
-                    task: selectedWorkflowTask,
-                  })}
-                  key={courseResearchWorkspaceContextKey({
-                    chatId: chatId ?? null,
-                    projectId,
-                    task: selectedWorkflowTask,
-                    researchAssistantMessageId:
-                      courseResearchResult?.assistantMessageId ?? null,
-                  })}
-                  locale={locale}
-                  onApplied={onMutation ?? onRefresh}
-                  projectId={projectId}
-                  result={courseResearchResult}
                   task={selectedWorkflowTask}
                 />
               ) : null}
@@ -1829,18 +2078,16 @@ export function ProjectTaskWorkspacePanel({
 }
 
 export function ProjectWorkbenchHeader({
-  enabledSections,
   journeyLoad,
   locale,
   navigationBusy,
   onRefresh,
-  onSelectNode,
+  onSelectGoal,
   project,
   projectId,
   selectedNodeId,
   mobileSurface,
   onMobileSurfaceChange,
-  onSelectView,
   workbenchCopy,
   journeyCopy,
 }: {
@@ -1853,6 +2100,7 @@ export function ProjectWorkbenchHeader({
   navigationBusy: boolean;
   onRefresh: () => void;
   onSelectNode: (nodeId: string) => void;
+  onSelectGoal?: () => void;
   project: ProjectEntryProject | null;
   projectId: string;
   selectedNodeId: string | null;
@@ -1867,12 +2115,9 @@ export function ProjectWorkbenchHeader({
     journeyLoad.status === "ready"
       ? projectWorkbenchNodeById(journeyLoad.journey, selectedNodeId)
       : null;
-  const title =
-    project?.displayName?.trim() ||
-    `${workbenchCopy.unnamedProject} #${projectId.slice(0, 8)}`;
-  const selectedContext = selected
-    ? nodeTitle(selected, journeyCopy)
-    : workbenchCopy.purposeUnknown;
+  const title = project?.displayName?.trim() || workbenchCopy.unnamedProject;
+  const selectedContext = selected ? nodeTitle(selected, journeyCopy) : null;
+  const goalCopy = projectGoalCopy(locale);
   const isReady =
     journeyLoad.status === "ready" &&
     journeyLoad.journey.project.id === projectId;
@@ -1913,12 +2158,37 @@ export function ProjectWorkbenchHeader({
                 {projectStatus}
               </span>
             </div>
-            <p
-              className="mt-0.5 truncate text-xs leading-4 text-slate-600"
-              title={selectedContext}
-            >
-              {selectedContext}
-            </p>
+            {isReady ? (
+              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-700">
+                <span>
+                  {goalCopy.title}:{" "}
+                  {projectGoalLabel(
+                    journeyLoad.journey.project.purpose,
+                    locale
+                  )}
+                </span>
+                {onSelectGoal && journeyLoad.journey.project.canEditGoal ? (
+                  <button
+                    className="min-h-7 font-semibold text-blue-900 underline"
+                    disabled={navigationBusy}
+                    onClick={onSelectGoal}
+                    type="button"
+                  >
+                    {journeyLoad.journey.project.purpose.state === "recorded"
+                      ? goalCopy.change
+                      : goalCopy.choose}
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+            {selectedContext ? (
+              <p
+                className="mt-0.5 truncate text-xs leading-4 text-slate-600"
+                title={selectedContext}
+              >
+                {selectedContext}
+              </p>
+            ) : null}
           </div>
           <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 xl:shrink-0 xl:flex-nowrap xl:justify-end">
             {workflowProgress ? (
@@ -1986,30 +2256,14 @@ export function ProjectWorkbenchHeader({
           >
             {journeyLoad.status === "ready" && isReady ? (
               <div className="space-y-6">
+                <ProjectPreparationProgress
+                  journey={journeyLoad.journey}
+                  locale={locale}
+                />
                 <ProjectWorkflowProgressDetails
                   locale={locale}
                   projection={journeyLoad.journey.workflowProjection}
                 />
-                <section className="border-t border-slate-200 pt-4">
-                  <h3 className="mb-2 text-sm font-semibold text-slate-900">
-                    {journeyCopy.title}
-                  </h3>
-                  <ProjectGuidedJourneyContent
-                    copy={journeyCopy}
-                    enabledSections={enabledSections}
-                    journey={journeyLoad.journey}
-                    key={journeyLoad.journey.project.id}
-                    locale={locale}
-                    navigationBusy={navigationBusy}
-                    onNodeSelect={onSelectNode}
-                    onRefresh={onRefresh}
-                    onSelectView={(view) => {
-                      setProgressOpen(false);
-                      onSelectView(view);
-                    }}
-                    selectedNodeId={selectedNodeId}
-                  />
-                </section>
               </div>
             ) : journeyLoad.status === "failed" ? (
               <div

@@ -77,12 +77,51 @@ function lookup(
   return map[key] ?? fallback;
 }
 
+export function Student500PreparationWarnings({
+  copy,
+  tasks,
+}: {
+  copy: SectionCopy;
+  tasks: DeepPreparationView["tasks"];
+}) {
+  const warnings = new Map<string, boolean>();
+  for (const task of tasks) {
+    const text = lookup(copy.taskReasons, task.reasonCode, copy.unavailable);
+    warnings.set(
+      text,
+      task.severity === "blocking" || warnings.get(text) === true
+    );
+  }
+
+  return (
+    <div data-testid="student500-deep-tasks">
+      <h4 className="mb-1 font-medium text-xs uppercase">{copy.tasks}</h4>
+      <ul className="space-y-1 text-sm">
+        {Array.from(warnings, ([text, blocking]) => (
+          <li className="flex items-start gap-2" key={text}>
+            <AlertTriangle
+              className={
+                blocking
+                  ? "mt-0.5 size-3 text-amber-600"
+                  : "mt-0.5 size-3 text-muted-foreground"
+              }
+            />
+            <span>{text}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 export function Student500DeepPreparationSection({
   applicationId,
   projectId,
+  onChanged,
 }: {
   readonly applicationId: string;
   readonly projectId: string;
+  readonly onChanged?: () => void;
 }) {
   const [view, setView] = useState<DeepPreparationView | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -143,6 +182,9 @@ export function Student500DeepPreparationSection({
         );
       }
       await load();
+      if (response.ok) {
+        onChanged?.();
+      }
     } catch {
       setError(copy.actionFailed);
     } finally {
@@ -198,31 +240,7 @@ export function Student500DeepPreparationSection({
         </ul>
       ) : null}
 
-      <div data-testid="student500-deep-tasks">
-        <h4 className="mb-1 font-medium text-xs uppercase">{copy.tasks}</h4>
-        <ul className="space-y-1 text-sm">
-          {view.tasks.slice(0, 6).map((task) => (
-            <li className="flex items-start gap-2" key={task.taskId}>
-              <AlertTriangle
-                className={
-                  task.severity === "blocking"
-                    ? "mt-0.5 size-3 text-amber-600"
-                    : "mt-0.5 size-3 text-muted-foreground"
-                }
-              />
-              <span>
-                {lookup(copy.taskReasons, task.reasonCode, task.reasonCode)}
-                {task.missingFactKeys.length > 0 ? (
-                  <em className="text-muted-foreground">
-                    {" "}
-                    ({task.missingFactKeys.join(", ")})
-                  </em>
-                ) : null}
-              </span>
-            </li>
-          ))}
-        </ul>
-      </div>
+      <Student500PreparationWarnings copy={copy} tasks={view.tasks} />
 
       {view.followUpQuestions.length > 0 ? (
         <div data-testid="student500-deep-followups">

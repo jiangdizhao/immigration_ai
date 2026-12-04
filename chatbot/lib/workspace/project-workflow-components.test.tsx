@@ -167,254 +167,78 @@ const journey = {
   },
 } as unknown as ProjectJourney;
 
-test("workflow rail renders exact stable step identity and localized state", () => {
-  const markup = renderToStaticMarkup(
-    createElement(ProjectWorkflowStepList, {
-      locale: "en",
-      onSelectTask: () => undefined,
-      selectedTaskId: schoolTask.taskId,
-      tasks: [schoolTask],
-    })
+test("workflow rail presents bilingual status without exposing internal identity", () => {
+  const render = (locale: string) =>
+    renderToStaticMarkup(
+      createElement(ProjectWorkflowStepList, {
+        locale,
+        onSelectTask: () => undefined,
+        selectedTaskId: schoolTask.taskId,
+        tasks: [schoolTask],
+      })
+    );
+  const en = render("en");
+  assert.match(en, /School and course discovery/u);
+  assert.match(en, /aria-pressed="true"/u);
+  assert.doesNotMatch(
+    en,
+    /school-a-application-001|phase15\.project-workflows/u
   );
-  assert.match(markup, /data-testid="project-workflow-step"/u);
-  assert.match(
-    markup,
-    new RegExp(schoolTask.taskId.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "u")
-  );
-  assert.match(markup, /School and course discovery/u);
-  assert.match(markup, /Cannot determine from available sources/u);
-  assert.match(
-    markup,
-    /Who acts next: You need to provide or confirm information/u
-  );
-  assert.match(markup, /aria-pressed="true"/u);
+  const zh = render("zh-CN");
+  assert.match(zh, /学校/u);
 });
 
-test("task details expose authorized School state, source uncertainty and revision", () => {
-  const copy = getWorkspaceCopy("en").projectEntry.projectJourney;
+test("task details show localized purpose without internal revisions or dependencies", () => {
   const markup = renderToStaticMarkup(
     createElement(ProjectWorkflowTaskDetails, {
       journey,
-      journeyCopy: copy,
+      journeyCopy: getWorkspaceCopy("en").projectEntry.projectJourney,
       locale: "en",
       task: schoolTask,
     })
   );
-  assert.match(markup, /Recorded School A/u);
-  assert.match(markup, /Recorded Diploma of Design/u);
-  assert.match(markup, /Customer-declared, unverified/u);
-  assert.match(markup, /July 2027/u);
-  assert.match(
+  assert.match(markup, /School and course discovery/u);
+  assert.match(markup, /not independently verified/u);
+  assert.doesNotMatch(
     markup,
-    /school_application school-a-application-001 · revision 7/u
+    /school-a-application-001|revision 7|phase15\.project-workflows|\bM1\b|\bE2\b/u
   );
-  assert.match(
-    markup,
-    /No school submission or school receipt is recorded here/u
-  );
-  assert.match(
-    markup,
-    /Who acts next: You need to provide or confirm information/u
-  );
-  assert.doesNotMatch(markup, /search results|official course verified/iu);
 });
 
-test("Project planning details summarize recorded Offer/CoE and Student 500 routes", () => {
-  const admissionRecord = {
-    caseId: "admission-coe-route",
-    outcomes: [
-      {
-        outcomeId: "coe-evidence-1",
-        kind: "coe",
-        state: "recorded",
-        independentlyVerified: true,
-        evidenceAttached: true,
-        superseded: false,
-      },
-    ],
-  } as unknown as NonNullable<ProjectJourneyNode["record"]>;
-  const studentRecord = {
-    applicationId: "student-external-route",
-    entryRoute: "no_school_application",
-    coeStatus: "reported_not_held",
-  } as unknown as NonNullable<ProjectJourneyNode["record"]>;
-  const admissionNode: ProjectJourneyNode = {
-    ...schoolNode,
-    id: "admissions:admission-coe-route",
-    kind: "admission_case",
-    record: admissionRecord,
-    sourceKey: "schoolAdmissions",
-    targetId: "admission-coe-route",
-    targetKind: "school_admission_case",
-    progress: "archived",
-    title: "Recorded CoE provider",
-  };
-  const studentNode: ProjectJourneyNode = {
-    ...schoolNode,
-    id: "student500:student-external-route",
-    kind: "student500_application",
-    record: studentRecord,
-    sourceKey: "student500",
-    targetId: "student-external-route",
-    targetKind: "student500_application",
-    title: "Student 500",
-  };
-  const admissionRoute: ProjectJourneyNode = {
-    ...admissionNode,
-    id: "route:admissions:admission-coe-route",
-    kind: "route_entry",
-    route: {
-      code: "existing_coe",
-      kind: "existing_coe",
-      parentNodeId: admissionNode.id,
-    },
-  };
-  const studentRoute: ProjectJourneyNode = {
-    ...studentNode,
-    id: "route:student500:student-external-route",
-    kind: "route_entry",
-    route: {
-      code: "no_school_application",
-      kind: "no_school_application",
-      parentNodeId: studentNode.id,
-    },
-  };
-  const planningJourney = {
-    ...journey,
-    nodes: [
-      schoolNode,
-      admissionNode,
-      admissionRoute,
-      studentNode,
-      studentRoute,
-    ],
-  } as ProjectJourney;
-  const planningTask = task({
-    stepKey: "project_goal",
-    workflowKind: "project_planning",
-    targetKind: "project",
-    targetId: projectId,
+test("progress keeps partial, unavailable and completed work distinct without invented percentages", () => {
+  const completed = task({
+    stepKey: "school_discovery",
+    workflowKind: "school_application",
+    targetKind: "school_application",
+    targetId: "school-a",
+    progress: "completed",
   });
-  const markup = renderToStaticMarkup(
-    createElement(ProjectWorkflowTaskDetails, {
-      journey: planningJourney,
-      journeyCopy: getWorkspaceCopy("en").projectEntry.projectJourney,
-      locale: "en",
-      task: planningTask,
-    })
-  );
-
-  assert.match(markup, /Recorded Offer\/CoE and Student 500 routes/u);
-  assert.match(
-    markup,
-    /Existing CoE route · Authorized target: admission-coe-route/u
-  );
-  assert.match(markup, /M1 status: archived/u);
-  assert.match(
-    markup,
-    /COE · recorded · Marked independently verified in the record · Evidence is attached/u
-  );
-  assert.match(
-    markup,
-    /No platform School Application required · Authorized target: student-external-route/u
-  );
-  assert.match(markup, /CoE status \(customer-reported\): Reported not held/u);
-});
-
-test("progress details disclose unknown and unavailable counts without a misleading bar", () => {
+  const pending = task({
+    stepKey: "pre_submission",
+    workflowKind: "school_application",
+    targetKind: "school_application",
+    targetId: "school-a",
+    progress: "needs_information",
+  });
   const projection = {
     definitionVersion: PROJECT_WORKFLOW_DEFINITION_VERSION,
-    progress: {
-      ...progress("partial", null),
-      unknownProgressCount: 1,
-    },
-    tasks: [schoolTask],
+    progress: progress("partial", null),
+    tasks: [completed, pending],
   };
   const markup = renderToStaticMarkup(
-    createElement(ProjectWorkflowProgressDetails, {
-      locale: "en",
-      projection,
-    })
+    createElement(ProjectWorkflowProgressDetails, { locale: "en", projection })
   );
-  assert.match(markup, /1 of 3 known-applicable tasks complete/u);
-  assert.match(markup, /data-variant="detailed"/u);
-  assert.match(markup, /2 task\(s\) with unknown applicability/u);
-  assert.match(markup, /1 unavailable task\(s\)/u);
-  assert.match(markup, /1 not-applicable task\(s\)/u);
-  assert.match(markup, /1 task\(s\) with unknown progress/u);
-  assert.match(markup, /Unknown and unavailable work is excluded/u);
-  assert.doesNotMatch(markup, /<progress/u);
-
-  const complete = renderToStaticMarkup(
-    createElement(ProjectWorkflowProgressDetails, {
-      locale: "zh-CN",
-      projection: { ...projection, progress: progress("complete", 33) },
-    })
-  );
-  assert.match(complete, /<progress/u);
-  assert.match(complete, /这些流程状态不代表法律资格/u);
-
-  const linkedStudentTask = task({
-    stepKey: "study_evidence_coe",
-    workflowKind: "student_500",
-    targetKind: "student500_application",
-    targetId: "student-a",
-    dependencies: [schoolTask.taskId],
-  });
-  const linkedMarkup = renderToStaticMarkup(
-    createElement(ProjectWorkflowProgressDetails, {
-      locale: "en",
-      projection: {
-        ...projection,
-        tasks: [schoolTask, linkedStudentTask],
-      },
-    })
-  );
-  assert.match(linkedMarkup, /not a required order/u);
-  assert.match(
-    linkedMarkup,
-    /School and course discovery · school_application school-a-application-001/u
-  );
-});
-
-test("compact progress is a single horizontal count and coverage indicator", () => {
-  const markup = renderToStaticMarkup(
-    createElement(ProjectWorkflowProgressSummary, {
-      compact: true,
-      locale: "en",
-      progress: progress("partial", null),
-    })
-  );
-  assert.match(markup, /data-variant="compact"/u);
-  assert.match(markup, /1 \/ 3 complete/u);
-  assert.match(markup, /Partial stats/u);
-  assert.match(markup, /1 of 3 known-applicable tasks complete/u);
-  assert.match(
-    markup,
-    /Partial counts only\. Unknown and unavailable work is excluded from the denominator\./u
-  );
-  assert.doesNotMatch(markup, /task\(s\) with unknown applicability/u);
-  assert.doesNotMatch(markup, /unavailable task\(s\)/u);
-  assert.doesNotMatch(markup, /not-applicable task\(s\)/u);
-  assert.doesNotMatch(markup, /task\(s\) with unknown progress/u);
-  assert.doesNotMatch(markup, /<progress/u);
-
-  const simplifiedChinese = renderToStaticMarkup(
+  assert.match(markup, /Some progress is available/u);
+  assert.match(markup, /Completed/u);
+  assert.match(markup, /Work to continue/u);
+  assert.match(markup, /More information needed|Needs information/u);
+  assert.doesNotMatch(markup, /<progress|school-a|revision|%/u);
+  const unavailable = renderToStaticMarkup(
     createElement(ProjectWorkflowProgressSummary, {
       compact: true,
       locale: "zh-CN",
-      progress: progress("partial", null),
+      progress: progress("unavailable", null),
     })
   );
-  const traditionalChinese = renderToStaticMarkup(
-    createElement(ProjectWorkflowProgressSummary, {
-      compact: true,
-      locale: "zh-Hant",
-      progress: progress("partial", null),
-    })
-  );
-  assert.match(simplifiedChinese, /部分统计/u);
-  assert.match(traditionalChinese, /部分統計/u);
-  assert.match(simplifiedChinese, /已完成 1 \/ 3/u);
-  assert.match(traditionalChinese, /已完成 1 \/ 3/u);
+  assert.match(unavailable, /进展暂不可用/u);
 });

@@ -3,6 +3,8 @@ import "server-only";
 import { auth } from "@/app/(auth)/auth";
 import { getLazyDatabase } from "@/lib/db/runtime-client";
 import { student500PreparationSchemaAvailable } from "@/lib/db/student-500-preparation-schema-availability";
+import { createDatabaseProjectFactEvidenceVerifier } from "@/lib/project-documents/fact-capabilities";
+import { verifyLocalProjectDocumentScan } from "@/lib/project-documents/local-runtime";
 import {
   createProjectFactManagementService,
   PROJECT_STATE_FACT_SOURCE_MAX,
@@ -36,13 +38,40 @@ import { createStudent500PreparationService } from "./service";
  *   - M2 `stableProjection` through a bounded adapter for fact evidence;
  *   - M5.2 `schoolAdmissionsService.get` for a read-only Offer/CoE context.
  *
- * Project document trust stays closed: nothing here can enable it, and the
- * preparation view reports documents as unavailable.
+ * Document-derived facts retain their Project scan and grant checks.
+ * The preparation view does not accept direct file attachments.
  */
 
-const factService = createProjectFactManagementService({
-  repository: new PostgresProjectFactRepository(getLazyDatabase()),
+const factDatabase = getLazyDatabase();
+const verifyEvidence = createDatabaseProjectFactEvidenceVerifier({
+  database: factDatabase,
+  verifyAuthenticatedScan: verifyLocalProjectDocumentScan,
 });
+const factService = createProjectFactManagementService({
+  repository: new PostgresProjectFactRepository(factDatabase, verifyEvidence),
+  verifyEvidence,
+  resolveEvidenceVersion: verifyEvidence.resolveReferenceVersion,
+});
+
+async function preparationFactProjection(input: {
+  actorUserId: string;
+  projectId: string;
+  metadataOnly?: boolean;
+  maxSourceRows?: number;
+}) {
+  const projection = await factService.stableProjection(input);
+  if (!projection.available) {
+    return projection;
+  }
+  return {
+    ...projection,
+    unresolvedCandidates: projection.unresolvedCandidates.filter((fact) =>
+      fact.sourceEvidenceRef
+        ? projection.evidenceVersions.has(fact.sourceEvidenceRef)
+        : fact.originKind !== "document_extracted"
+    ),
+  };
+}
 
 const admissionsLink: Student500AdmissionLinkResolver = {
   async resolve(input) {
@@ -92,7 +121,7 @@ const preparationDependencies = {
   admissions: admissionsLink,
   applications: createPostgresStudent500Store(),
   facts: createFactContextPort({
-    projection: (args) => factService.stableProjection(args),
+    projection: preparationFactProjection,
   }),
   schoolApplications: postgresStudent500SchoolApplicationLinkResolver,
   screen: async (input) =>
@@ -155,7 +184,7 @@ const statePreparation = createStudent500PreparationService({
   store: statePreparationStore,
   facts: createFactContextPort({
     projection: (args) =>
-      factService.stableProjection({
+      preparationFactProjection({
         ...args,
         maxSourceRows: PROJECT_STATE_FACT_SOURCE_MAX,
         metadataOnly: true,

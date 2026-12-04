@@ -4,6 +4,10 @@ import {
   parseProjectEvidenceDocument,
   projectEvidenceMaxBytes,
 } from "./evidence-formats";
+import {
+  MAX_PROJECT_EVIDENCE_CANDIDATES,
+  MAX_PROJECT_EVIDENCE_EXCERPT_CHARS,
+} from "./types";
 
 export type ProjectEvidenceLocator =
   | { kind: "line"; start: number; end: number }
@@ -68,6 +72,12 @@ export type AuthenticatedScanAttestation = {
   authenticated: true;
 };
 
+export type ProjectEvidenceReferenceRequest = {
+  actorUserId: string;
+  projectId: string;
+  evidenceRef: string;
+};
+
 export interface ProjectDocumentEvidencePersistence {
   findSource(input: {
     projectId: string;
@@ -81,11 +91,9 @@ export interface ProjectDocumentEvidencePersistence {
     versionId: string;
   }): Promise<boolean>;
   findReplay(input: {
-    projectId: string;
-    versionId: string;
-    generation: number;
+    actorUserId: string;
+    source: VerifiedEvidenceSource;
     parserVersion: string;
-    sourceSha256: string;
   }): Promise<ProjectEvidenceRun | null>;
   findRunForReferenceIssue(input: {
     actorUserId: string;
@@ -94,6 +102,7 @@ export interface ProjectDocumentEvidencePersistence {
   }): Promise<ProjectEvidenceRun | null>;
   saveRun(input: {
     run: ProjectEvidenceRun;
+    source: VerifiedEvidenceSource;
     actorUserId: string;
     operationId: string;
     expectedProjectRevision: number;
@@ -104,11 +113,13 @@ export interface ProjectDocumentEvidencePersistence {
     runId: string;
     candidateOrdinal: number;
   }): Promise<string>;
-  resolveReference(input: {
+  issueReferences?(input: {
     actorUserId: string;
     projectId: string;
-    evidenceRef: string;
-  }): Promise<{
+    runId: string;
+    candidateOrdinals: readonly number[];
+  }): Promise<string[]>;
+  resolveReference(input: ProjectEvidenceReferenceRequest): Promise<{
     run: ProjectEvidenceRun;
     candidate: ProjectEvidenceCandidate;
   } | null>;
@@ -134,6 +145,7 @@ export class ProjectEvidenceError extends Error {
     | "source_unavailable"
     | "scan_unverified"
     | "integrity_mismatch"
+    | "revision_conflict"
     | "stale_source"
     | "invalid_request"
     | "recovery_needed";
@@ -145,10 +157,8 @@ export class ProjectEvidenceError extends Error {
   }
 }
 
-const PARSER_VERSION = "native_pdf_docx_text_v1";
+export const PROJECT_EVIDENCE_PARSER_VERSION = "native_pdf_docx_text_v1";
 const DEFAULT_MAX_BYTES = 2 * 1024 * 1024;
-const MAX_CANDIDATES = 500;
-const MAX_EXCERPT_CHARS = 2000;
 
 function digest(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
@@ -188,7 +198,7 @@ function mapLocator(locator: SourceLocator): ProjectEvidenceLocator {
   return { kind: "unsupported" };
 }
 
-function isAttestationForSource(
+export function isAttestationForSource(
   proof: AuthenticatedScanAttestation | null,
   source: VerifiedEvidenceSource
 ): proof is AuthenticatedScanAttestation {
@@ -203,13 +213,40 @@ function isAttestationForSource(
   );
 }
 
+export async function issueRunEvidenceReferences(
+  persistence: Pick<
+    ProjectDocumentEvidencePersistence,
+    "issueReference" | "issueReferences"
+  >,
+  input: { actorUserId: string; projectId: string; run: ProjectEvidenceRun }
+) {
+  const target = {
+    actorUserId: input.actorUserId,
+    projectId: input.projectId,
+    runId: input.run.id,
+  };
+  if (persistence.issueReferences) {
+    return persistence.issueReferences({
+      ...target,
+      candidateOrdinals: input.run.candidates.map(({ ordinal }) => ordinal),
+    });
+  }
+  const refs: string[] = [];
+  for (const { ordinal } of input.run.candidates) {
+    refs.push(
+      await persistence.issueReference({ ...target, candidateOrdinal: ordinal })
+    );
+  }
+  return refs;
+}
+
 export function createProjectDocumentEvidenceService(input: {
   persistence: ProjectDocumentEvidencePersistence;
   reader: ExactProjectDocumentReader;
   verifyAuthenticatedScan?: AuthenticatedScanVerifier;
   parserVersion?: string;
 }) {
-  const parserVersion = input.parserVersion ?? PARSER_VERSION;
+  const parserVersion = input.parserVersion ?? PROJECT_EVIDENCE_PARSER_VERSION;
   if (!/^[a-z0-9_.-]{1,64}$/u.test(parserVersion)) {
     throw new TypeError("invalid_parser_version");
   }
@@ -267,11 +304,9 @@ export function createProjectDocumentEvidenceService(input: {
         throw new ProjectEvidenceError("forbidden");
       }
       const replay = await input.persistence.findReplay({
-        projectId: source.projectId,
-        versionId: source.versionId,
-        generation: source.generation,
+        actorUserId: inputValue.actorUserId,
+        source,
         parserVersion,
-        sourceSha256: source.sha256,
       });
       if (replay) {
         return replay;
@@ -339,17 +374,27 @@ export function createProjectDocumentEvidenceService(input: {
             ? "malformed_document"
             : "processing_failed";
       }
+      const units = parsed?.units ?? [];
+      const capped =
+        units.length > MAX_PROJECT_EVIDENCE_CANDIDATES ||
+        units.some(
+          (unit) =>
+            unit.extractedText.length > MAX_PROJECT_EVIDENCE_EXCERPT_CHARS
+        );
       const status: ProjectEvidenceRunStatus = errorCode
         ? "failed"
         : parsed
-          ? parsed.truncated || parsed.status !== "complete"
+          ? parsed.truncated || parsed.status !== "complete" || capped
             ? "partial"
             : "complete"
           : "unsupported";
-      const candidates: ProjectEvidenceCandidate[] = (parsed?.units ?? [])
-        .slice(0, MAX_CANDIDATES)
+      const candidates: ProjectEvidenceCandidate[] = units
+        .slice(0, MAX_PROJECT_EVIDENCE_CANDIDATES)
         .map((unit, index) => {
-          const excerpt = unit.extractedText.slice(0, MAX_EXCERPT_CHARS);
+          const excerpt = unit.extractedText.slice(
+            0,
+            MAX_PROJECT_EVIDENCE_EXCERPT_CHARS
+          );
           return {
             ordinal: index + 1,
             locator: mapLocator(unit.locator),
@@ -360,6 +405,7 @@ export function createProjectDocumentEvidenceService(input: {
           };
         });
       return input.persistence.saveRun({
+        source,
         actorUserId: inputValue.actorUserId,
         operationId: inputValue.operationId,
         expectedProjectRevision: inputValue.expectedProjectRevision,
@@ -391,16 +437,10 @@ export function createProjectDocumentEvidenceService(input: {
       ) {
         throw new ProjectEvidenceError("forbidden");
       }
-      return Promise.all(
-        run.candidates.map((candidate) =>
-          input.persistence.issueReference({
-            actorUserId: inputValue.actorUserId,
-            projectId: inputValue.projectId,
-            runId: run.id,
-            candidateOrdinal: candidate.ordinal,
-          })
-        )
-      );
+      return issueRunEvidenceReferences(input.persistence, {
+        ...inputValue,
+        run,
+      });
     },
 
     resolveEvidenceRef(inputValue: {

@@ -1,10 +1,19 @@
 import { redirect } from "next/navigation";
+import { Suspense } from "react";
 import { auth } from "@/app/(auth)/auth";
 import { SiteHeader } from "@/components/site-header";
 import { SubmissionHandoffAdmin } from "@/components/submission-handoff-admin";
 import { guestRegex } from "@/lib/constants";
 
-export default async function CommercialHandoffsPage() {
+export default function CommercialHandoffsPage() {
+  return (
+    <Suspense fallback={<div className="min-h-dvh bg-slate-50" />}>
+      <CommercialHandoffsPageContent />
+    </Suspense>
+  );
+}
+
+async function CommercialHandoffsPageContent() {
   const session = await auth();
   if (!session?.user || guestRegex.test(session.user.email ?? "")) {
     redirect("/login");

@@ -23,6 +23,7 @@ import type {
   EducationFieldValue,
 } from "@/lib/education-intelligence/contracts";
 import { MATTER_DOCUMENT_MIME_TYPES } from "@/lib/matter-documents/formats";
+import { PROJECT_GOALS } from "@/lib/projects/project-goal";
 import { PROJECT_CONVERSATION_STAGE_KEYS } from "@/lib/projects/stage-keys";
 
 export const user = pgTable(
@@ -653,6 +654,7 @@ export const studyJourneyProject = pgTable(
      * breaks); this table check is defence in depth, never the only gate.
      */
     displayName: varchar("displayName", { length: 100 }),
+    goal: varchar("goal", { length: 24, enum: PROJECT_GOALS }),
     status: varchar("status", { enum: ["active", "closed"] })
       .notNull()
       .default("active"),
@@ -677,6 +679,12 @@ export const studyJourneyProject = pgTable(
     statusAllowed: check(
       "StudyJourneyProject_status_check",
       sql`${table.status} in ('active', 'closed')`
+    ),
+    goalAllowed: check(
+      "StudyJourneyProject_goal_check",
+      sql`
+        ${table.goal} in ('school', 'student_500', 'school_and_student_500', 'undecided')
+      `
     ),
     displayNameFormat: check(
       "StudyJourneyProject_display_name_check",
@@ -880,6 +888,7 @@ export const PROJECT_OPERATION_TYPES = [
   "service_payment_evidence_verify",
   "service_payment_resolution_record",
   "project_rename",
+  "project_goal_set",
 ] as const;
 
 export const PROJECT_OPERATION_RESULT_KINDS = [
@@ -956,6 +965,7 @@ export const PROJECT_EVENT_TYPES = [
   "service_payment_evidence_rejected",
   "service_payment_resolution_recorded",
   "project_renamed",
+  "project_goal_changed",
 ] as const;
 
 export const PROJECT_EVENT_SUBJECT_KINDS = [
@@ -1035,7 +1045,7 @@ export const projectOperation = pgTable(
     operationTypeAllowed: check(
       "ProjectOperation_type_check",
       sql`${table.operationType} in ('project_create', 'project_close', 'membership_invite', 'membership_accept', 'membership_revoke', 'project_chat_create', 'project_document_upload_intent', 'project_document_import_intent', 'project_document_storage_finalize', 'project_document_storage_fail', 'project_document_scan_finalize', 'project_document_grant_create', 'project_document_grant_revoke', 'project_document_withdraw', 'project_requirement_state_change', 'project_evidence_extract', 'project_fact_mutation', 'project_staff_assignment_propose', 'project_staff_assignment_owner_approve', 'project_staff_assignment_owner_decline', 'project_staff_assignment_lawyer_accept', 'project_staff_assignment_lawyer_decline', 'project_staff_assignment_owner_revoke', 'project_staff_assignment_lawyer_resign', 'project_staff_assignment_admin_withdraw', 'project_staff_assignment_admin_revoke', 'project_thread_participation_consent_create', 'project_thread_participation_consent_withdraw', 'project_human_message_send', 'service_engagement_create', 'service_engagement_agreement_draft', 'service_engagement_agreement_issue', 'service_engagement_agreement_accept', 'service_engagement_signature_submit', 'service_engagement_signature_verify', 'service_engagement_activate', 'service_engagement_suspend', 'service_engagement_resume', 'service_engagement_terminate', 'project_resource_disclosure_grant_create', 'project_resource_disclosure_grant_revoke',
-      'service_payment_condition_record', 'service_payment_evidence_submit', 'service_payment_evidence_verify', 'service_payment_resolution_record', 'project_rename', 'service_engagement_target_release', 'project_service_intent_set', 'school_commercial_route_set', 'school_commercial_assignment_propose', 'school_commercial_assignment_accept', 'school_commercial_assignment_revoke')`
+      'service_payment_condition_record', 'service_payment_evidence_submit', 'service_payment_evidence_verify', 'service_payment_resolution_record', 'project_rename', 'project_goal_set', 'service_engagement_target_release', 'project_service_intent_set', 'school_commercial_route_set', 'school_commercial_assignment_propose', 'school_commercial_assignment_accept', 'school_commercial_assignment_revoke')`
     ),
     resultKindAllowed: check(
       "ProjectOperation_result_kind_check",
@@ -1048,7 +1058,7 @@ export const projectOperation = pgTable(
     ),
     actorTypeValid: check(
       "ProjectOperation_actor_type_check",
-      sql`(${table.operationType} in ('project_create', 'project_close', 'membership_invite', 'membership_accept', 'membership_revoke', 'project_chat_create', 'project_document_upload_intent', 'project_document_import_intent', 'project_document_grant_create', 'project_document_grant_revoke', 'project_document_withdraw', 'project_requirement_state_change', 'project_evidence_extract', 'project_fact_mutation', 'project_staff_assignment_propose', 'project_staff_assignment_owner_approve', 'project_staff_assignment_owner_decline', 'project_staff_assignment_lawyer_accept', 'project_staff_assignment_lawyer_decline', 'project_staff_assignment_owner_revoke', 'project_staff_assignment_lawyer_resign', 'project_staff_assignment_admin_withdraw', 'project_staff_assignment_admin_revoke', 'project_thread_participation_consent_create', 'project_thread_participation_consent_withdraw', 'project_human_message_send', 'service_engagement_create', 'service_engagement_agreement_draft', 'service_engagement_agreement_issue', 'service_engagement_agreement_accept', 'service_engagement_signature_submit', 'service_engagement_signature_verify', 'service_engagement_activate', 'service_engagement_suspend', 'service_engagement_resume', 'service_engagement_terminate', 'project_resource_disclosure_grant_create', 'project_resource_disclosure_grant_revoke', 'service_payment_condition_record', 'service_payment_evidence_submit', 'service_payment_evidence_verify', 'service_payment_resolution_record', 'project_rename', 'service_engagement_target_release', 'project_service_intent_set') and ${table.actorKind} = 'user') or (${table.operationType} in ('project_document_storage_finalize', 'project_document_storage_fail') and ${table.actorKind} = 'service' and ${table.servicePrincipalCode} = 'project_document_storage_worker' and ${table.operationId} ~ '^[0-9a-f]{64}$') or (${table.operationType} = 'project_document_scan_finalize' and ${table.actorKind} = 'service' and ${table.servicePrincipalCode} = 'project_document_scan_worker' and ${table.operationId} ~ '^[0-9a-f]{64}$')`
+      sql`(${table.operationType} in ('project_create', 'project_close', 'membership_invite', 'membership_accept', 'membership_revoke', 'project_chat_create', 'project_document_upload_intent', 'project_document_import_intent', 'project_document_grant_create', 'project_document_grant_revoke', 'project_document_withdraw', 'project_requirement_state_change', 'project_evidence_extract', 'project_fact_mutation', 'project_staff_assignment_propose', 'project_staff_assignment_owner_approve', 'project_staff_assignment_owner_decline', 'project_staff_assignment_lawyer_accept', 'project_staff_assignment_lawyer_decline', 'project_staff_assignment_owner_revoke', 'project_staff_assignment_lawyer_resign', 'project_staff_assignment_admin_withdraw', 'project_staff_assignment_admin_revoke', 'project_thread_participation_consent_create', 'project_thread_participation_consent_withdraw', 'project_human_message_send', 'service_engagement_create', 'service_engagement_agreement_draft', 'service_engagement_agreement_issue', 'service_engagement_agreement_accept', 'service_engagement_signature_submit', 'service_engagement_signature_verify', 'service_engagement_activate', 'service_engagement_suspend', 'service_engagement_resume', 'service_engagement_terminate', 'project_resource_disclosure_grant_create', 'project_resource_disclosure_grant_revoke', 'service_payment_condition_record', 'service_payment_evidence_submit', 'service_payment_evidence_verify', 'service_payment_resolution_record', 'project_rename', 'project_goal_set', 'service_engagement_target_release', 'project_service_intent_set', 'school_commercial_route_set', 'school_commercial_assignment_propose', 'school_commercial_assignment_accept', 'school_commercial_assignment_revoke') and ${table.actorKind} = 'user') or (${table.operationType} in ('project_document_storage_finalize', 'project_document_storage_fail') and ${table.actorKind} = 'service' and ${table.servicePrincipalCode} = 'project_document_storage_worker' and ${table.operationId} ~ '^[0-9a-f]{64}$') or (${table.operationType} = 'project_document_scan_finalize' and ${table.actorKind} = 'service' and ${table.servicePrincipalCode} = 'project_document_scan_worker' and ${table.operationId} ~ '^[0-9a-f]{64}$')`
     ),
   })
 );
@@ -1097,7 +1107,7 @@ export const projectEvent = pgTable(
     eventTypeAllowed: check(
       "ProjectEvent_type_check",
       sql`${table.eventType} in ('project_created', 'membership_state_changed', 'project_chat_created', 'project_closed', 'project_document_intent_created', 'project_document_storage_changed', 'project_document_security_changed', 'project_document_grant_changed', 'project_document_withdrawn', 'project_requirement_state_changed', 'project_evidence_extraction_completed', 'project_fact_changed', 'project_staff_assignment_proposed', 'project_staff_assignment_owner_approved', 'project_staff_assignment_owner_declined', 'project_staff_assignment_lawyer_accepted', 'project_staff_assignment_lawyer_declined', 'project_staff_assignment_owner_revoked', 'project_staff_assignment_lawyer_resigned', 'project_staff_assignment_admin_withdrawn', 'project_staff_assignment_admin_revoked', 'project_thread_participation_consent_created', 'project_thread_participation_consent_withdrawn', 'service_engagement_created', 'service_engagement_agreement_version_drafted', 'service_engagement_agreement_version_issued', 'service_engagement_agreement_accepted', 'service_engagement_signature_evidence_recorded', 'service_engagement_signature_evidence_verified', 'service_engagement_signature_evidence_rejected', 'service_engagement_activated', 'service_engagement_suspended', 'service_engagement_resumed', 'service_engagement_terminated', 'project_resource_disclosure_granted', 'project_resource_disclosure_revoked',
-      'service_payment_condition_recorded', 'service_payment_evidence_recorded', 'service_payment_evidence_verified', 'service_payment_evidence_rejected', 'service_payment_resolution_recorded', 'project_renamed', 'service_engagement_target_released', 'project_service_intent_changed', 'school_commercial_route_changed', 'school_commercial_assignment_changed')`
+      'service_payment_condition_recorded', 'service_payment_evidence_recorded', 'service_payment_evidence_verified', 'service_payment_evidence_rejected', 'service_payment_resolution_recorded', 'project_renamed', 'project_goal_changed', 'service_engagement_target_released', 'project_service_intent_changed', 'school_commercial_route_changed', 'school_commercial_assignment_changed')`
     ),
     subjectConsistent: check(
       "ProjectEvent_subject_check",
@@ -1106,6 +1116,10 @@ export const projectEvent = pgTable(
     actorShapeValid: check(
       "ProjectEvent_actor_shape_check",
       sql`(${table.actorKind} = 'user' and ${table.actorUserId} is not null and ${table.servicePrincipalCode} is null) or (${table.actorKind} = 'service' and ${table.actorUserId} is null and ${table.servicePrincipalCode} in ('project_document_storage_worker', 'project_document_scan_worker'))`
+    ),
+    projectGoalSubjectValid: check(
+      "ProjectEvent_project_goal_subject_check",
+      sql`${table.eventType} <> 'project_goal_changed' or (${table.actorKind} = 'user' and ${table.subjectKind} is not distinct from 'project' and ${table.subjectId} is not distinct from ${table.projectId})`
     ),
     documentEventSubjectValid: check(
       "ProjectEvent_document_subject_check",
@@ -1710,6 +1724,29 @@ export type ProjectDocumentVersion = InferSelectModel<
   typeof projectDocumentVersion
 >;
 
+export const projectDocumentDisplayName = pgTable(
+  "ProjectDocumentDisplayName",
+  {
+    versionId: uuid("versionId").primaryKey(),
+    projectId: uuid("projectId").notNull(),
+    displayName: varchar("displayName", { length: 255 }).notNull(),
+  },
+  (table) => ({
+    version: foreignKey({
+      columns: [table.projectId, table.versionId],
+      foreignColumns: [
+        projectDocumentVersion.projectId,
+        projectDocumentVersion.versionId,
+      ],
+      name: "ProjectDocumentDisplayName_projectId_versionId_fkey",
+    }).onDelete("restrict"),
+    nameBound: check(
+      "ProjectDocumentDisplayName_displayName_check",
+      sql`char_length(${table.displayName}) between 1 and 255`
+    ),
+  })
+);
+
 export const projectDocumentGrant = pgTable(
   "ProjectDocumentGrant",
   {
@@ -1891,6 +1928,71 @@ export const projectDocumentProcessingRun = pgTable(
 export type ProjectDocumentProcessingRun = InferSelectModel<
   typeof projectDocumentProcessingRun
 >;
+
+export const projectDocumentInterpretation = pgTable(
+  "ProjectDocumentInterpretation",
+  {
+    versionId: uuid("versionId").notNull(),
+    projectId: uuid("projectId").notNull(),
+    runId: uuid("runId").notNull(),
+    actorUserId: uuid("actorUserId").notNull(),
+    requestedAt: timestamp("requestedAt", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    attemptId: uuid("attemptId").notNull(),
+    status: varchar("status", {
+      length: 16,
+      enum: ["pending", "ready", "failed"],
+    }).notNull(),
+    proposal: jsonb("proposal"),
+    review: jsonb("review").notNull().default(sql`'[]'::jsonb`),
+    reviewRevision: integer("reviewRevision").notNull().default(0),
+  },
+  (table) => ({
+    key: primaryKey({
+      name: "ProjectDocumentInterpretation_pkey",
+      columns: [table.versionId, table.runId, table.actorUserId],
+    }),
+    version: foreignKey({
+      columns: [table.projectId, table.versionId],
+      foreignColumns: [
+        projectDocumentVersion.projectId,
+        projectDocumentVersion.versionId,
+      ],
+      name: "ProjectDocumentInterpretation_projectId_versionId_fkey",
+    }).onDelete("restrict"),
+    run: foreignKey({
+      columns: [table.runId],
+      foreignColumns: [projectDocumentProcessingRun.id],
+      name: "ProjectDocumentInterpretation_runId_fkey",
+    }).onDelete("restrict"),
+    actor: foreignKey({
+      columns: [table.actorUserId],
+      foreignColumns: [user.id],
+      name: "ProjectDocumentInterpretation_actorUserId_fkey",
+    }).onDelete("restrict"),
+    statusValid: check(
+      "ProjectDocumentInterpretation_status_check",
+      sql`${table.status} in ('pending','ready','failed')`
+    ),
+    readyHasProposal: check(
+      "ProjectDocumentInterpretation_check",
+      sql`(${table.status} = 'ready') = (${table.proposal} is not null)`
+    ),
+    proposalBound: check(
+      "ProjectDocumentInterpretation_proposal_check",
+      sql`${table.proposal} is null or (jsonb_typeof(${table.proposal}) = 'object' and octet_length(${table.proposal}::text) <= 65536)`
+    ),
+    reviewBound: check(
+      "ProjectDocumentInterpretation_review_check",
+      sql`jsonb_typeof(${table.review}) = 'array' and octet_length(${table.review}::text) <= 20000`
+    ),
+    reviewRevisionValid: check(
+      "ProjectDocumentInterpretation_reviewRevision_check",
+      sql`${table.reviewRevision} >= 0`
+    ),
+  })
+);
 
 export const PROJECT_DOCUMENT_INTENT_KINDS = [
   "direct_upload",

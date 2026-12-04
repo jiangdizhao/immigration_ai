@@ -224,3 +224,37 @@ test("create and document-backed outcome send the selected identifiers", async (
   assert.equal(calls[2]?.provenance, "customer_reported");
   assert.equal("evidenceReferenceId" in (calls[2] ?? {}), false);
 });
+
+test("a delayed admissions read cannot replace a newer selected target", async () => {
+  const otherId = "11111111-1111-4111-8111-111111111112";
+  const pending = new Map<string, (response: Response) => void>();
+  const controller = createSchoolAdmissionsController({
+    fetchImpl: (input) =>
+      new Promise<Response>((resolve) => pending.set(String(input), resolve)),
+  });
+  const first = controller.open(PROJECT_ID, CASE_ID);
+  const second = controller.open(PROJECT_ID, otherId);
+  assert.equal(controller.getSnapshot().detail, null);
+  pending.get(`/api/projects/${PROJECT_ID}/school-admissions/${otherId}`)?.(
+    Response.json({ case: casePayload({ caseId: otherId }) })
+  );
+  await second;
+  pending.get(`/api/projects/${PROJECT_ID}/school-admissions/${CASE_ID}`)?.(
+    Response.json({ case: casePayload() })
+  );
+  await first;
+  assert.equal(controller.getSnapshot().detail?.caseId, otherId);
+});
+
+test("an admissions response for another Project or target is rejected", async () => {
+  const controller = createSchoolAdmissionsController({
+    fetchImpl: async () =>
+      Response.json({
+        case: casePayload({
+          projectId: "22222222-2222-4222-8222-222222222299",
+        }),
+      }),
+  });
+  assert.equal(await controller.open(PROJECT_ID, CASE_ID), "request_failed");
+  assert.equal(controller.getSnapshot().detail, null);
+});

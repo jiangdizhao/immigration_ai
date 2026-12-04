@@ -8,11 +8,23 @@ import {
   Plus,
   RefreshCw,
 } from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  type Dispatch,
+  type SetStateAction,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { ReviewedProjectInformation } from "@/components/reviewed-project-information";
 import { Student500DeepPreparationSection } from "@/components/student-500-deep-preparation-section";
 import { Student500PreparationSection } from "@/components/student-500-preparation-section";
 import { SubmissionAuthorizationSection } from "@/components/submission-authorization-section";
 import { SubmissionPackageSection } from "@/components/submission-package-section";
+import type { ReviewedDocumentField } from "@/lib/project-documents/interpretation";
+import { parseDocumentDate } from "@/lib/project-facts/extraction";
+import { projectApplicationPanelKey } from "@/lib/workspace/application-panel-key";
+import type { BusinessSave } from "@/lib/workspace/project-guidance";
 import {
   createStudent500Controller,
   draftFromStudent500Context,
@@ -26,6 +38,135 @@ import {
   type Student500RequirementView,
 } from "@/lib/workspace/student-500";
 import type { WorkspaceCopy } from "@/lib/workspace-copy";
+
+function ageBandOnDate(birthDate: string, asOfDate: string | null) {
+  const birth = parseDocumentDate(birthDate);
+  const date = asOfDate && parseDocumentDate(asOfDate);
+  if (!birth || !date || birth > date) {
+    return null;
+  }
+  const age =
+    Number(date.slice(0, 4)) -
+    Number(birth.slice(0, 4)) -
+    (date.slice(5) < birth.slice(5) ? 1 : 0);
+  return age < 18 ? ("under_18" as const) : ("adult" as const);
+}
+
+type CustomerStatement = { id: string; text: string };
+
+function reviewedStudent500Field(
+  field: ReviewedDocumentField,
+  draft: Student500Draft,
+  zh: boolean
+) {
+  if (field.key === "birth_date") {
+    const age = ageBandOnDate(field.value, draft.asOfDate);
+    return (
+      age && {
+        destination: "applicantAgeBand" as const,
+        label: zh ? "申请人年龄范围" : "Applicant age band",
+        proposed:
+          age === "adult"
+            ? zh
+              ? "18 岁及以上"
+              : "18 or older"
+            : zh
+              ? "未满 18 岁"
+              : "Under 18",
+        value: age,
+      }
+    );
+  }
+  if (field.key === "english_test" || field.key === "english_overall") {
+    return {
+      destination: "englishEvidence" as const,
+      label: zh ? "英语材料" : "English evidence",
+      proposed: zh ? "自报持有" : "Reported held",
+      value: "reported_held" as const,
+    };
+  }
+  if (field.key === "available_funds") {
+    return {
+      destination: "financialEvidence" as const,
+      label: zh ? "财务材料" : "Financial evidence",
+      proposed: zh ? "自报持有" : "Reported held",
+      value: "reported_held" as const,
+    };
+  }
+  return null;
+}
+
+function Student500ReviewedInformation({
+  projectId,
+  locale,
+  draft,
+  onChange,
+  statements,
+}: {
+  projectId: string;
+  locale: string;
+  draft: Student500Draft;
+  onChange: Dispatch<SetStateAction<Student500Draft>>;
+  statements?: readonly CustomerStatement[];
+}) {
+  const zh = locale.startsWith("zh");
+  const statusLabel = (value: string) =>
+    ({
+      adult: zh ? "18 岁及以上" : "18 or older",
+      under_18: zh ? "未满 18 岁" : "Under 18",
+      reported_held: zh ? "自报持有" : "Reported held",
+      reported_not_held: zh ? "自报尚未持有" : "Reported not held",
+    })[value] ?? value;
+  return (
+    <ReviewedProjectInformation
+      apply={(fields) =>
+        onChange((current) => {
+          const updated = { ...current };
+          for (const field of fields) {
+            const match = reviewedStudent500Field(field, updated, zh);
+            if (match && updated[match.destination] === "unknown") {
+              Object.assign(updated, { [match.destination]: match.value });
+            }
+          }
+          return updated;
+        })
+      }
+      fieldKeys={[
+        "applicant_name",
+        "birth_date",
+        "education_institution",
+        "qualification",
+        "academic_average",
+        "english_overall",
+        "english_test",
+        "english_listening",
+        "english_reading",
+        "english_writing",
+        "english_speaking",
+        "available_funds",
+        "sponsor_relationship",
+        "funds_source",
+        "tuition_budget",
+        "residence",
+      ]}
+      locale={locale}
+      mapping={(field) => {
+        const match = reviewedStudent500Field(field, draft, zh);
+        return match
+          ? {
+              ...match,
+              existing:
+                draft[match.destination] === "unknown"
+                  ? null
+                  : statusLabel(draft[match.destination]),
+            }
+          : null;
+      }}
+      projectId={projectId}
+      statements={statements}
+    />
+  );
+}
 
 /**
  * Phase 13 M6.1 Student 500 application preparation panel.
@@ -110,17 +251,38 @@ export function Student500Panel({
   copy,
   projectId,
   enabled = false,
+  initialTargetId = null,
+  onChanged,
+  onDirtyChange,
+  onSelectedTargetChange,
+  onSaved,
+  customerStatements,
+  locale = "en",
 }: {
   copy: PanelCopy;
   projectId: string;
   enabled?: boolean;
+  initialTargetId?: string | null;
+  onChanged?: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
+  onSelectedTargetChange?: (id: string | null) => boolean | undefined;
+  onSaved?: (save: BusinessSave) => void;
+  customerStatements?: readonly CustomerStatement[];
+  locale?: string;
 }) {
-  const key = `${projectId}:${enabled ? "on" : "off"}`;
+  const key = `${projectId}:${enabled ? "on" : "off"}:${initialTargetId ?? "new"}`;
   return (
     <Student500PanelInstance
       copy={copy}
+      customerStatements={customerStatements}
       enabled={enabled}
+      initialTargetId={initialTargetId}
       key={key}
+      locale={locale}
+      onChanged={onChanged}
+      onDirtyChange={onDirtyChange}
+      onSaved={onSaved}
+      onSelectedTargetChange={onSelectedTargetChange}
       projectId={projectId}
     />
   );
@@ -191,7 +353,7 @@ export function SchoolApplicationLinkField({
               key={link.schoolApplicationId}
               value={link.schoolApplicationId}
             >
-              {`${link.institutionName} · ${link.courseTitle} (${link.status})`}
+              {`${link.institutionName} · ${link.courseTitle}`}
             </option>
           ))}
           {staleSelection ? (
@@ -551,11 +713,31 @@ function RequirementRow({
 function ScreeningView({
   copy,
   detail,
+  locale,
 }: {
   copy: PanelCopy;
   detail: Student500ApplicationDetail;
+  locale: string;
 }) {
   const screening = detail.screening;
+  const zh = locale.startsWith("zh");
+  const unavailableLabel = zh ? "暂无详细说明" : "Details unavailable";
+  const inputOrder = [
+    "study_evidence_route",
+    "linked_school_application",
+    "application_place",
+    "applicant_age_band",
+    "as_of_date",
+    "current_visa_subclass",
+    "immigration_history",
+    "financial_evidence",
+    "english_evidence",
+    "oshc_evidence",
+    "dependants",
+  ];
+  const missingInput = [...screening.missingFactCodes].sort(
+    (left, right) => inputOrder.indexOf(left) - inputOrder.indexOf(right)
+  );
   return (
     <section className="space-y-2" data-testid="student500-screening">
       <div className="flex flex-wrap items-center gap-1 text-[11px] text-slate-700">
@@ -580,30 +762,16 @@ function ScreeningView({
         </span>
       </div>
 
-      <p
-        className="rounded-lg border border-blue-200 bg-blue-50 px-2 py-1.5 text-sm font-medium text-blue-950"
-        data-testid="student500-next-action"
-      >
-        {copy.nextActionHeading}:{" "}
-        {lookup(copy.nextAction, screening.nextAction, screening.nextAction)}
-      </p>
-
-      <section
-        aria-label={copy.legalSourceHeading}
-        className="space-y-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[11px] text-slate-700"
+      <details
+        className="space-y-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700"
         data-testid="student500-legal-source-status"
       >
-        <h5 className="text-sm font-semibold text-slate-800">
+        <summary className="cursor-pointer font-semibold">
           {copy.legalSourceHeading}
-        </h5>
-        <p data-testid="student500-legal-source-revision">
-          {copy.legalSourceRevisionLabel}: {screening.legalSourceRevision}
-        </p>
-        <p data-testid="student500-legal-source-versions">
-          {copy.legalSourceVersionsLabel}:{" "}
-          {screening.legalSourceVersions.length === 0
-            ? copy.sourcePendingNotice
-            : screening.legalSourceVersions.join(", ")}
+        </summary>
+        <p data-testid="student500-next-action">
+          {copy.nextActionHeading}:{" "}
+          {lookup(copy.nextAction, screening.nextAction, unavailableLabel)}
         </p>
         <p data-testid="student500-legal-source-as-of">
           {copy.legalSourceAsOfLabel}: {screening.asOfDate ?? "—"}
@@ -621,7 +789,11 @@ function ScreeningView({
             {copy.checklistHeading}
           </h6>
           <p>{copy.checklistNote}</p>
-          <p>{screening.officialChecklist.missingToolInputs.join(", ")}</p>
+          <p>
+            {screening.officialChecklist.missingToolInputs
+              .map((input) => copy.missing[input] ?? unavailableLabel)
+              .join(" · ")}
+          </p>
           <a
             className="text-[11px] font-semibold text-blue-800 underline"
             href={screening.officialChecklist.toolUrl}
@@ -631,7 +803,7 @@ function ScreeningView({
             {copy.checklistOpen}
           </a>
         </div>
-      </section>
+      </details>
 
       <section
         aria-label={copy.missingHeading}
@@ -646,9 +818,9 @@ function ScreeningView({
               {copy.preparationState.screening_complete_pending_review}
             </li>
           ) : (
-            screening.missingFactCodes.map((code) => (
+            missingInput.map((code) => (
               <li className="rounded bg-slate-100 px-1.5 py-0.5" key={code}>
-                {lookup(copy.missing, code, code)}
+                {copy.missing[code] ?? unavailableLabel}
               </li>
             ))
           )}
@@ -688,10 +860,10 @@ function ScreeningView({
         )}
       </section>
 
-      <section aria-label={copy.requirementsHeading}>
-        <h5 className="text-sm font-semibold text-slate-800">
+      <details>
+        <summary className="cursor-pointer text-sm font-semibold text-slate-800">
           {copy.requirementsHeading}
-        </h5>
+        </summary>
         <ul className="mt-1 space-y-1" data-testid="student500-requirements">
           {screening.requirements.map((requirement) => (
             <RequirementRow
@@ -701,7 +873,7 @@ function ScreeningView({
             />
           ))}
         </ul>
-      </section>
+      </details>
 
       <section aria-label={copy.disclosuresHeading}>
         <h5 className="text-sm font-semibold text-slate-800">
@@ -719,12 +891,26 @@ function ScreeningView({
 
 function Student500PanelInstance({
   copy,
+  customerStatements,
   projectId,
   enabled,
+  initialTargetId,
+  onChanged,
+  onDirtyChange,
+  onSelectedTargetChange,
+  onSaved,
+  locale,
 }: {
   copy: PanelCopy;
+  customerStatements?: readonly CustomerStatement[];
   projectId: string;
   enabled: boolean;
+  initialTargetId: string | null;
+  onChanged?: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
+  onSelectedTargetChange?: (id: string | null) => boolean | undefined;
+  onSaved?: (save: BusinessSave) => void;
+  locale: string;
 }) {
   const [controller] = useState(() => createStudent500Controller());
   const snapshot = useSyncExternalStore(
@@ -737,6 +923,11 @@ function Student500PanelInstance({
     EMPTY_STUDENT_500_DRAFT
   );
   const [editing, setEditing] = useState(false);
+  const editForm = useRef<HTMLDivElement>(null);
+  const [editFocus, setEditFocus] = useState<"circumstances" | "financial">(
+    "circumstances"
+  );
+  const [preparationDirty, setPreparationDirty] = useState(false);
   const [editDraft, setEditDraft] = useState<Student500Draft>(
     EMPTY_STUDENT_500_DRAFT
   );
@@ -751,12 +942,51 @@ function Student500PanelInstance({
   const loadingLinks = useRef(false);
 
   useEffect(() => {
+    if (editing && editForm.current) {
+      const target =
+        editFocus === "financial"
+          ? (editForm.current.querySelector<HTMLElement>(
+              '[data-testid="student500-edit-financial"]'
+            ) ?? editForm.current)
+          : editForm.current;
+      target.scrollIntoView({ block: "center" });
+      target.focus({ preventScroll: true });
+    }
+  }, [editing, editFocus]);
+
+  useEffect(() => {
     if (!enabled || loadedProject.current === projectId) {
       return;
     }
     loadedProject.current = projectId;
-    controller.load(projectId).catch(() => undefined);
-  }, [controller, enabled, projectId]);
+    controller
+      .load(projectId)
+      .then((error) => {
+        if (error === null && initialTargetId) {
+          return controller.open(projectId, initialTargetId);
+        }
+        return null;
+      })
+      .catch(() => undefined);
+  }, [controller, enabled, initialTargetId, projectId]);
+
+  useEffect(() => {
+    onDirtyChange?.(
+      creating || editing || preparationDirty || snapshot.pendingAction !== null
+    );
+    return () => onDirtyChange?.(false);
+  }, [
+    onDirtyChange,
+    creating,
+    editing,
+    preparationDirty,
+    snapshot.pendingAction,
+  ]);
+
+  const [savedCircumstances, setSavedCircumstances] = useState<{
+    applicationId: string;
+    revision: number;
+  } | null>(null);
 
   function loadLinks() {
     if (loadingLinks.current) {
@@ -811,12 +1041,28 @@ function Student500PanelInstance({
   const archived = detail?.status === "archived";
 
   function openApplication(applicationId: string) {
+    if (onSelectedTargetChange?.(applicationId) === false) {
+      return;
+    }
     controller.open(projectId, applicationId).catch(() => undefined);
   }
 
   async function submitCreate() {
     const error = await controller.create(projectId, createDraft);
     if (error === null) {
+      const saved = controller.getSnapshot().detail;
+      onSelectedTargetChange?.(saved?.applicationId ?? null);
+      if (saved) {
+        if (onSaved) {
+          onSaved({
+            kind: "student500_application",
+            targetId: saved.applicationId,
+            operation: "details",
+          });
+        } else {
+          onChanged?.();
+        }
+      }
       setCreating(false);
       setCreateDraft(EMPTY_STUDENT_500_DRAFT);
     }
@@ -828,13 +1074,35 @@ function Student500PanelInstance({
     }
     const error = await controller.update(projectId, detail, editDraft);
     if (error === null) {
+      const saved = controller.getSnapshot().detail;
+      if (saved?.applicationId === detail.applicationId) {
+        setSavedCircumstances({
+          applicationId: saved.applicationId,
+          revision: saved.revision,
+        });
+        if (onSaved) {
+          onSaved({
+            kind: "student500_application",
+            targetId: saved.applicationId,
+            operation: "details",
+          });
+        } else {
+          onChanged?.();
+        }
+      }
       setEditing(false);
     }
   }
 
-  function beginEdit(current: Student500ApplicationSummary) {
-    const draft = draftFromStudent500Context(current.context);
+  function beginEdit(
+    current: Student500ApplicationSummary,
+    focus: "circumstances" | "financial" = "circumstances"
+  ) {
+    const draft = editing
+      ? editDraft
+      : draftFromStudent500Context(current.context);
     setEditDraft(draft);
+    setEditFocus(focus);
     setEditing(true);
     /**
      * Correction 2: restoring a saved link must not present it as "unavailable" just
@@ -881,7 +1149,12 @@ function Student500PanelInstance({
           className="flex items-center gap-1 rounded-lg bg-[#001736] px-2.5 py-1.5 text-sm font-semibold text-white disabled:opacity-50"
           data-testid="student500-create-open"
           disabled={busy}
-          onClick={() => setCreating((current) => !current)}
+          onClick={() => {
+            onSelectedTargetChange?.(
+              creating ? (detail?.applicationId ?? null) : null
+            );
+            setCreating((current) => !current);
+          }}
           type="button"
         >
           <Plus aria-hidden="true" className="size-3.5" />
@@ -918,6 +1191,13 @@ function Student500PanelInstance({
             onChange={(next) => applyDraft(next, setCreateDraft)}
             onLoadLinks={loadLinks}
           />
+          <Student500ReviewedInformation
+            draft={createDraft}
+            locale={locale}
+            onChange={setCreateDraft}
+            projectId={projectId}
+            statements={customerStatements}
+          />
           <div className="flex gap-2">
             <button
               className="rounded-lg bg-[#001736] px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-50"
@@ -930,7 +1210,10 @@ function Student500PanelInstance({
             </button>
             <button
               className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold text-slate-700"
-              onClick={() => setCreating(false)}
+              onClick={() => {
+                onSelectedTargetChange?.(detail?.applicationId ?? null);
+                setCreating(false);
+              }}
               type="button"
             >
               {copy.cancel}
@@ -939,10 +1222,26 @@ function Student500PanelInstance({
         </div>
       ) : null}
 
+      {!editing &&
+      savedCircumstances &&
+      savedCircumstances.applicationId === detail?.applicationId &&
+      savedCircumstances.revision === detail.revision ? (
+        <output
+          className="rounded bg-blue-50 p-2 text-sm text-blue-900"
+          data-testid="student500-circumstances-saved"
+        >
+          {locale.startsWith("zh")
+            ? "签证情况已保存。请查看更新后的准备状态。"
+            : "Visa circumstances saved. Check the updated preparation status."}
+        </output>
+      ) : null}
+
       {editing && detail ? (
         <div
           className="space-y-2 rounded-lg border border-blue-200 bg-white p-3"
           data-testid="student500-edit-form"
+          ref={editForm}
+          tabIndex={-1}
         >
           <h4 className="text-sm font-semibold text-slate-900">{copy.edit}</h4>
           <Student500DraftForm
@@ -953,6 +1252,13 @@ function Student500PanelInstance({
             links={links}
             onChange={(next) => applyDraft(next, setEditDraft)}
             onLoadLinks={loadLinks}
+          />
+          <Student500ReviewedInformation
+            draft={editDraft}
+            locale={locale}
+            onChange={setEditDraft}
+            projectId={projectId}
+            statements={customerStatements}
           />
           <div className="flex gap-2">
             <button
@@ -999,13 +1305,17 @@ function Student500PanelInstance({
                     : "w-full rounded-lg border border-slate-200 bg-white p-2 text-left hover:border-blue-300"
                 }
                 data-testid={`student500-application-${application.applicationId}`}
+                disabled={
+                  busy ||
+                  snapshot.loading ||
+                  editing ||
+                  creating ||
+                  preparationDirty
+                }
                 onClick={() => openApplication(application.applicationId)}
                 type="button"
               >
                 <span className="flex flex-wrap items-center gap-2 text-sm text-slate-700">
-                  <span className="rounded bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-800">
-                    {copy.revisionLabel(application.revision)}
-                  </span>
                   <span className="rounded bg-slate-100 px-1.5 py-0.5">
                     {lookup(
                       copy.entryRoute,
@@ -1044,7 +1354,17 @@ function Student500PanelInstance({
       {detail && detail.applicationId === snapshot.selectedApplicationId ? (
         <Student500PreparationSection
           applicationId={detail.applicationId}
+          applicationRevision={detail.revision}
           copy={copy}
+          key={projectApplicationPanelKey(
+            "student-500-preparation",
+            projectId,
+            detail.applicationId
+          )}
+          locale={locale}
+          onChanged={onChanged}
+          onDirtyChange={setPreparationDirty}
+          onSaved={onSaved}
           projectId={projectId}
         />
       ) : null}
@@ -1052,12 +1372,32 @@ function Student500PanelInstance({
       {detail ? (
         <Student500DeepPreparationSection
           applicationId={detail.applicationId}
+          key={projectApplicationPanelKey(
+            "student-500-deep-preparation",
+            projectId,
+            detail.applicationId
+          )}
+          onChanged={onChanged}
           projectId={projectId}
         />
       ) : null}
 
       {detail ? (
         <SubmissionPackageSection
+          key={projectApplicationPanelKey(
+            "student-500-submission-package",
+            projectId,
+            detail.applicationId
+          )}
+          onChanged={onChanged}
+          onVerified={(artifactId) =>
+            onSaved?.({
+              kind: "student500_application",
+              targetId: detail.applicationId,
+              operation: "package",
+              artifactId,
+            })
+          }
           projectId={projectId}
           targetId={detail.applicationId}
           targetKind="student_500_visa_application"
@@ -1066,6 +1406,20 @@ function Student500PanelInstance({
 
       {detail ? (
         <SubmissionAuthorizationSection
+          key={projectApplicationPanelKey(
+            "student-500-submission-authorization",
+            projectId,
+            detail.applicationId
+          )}
+          onChanged={onChanged}
+          onVerified={(artifactId) =>
+            onSaved?.({
+              kind: "student500_application",
+              targetId: detail.applicationId,
+              operation: "authorization",
+              artifactId,
+            })
+          }
           projectId={projectId}
           targetId={detail.applicationId}
           targetKind="student_500_visa_application"
@@ -1097,9 +1451,6 @@ function Student500PanelInstance({
                 )}
               </p>
             </div>
-            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
-              {copy.revisionLabel(detail.revision)}
-            </span>
           </div>
 
           {archived ? (
@@ -1187,7 +1538,7 @@ function Student500PanelInstance({
             </div>
           </dl>
 
-          <ScreeningView copy={copy} detail={detail} />
+          <ScreeningView copy={copy} detail={detail} locale={locale} />
 
           <p className="rounded-lg bg-amber-50 px-2 py-1.5 text-sm leading-4 text-amber-900">
             {copy.submissionNotice}
@@ -1205,11 +1556,29 @@ function Student500PanelInstance({
                 {copy.edit}
               </button>
               <button
+                className="rounded-lg border border-blue-500 bg-blue-50 px-3 py-2 text-sm font-semibold text-blue-950 disabled:opacity-50"
+                data-testid="student500-financial-open"
+                disabled={busy}
+                onClick={() => beginEdit(detail, "financial")}
+                type="button"
+              >
+                {locale.startsWith("zh")
+                  ? "编辑资金准备情况"
+                  : "Edit financial preparation"}
+              </button>
+              <button
                 className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm font-semibold text-slate-700 disabled:opacity-50"
                 data-testid="student500-archive"
                 disabled={busy}
                 onClick={() =>
-                  controller.archive(projectId, detail).catch(() => undefined)
+                  controller
+                    .archive(projectId, detail)
+                    .then((error) => {
+                      if (error === null) {
+                        onChanged?.();
+                      }
+                    })
+                    .catch(() => undefined)
                 }
                 type="button"
               >

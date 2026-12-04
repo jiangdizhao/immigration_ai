@@ -60,6 +60,7 @@ const saveDraftBody = z
   .object({
     action: z.literal("save_gs_draft"),
     baseDraftId: UUID,
+    reviewedUnchanged: z.literal(true).optional(),
     edits: z
       .array(
         z
@@ -69,7 +70,6 @@ const saveDraftBody = z
           })
           .strict()
       )
-      .min(1)
       .max(STUDENT_500_GS_MAX_SECTIONS),
     operationId: OperationId,
   })
@@ -82,14 +82,20 @@ const snapshotBody = z
   })
   .strict();
 
-const actionBody = z.discriminatedUnion("action", [
-  selectFactBody,
-  unselectFactBody,
-  schoolContextBody,
-  createDraftBody,
-  saveDraftBody,
-  snapshotBody,
-]);
+const actionBody = z
+  .discriminatedUnion("action", [
+    selectFactBody,
+    unselectFactBody,
+    schoolContextBody,
+    createDraftBody,
+    saveDraftBody,
+    snapshotBody,
+  ])
+  .refine(
+    (value) =>
+      value.action !== "save_gs_draft" ||
+      (value.edits.length === 0) === (value.reviewedUnchanged === true)
+  );
 
 type AuthenticatedSession = { userId: string; type: "guest" | "regular" };
 
@@ -371,6 +377,7 @@ export function createStudent500PreparationHandlers(deps: HandlerDependencies) {
               const result = await deps.service.saveDraft({
                 ...scope,
                 baseDraftId: value.baseDraftId,
+                reviewedUnchanged: value.reviewedUnchanged,
                 edits: value.edits,
                 operationId: value.operationId,
               });

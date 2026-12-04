@@ -663,3 +663,22 @@ def test_m2_default_backend_dispatch_requires_agent_runtime_for_project_turns(mo
     )
     assert v2_response.answer == "standalone v2 answer"
     assert v2_calls == ["default_legal_pipeline"]
+
+
+def test_r2_project_navigation_reaches_fast_and_premium_without_a_locator():
+    packet = _assistant_packet()
+    packet["platformActions"] = [{
+        "number": 1,
+        "label": "Complete missing visa circumstances",
+        "labelZh": "填写缺失的签证情况",
+        "missing": ["dependants", "immigration_history", "oshc_evidence"],
+        "targetId": "visa-d",
+    }]
+    payload = QueryRequest(question="Where can I enter my declarations?", project_assistant_context=packet)
+    for prompt in [
+        FastDirectLunaService._model_input(payload, payload.question),
+        PremiumDirectAnswerService._append_project_context(payload, payload.question),
+    ]:
+        assert "Complete missing visa circumstances" in prompt
+        assert "[[project-action:NUMBER]]" in prompt
+        assert "student500-edit-open" not in prompt

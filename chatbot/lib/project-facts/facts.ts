@@ -218,6 +218,11 @@ export function createProjectFactManagementService(input: {
     projectId: string;
     evidenceRef: string;
   }) => Promise<boolean>;
+  resolveEvidenceVersion?: (input: {
+    actorUserId: string;
+    projectId: string;
+    evidenceRef: string;
+  }) => Promise<string | null>;
 }) {
   return {
     async propose(candidate: {
@@ -395,53 +400,60 @@ export function createProjectFactManagementService(input: {
           visibleIds.has(conflict.leftAssertionId) &&
           visibleIds.has(conflict.rightAssertionId)
       );
-      const candidatesWithValidSources = await Promise.all(
-        visible.map(async (assertion) => ({
-          assertion,
-          validSource:
-            !assertion.sourceEvidenceRef ||
-            Boolean(
-              input.verifyEvidence &&
-                (await input.verifyEvidence({
-                  actorUserId: inputValue.actorUserId,
-                  projectId: inputValue.projectId,
-                  evidenceRef: assertion.sourceEvidenceRef,
-                }))
-            ),
-        }))
-      );
-      const authorizedForAI = candidatesWithValidSources
-        .filter(({ assertion, validSource }) => {
-          if (
-            assertion.state !== "customer_confirmed" ||
-            assertion.stale ||
-            conflictedAssertionIds.has(assertion.id) ||
-            !validSource ||
-            (assertion.originKind === "document_extracted" &&
-              !assertion.sourceEvidenceRef)
-          ) {
-            return false;
+      const verifiedReferences = new Map<string, boolean>();
+      const evidenceVersions = new Map<string, string>();
+      for (const { sourceEvidenceRef } of visible) {
+        if (sourceEvidenceRef && !verifiedReferences.has(sourceEvidenceRef)) {
+          const request = {
+            actorUserId: inputValue.actorUserId,
+            projectId: inputValue.projectId,
+            evidenceRef: sourceEvidenceRef,
+          };
+          if (input.resolveEvidenceVersion) {
+            const versionId = await input.resolveEvidenceVersion(request);
+            verifiedReferences.set(sourceEvidenceRef, versionId !== null);
+            if (versionId) {
+              evidenceVersions.set(sourceEvidenceRef, versionId);
+            }
+          } else {
+            verifiedReferences.set(
+              sourceEvidenceRef,
+              Boolean(await input.verifyEvidence?.(request))
+            );
           }
-          const publication = source.publications.find(
-            (row) =>
-              row.assertionId === assertion.id &&
-              row.assertionVersion === assertion.version &&
-              row.active &&
-              (row.audience === "project" ||
-                row.actorUserId === inputValue.actorUserId)
-          );
-          const grant = source.grants.find(
-            (row) =>
-              row.assertionId === assertion.id &&
-              row.assertionVersion === assertion.version &&
-              row.purpose === "ai_context" &&
-              row.active &&
-              (row.audience === "project" ||
-                row.actorUserId === inputValue.actorUserId)
-          );
-          return Boolean(publication && grant);
-        })
-        .map(({ assertion }) => assertion);
+        }
+      }
+      const authorizedForAI = visible.filter((assertion) => {
+        if (
+          assertion.state !== "customer_confirmed" ||
+          assertion.stale ||
+          conflictedAssertionIds.has(assertion.id) ||
+          (assertion.sourceEvidenceRef &&
+            !verifiedReferences.get(assertion.sourceEvidenceRef)) ||
+          (assertion.originKind === "document_extracted" &&
+            !assertion.sourceEvidenceRef)
+        ) {
+          return false;
+        }
+        const publication = source.publications.find(
+          (row) =>
+            row.assertionId === assertion.id &&
+            row.assertionVersion === assertion.version &&
+            row.active &&
+            (row.audience === "project" ||
+              row.actorUserId === inputValue.actorUserId)
+        );
+        const grant = source.grants.find(
+          (row) =>
+            row.assertionId === assertion.id &&
+            row.assertionVersion === assertion.version &&
+            row.purpose === "ai_context" &&
+            row.active &&
+            (row.audience === "project" ||
+              row.actorUserId === inputValue.actorUserId)
+        );
+        return Boolean(publication && grant);
+      });
       const authorizedIds = new Set(authorizedForAI.map((row) => row.id));
       const redact = (row: ProjectFactAssertion) =>
         inputValue.metadataOnly
@@ -454,6 +466,7 @@ export function createProjectFactManagementService(input: {
           .filter((row) => !authorizedIds.has(row.id))
           .map(redact),
         conflicts: visibleConflicts,
+        evidenceVersions,
         available: true as const,
       };
     },

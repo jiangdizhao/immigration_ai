@@ -41,11 +41,14 @@ import {
   evaluateWidgetSubmission,
   sanitizePoliticalHistory,
 } from "@/lib/political-gate";
+import { activeStepContextFailureResponse } from "@/lib/projects/active-step-http";
 import { guardProjectChatIngress } from "@/lib/projects/chat-ingress";
 import { projectContextRequestPayload } from "@/lib/projects/project-context";
 import { checkIpRateLimit } from "@/lib/ratelimit";
 import { FAST_LEGAL_SERVICE_TIMEOUT_MS } from "@/lib/server-http-timeouts";
+import { ActiveStepContextError } from "@/lib/workspace/active-step-context";
 import { resolveWorkspaceContext } from "@/lib/workspace/context-resolver";
+import { bindProjectNavigationAnswer } from "@/lib/workspace/project-platform-actions";
 
 export const maxDuration = 60;
 
@@ -202,6 +205,7 @@ function normalizeDebug(debug: Record<string, unknown> | undefined) {
 export async function POST(request: Request) {
   const requestId = crypto.randomUUID();
   const started = performance.now();
+  let activeStepFailureLanguage: ResponseLanguage = "en";
   let failedTurn: {
     userId: string;
     chatId: string;
@@ -402,6 +406,7 @@ export async function POST(request: Request) {
           factSlotStates: [],
           interactionPlan: null,
           retrievalDebug: storedFields.metadata.retrievalDebug ?? null,
+          platformNavigation: storedFields.metadata.platformNavigation,
           persistence: storedPersistence,
           replayed: true,
         })
@@ -424,6 +429,9 @@ export async function POST(request: Request) {
      * availability summary. Evidence stays conversation-scoped; the account-wide
      * file index is never injected into the model context.
      */
+    const responseLanguage =
+      parsed.responseLanguage ?? detectLanguage(question);
+    activeStepFailureLanguage = responseLanguage;
     const workspaceContext = await resolveWorkspaceContext({
       userId: session.user.id,
       actorType: session.user.type,
@@ -434,8 +442,6 @@ export async function POST(request: Request) {
     });
     customerDocumentEvidence = workspaceContext.documents.evidence;
     customerDocumentManifest = workspaceContext.documents.manifest;
-    const responseLanguage =
-      parsed.responseLanguage ?? detectLanguage(question);
     /**
      * R1: the topic hint comes from the persisted binding snapshot, not from a
      * live lookup of the bound slug. An archived, withdrawn or superseded
@@ -527,7 +533,13 @@ export async function POST(request: Request) {
       data.response_language,
       responseLanguage
     );
-    const finalText = data.answer?.trim() || fallbackText(finalLanguage);
+    const navigation = bindProjectNavigationAnswer(
+      data.answer?.trim() ?? "",
+      currentProjectContext,
+      parsed.frontendChatId
+    );
+    const finalText = navigation.text || fallbackText(finalLanguage);
+    const platformNavigation = navigation.navigation;
     const citations = (data.citations ?? [])
       .filter(
         (citation) =>
@@ -551,6 +563,7 @@ export async function POST(request: Request) {
     );
     const metadata = {
       type: "metadata",
+      platformNavigation,
       compactSources,
       citations,
       customerDocumentEvidenceUsed,
@@ -634,6 +647,7 @@ export async function POST(request: Request) {
     const response = Response.json({
       requestId,
       text: finalText,
+      platformNavigation,
       assistantMessageId,
       persistence,
       responseLanguage: finalLanguage,
@@ -661,16 +675,28 @@ export async function POST(request: Request) {
     });
     return finish(response);
   } catch (error) {
-    console.error("widget-chat-fast error:", error);
+    const contextError = error instanceof ActiveStepContextError ? error : null;
+    if (!contextError) {
+      console.error("widget-chat-fast error:", error);
+    }
     if (failedTurn) {
       await failWidgetTurn({
         userId: failedTurn.userId,
         chatId: failedTurn.chatId,
         clientTurnId: failedTurn.clientTurnId,
-        errorCode: "assistant_generation_failed",
+        errorCode: contextError?.code ?? "assistant_generation_failed",
         executionOwnerId: failedTurn.executionOwnerId ?? null,
         executionAttempt: failedTurn.executionAttempt ?? null,
       });
+    }
+    if (contextError) {
+      return finish(
+        activeStepContextFailureResponse(contextError, {
+          requestId,
+          language: activeStepFailureLanguage,
+          route: "widget-chat-fast",
+        })
+      );
     }
     if (error instanceof ChatbotError) {
       return finish(error.toResponse());
