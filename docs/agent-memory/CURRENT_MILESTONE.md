@@ -1,3 +1,9 @@
+## F01 — Unified AI-driven Project Workspace (2026-12-06)
+
+F01_CONTRACT_FROZEN / M1_READY_FOR_OWNER_DISPATCH / M2_NOT_STARTED. Pre-M1 audit completed, read-only, not an additional milestone. [Formal implementation contract](./tasks/PHASE15_F01_UNIFIED_PROJECT_WORKSPACE_CONTRACT.md) is the scope authority. M1: one consolidated implementation of unified Chat/focus, complete roadmap, mode-independent course research and Project interactions, GS editor/history and specific blocker resolution, with one concentrated integrated validation. M2: one independent review and product acceptance, at most one planned consolidated correction, then separately authorized release. Fast must not require Legal Check entitlement to use shared authorized business features; Premium must also support them. Retain existing engines and mode-selection entitlements, evidence and authorization boundaries. No new migration expected. PHASE15_CLOSED_WITH_LIMITATIONS / LIVE_PRODUCTION_NO_GO; no R3 or Phase 16.
+
+---
+
 ## Product UX V1 T3 Final R2 — owner closeout (2026-12-04)
 
 `T3_FINAL_R2_OWNER_ACCEPTED_WITH_LIMITATIONS`. The owner closed the T3 Final local product-testing programme. `PHASE15_CLOSED_WITH_LIMITATIONS` and `LIVE_PRODUCTION_NO_GO` remain in effect. R3 and Phase 16 remain unstarted.

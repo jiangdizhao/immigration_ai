@@ -1,3 +1,11 @@
+## F01 pre-implementation audit accepted; unified workspace and mode parity contract (2026-12-06)
+
+F01_CONTRACT_FROZEN / M1_READY_FOR_OWNER_DISPATCH / M2_NOT_STARTED. The five-feedback audit at b6fb1536e0d82530a9ee07df1ec392b6dd1f838a was read-only; uploaded report SHA-256 d391b76db65d2b7389c1c664e563bfbc7a7e5c2bee10d211f6ba4a1c77fe114b verified. Owner requires Fast, Legal Check and Premium to have the same authorized Project product capabilities, including structured course research in Fast for eligible Free accounts and Premium, without a silent switch of engine. See [F01 contract](./tasks/PHASE15_F01_UNIFIED_PROJECT_WORKSPACE_CONTRACT.md) and D-P15-016. Reuse same-Chat focus, existing course-result persistence/preview, future-stage presentation, current GS editor plus authorized history, and capability-aware actionable guidance. Audit confirmed Default-only structured output, absent future stages, history read gap and Admissions missing-document loop; actual AWS GS failure and equivalent live search quality remain unverified. M1 not implemented. Preserve dirty original worktree and clean deployment checkout. Next: owner prepares a separate clean implementation worktree at this docs checkpoint and dispatches one M1 task. No source, DB, flags or AWS changes authorized by this docs commit alone.
+
+AWS 2026-12-04 owner CLI confirmed web :51 COMPLETED, both expected digests RUNNING, migration runner :8, secure RDS chatbot 0060/current, available pre-Phase15 snapshot. See contract for immutable IDs. AWS user feedback is not full acceptance. PHASE15_CLOSED_WITH_LIMITATIONS / LIVE_PRODUCTION_NO_GO remain; R3/Phase 16 not started.
+
+---
+
 ## Product UX V1 T3 Final R2 — owner closeout (2026-12-04)
 
 `T3_FINAL_R2_OWNER_ACCEPTED_WITH_LIMITATIONS`. The owner closed the T3 Final local product-testing programme. `PHASE15_CLOSED_WITH_LIMITATIONS` and `LIVE_PRODUCTION_NO_GO` remain in effect. R3 and Phase 16 remain unstarted.

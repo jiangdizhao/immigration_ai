@@ -1,3 +1,9 @@
+## F01 — first post-deployment feedback, contract frozen (2026-12-06)
+
+Phase 15 and T3 Final R2 remain closed/accepted with limitations; owner-reported AWS :51 rollout COMPLETED at runtime source b6fb1536e0d82530a9ee07df1ec392b6dd1f838a, migration runner :8, secure chatbot RDS 0060/current. This does not establish unrestricted live production acceptance. Five post-deployment findings audited against committed baseline; F01 planned as one M1 integration and one M2 concentrated acceptance/release. Owner's new rule: authorized Project functionality independent of Fast/Legal Check/Premium selection; existing per-mode answer quality/checking and entitlement to choose models remain separate. Structured research currently Default-only, to be extended without replacing engines. See [F01 contract](./tasks/PHASE15_F01_UNIFIED_PROJECT_WORKSPACE_CONTRACT.md) and D-P15-016. Exact AWS GS incident and live course quality remain unverified. No F01 implementation, production flag activation or release from this documentation checkpoint; LIVE_PRODUCTION_NO_GO, R3 and Phase 16 unchanged.
+
+---
+
 ## Product UX V1 T3 Final R2 — owner closeout (2026-12-04)
 
 `T3_FINAL_R2_OWNER_ACCEPTED_WITH_LIMITATIONS`. The owner closed the T3 Final local product-testing programme. `PHASE15_CLOSED_WITH_LIMITATIONS` and `LIVE_PRODUCTION_NO_GO` remain in effect. R3 and Phase 16 remain unstarted.

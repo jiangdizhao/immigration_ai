@@ -1,3 +1,9 @@
+<!-- BEGIN D_P15_016_2026_12_06 -->
+## D-P15-016 — F01 unified Project experience and mode-independent product capability
+
+**Date:** 2026-12-06 (Australia/Sydney). **Status:** F01_CONTRACT_FROZEN / M1_READY_FOR_OWNER_DISPATCH. Owner approved the five-feedback concentrated product repair with one read-only pre-audit, and expressly requires Fast to have the same functionality as other modes except quality/applicable checking. Apply the same authorized Project interaction contract to Fast, Legal Check and Premium: structured course research and shared business workflow capabilities, without routing Free Fast users to paid modes. This supersedes D-P15-006/007's Default-only structured course limitation for F01, not their evidence tiers, the three engine contracts, checker policies, mode-selection entitlements, D-P15-003 privacy limitations, document trust, professional or commercial authority. Reuse existing Chat/focus, history, state, proposal/confirm and versioned services. Presentation-only future stages, exact historical GS reads and reason/capability-aware guidance. Minimal default Chat policy: reopen recent eligible normal Project Chat, otherwise create on explicit start/first send; no new durable binding. [F01 implementation contract](./tasks/PHASE15_F01_UNIFIED_PROJECT_WORKSPACE_CONTRACT.md) defines A–E, two milestones, acceptance scenarios and stop rule. No source implementation or live authorization follows from this commit. PHASE15_CLOSED_WITH_LIMITATIONS / LIVE_PRODUCTION_NO_GO; R3/Phase 16 remain unstarted.
+<!-- END D_P15_016_2026_12_06 -->
+
 <!-- BEGIN D_P15_015_2026_12_04 -->
 ## D-P15-015 — Accept T3 Final R2 with limitations
 
