@@ -96,6 +96,62 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+test("Project closure retries the same exact operation after transport failure and reconciles the active list", async () => {
+  let closed = false;
+  const requests: string[] = [];
+  const controller = createProjectEntryController({
+    copy: controllerCopy(),
+    operationId: () => "close-stable-id",
+    fetcher: (url, options) => {
+      if (url === `/api/projects/${projectA}/close`) {
+        requests.push(String(options?.body));
+        assert.equal(options?.method, "POST");
+        if (requests.length === 1) {
+          return Promise.reject(
+            new TypeError("Connection lost before the result arrived")
+          );
+        }
+        closed = true;
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      if (url === `/api/projects/${projectA}`) {
+        return Promise.resolve(
+          json({ project: { ...project(projectA), revision: 4 } })
+        );
+      }
+      if (url === `/api/projects/${projectA}/chats`) {
+        return Promise.resolve(json({ conversations: [] }));
+      }
+      assert.equal(url, "/api/projects");
+      return Promise.resolve(
+        json({
+          projects: closed
+            ? [project(projectB)]
+            : [project(projectA), project(projectB)],
+        })
+      );
+    },
+  });
+  await controller.refreshProjects();
+  await controller.selectProject(projectA);
+  await assert.rejects(controller.closeProject(projectB));
+  assert.equal(requests.length, 0);
+  await assert.rejects(controller.closeProject(projectA));
+  assert.equal(controller.getSnapshot().selectedProjectId, projectA);
+  await controller.closeProject(projectA);
+  assert.equal(requests.length, 2);
+  assert.deepEqual(JSON.parse(requests[0]), {
+    operationId: "close-stable-id",
+    expectedRevision: 4,
+  });
+  assert.equal(requests[0], requests[1]);
+  assert.equal(controller.getSnapshot().selectedProjectId, null);
+  assert.deepEqual(
+    controller.getSnapshot().projects.map(({ id }) => id),
+    [projectB]
+  );
+});
+
 test("Project entry controls stay interactive only for the server-resolved available state", () => {
   assert.equal(projectEntryControlsEnabled("available"), true);
   assert.equal(projectEntryControlsEnabled("disabled"), false);

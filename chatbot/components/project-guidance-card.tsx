@@ -124,28 +124,33 @@ export function ProjectGuidanceCard({
               {guidance.title[language]}
             </button>
           ) : null}
-          {[guidance.upload, guidance.alternative, guidance.assistance].map(
-            (option) =>
-              option ? (
-                <div
-                  className="space-y-1 border-t border-sky-200 pt-2"
-                  key={option.label[0]}
+          {[
+            guidance.upload,
+            guidance.alternative,
+            guidance.parallel,
+            guidance.returnToSchool,
+            guidance.assistance,
+          ].map((option) =>
+            option ? (
+              <div
+                className="space-y-1 border-t border-sky-200 pt-2"
+                key={option.label[0]}
+              >
+                <button
+                  className="min-h-9 rounded-lg border border-blue-800 bg-white px-3 py-1.5 text-left font-semibold text-blue-950 hover:bg-blue-50 disabled:opacity-50"
+                  disabled={busy}
+                  onClick={() => onNavigate(option.destination)}
+                  type="button"
                 >
-                  <button
-                    className="min-h-9 rounded-lg border border-blue-800 bg-white px-3 py-1.5 text-left font-semibold text-blue-950 hover:bg-blue-50 disabled:opacity-50"
-                    disabled={busy}
-                    onClick={() => onNavigate(option.destination)}
-                    type="button"
-                  >
-                    {option.label[language]}
-                  </button>
-                  {option.description ? (
-                    <p className="text-slate-700">
-                      {option.description[language]}
-                    </p>
-                  ) : null}
-                </div>
-              ) : null
+                  {option.label[language]}
+                </button>
+                {option.description ? (
+                  <p className="text-slate-700">
+                    {option.description[language]}
+                  </p>
+                ) : null}
+              </div>
+            ) : null
           )}
         </>
       ) : null}

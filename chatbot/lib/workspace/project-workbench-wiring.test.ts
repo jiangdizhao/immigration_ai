@@ -143,14 +143,21 @@ test("loading another Chat clears its draft only after the stale-response guard,
   assert.equal((loader.match(/setInput\(""\)/gu) ?? []).length, 1);
 });
 
-test("the Project shell mounts the existing Composer once and uses an explicit Project Chat start", () => {
-  assert.equal((workspace.match(/<WorkspaceChatComposer\b/gu) ?? []).length, 1);
+test("a new Project exposes the Composer and creates an ordinary Chat from the first send", () => {
   assert.match(
     workspace,
     /selectedProjectId && !isActiveSelectedProjectConversation/u
   );
   assert.match(workspace, /data-testid="project-chat-empty-state"/u);
-  assert.match(workspace, /data-testid="start-project-conversation"/u);
+  assert.match(
+    workspace,
+    /data-testid="project-chat-empty-state"[\s\S]*?<WorkspaceChatComposer\b/u
+  );
+  assert.doesNotMatch(workspace, /data-testid="start-project-conversation"/u);
+  assert.match(
+    workspace,
+    /projectConversationId = \(await startProjectConversation\(true\)\)/u
+  );
   assert.match(
     workspace,
     /conversationOrigin === "project" &&[\s\S]*?conversationProjectId === selectedProjectId/u

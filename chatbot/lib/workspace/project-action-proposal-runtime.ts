@@ -22,6 +22,7 @@ import {
   student500ContextDiffersOnlyByApplicationPlace,
   student500ContextWithApplicationPlace,
 } from "./action-proposal-adapters";
+import { actionProposalSameOrigin } from "./action-proposal-origin";
 import {
   ACTION_PROPOSAL_TTL_MS,
   type ActionConfirmationClaimsV1,
@@ -120,20 +121,13 @@ function fail(code: string, status: number): Response {
   return json({ error: code }, status);
 }
 
-function validSameOrigin(request: Request): boolean {
-  const origin = request.headers.get("origin");
-  if (!origin) {
-    return false;
-  }
-  try {
-    return new URL(origin).origin === new URL(request.url).origin;
-  } catch {
-    return false;
-  }
-}
-
 async function authenticate(request: Request): Promise<ApiResult> {
-  if (!validSameOrigin(request)) {
+  if (
+    !actionProposalSameOrigin(
+      request,
+      process.env.AUTH_URL || process.env.NEXTAUTH_URL
+    )
+  ) {
     return { response: fail("same_origin_required", 403) };
   }
   const session = await auth();

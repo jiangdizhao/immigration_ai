@@ -17,8 +17,10 @@ import {
   actionProposalV1Schema,
   isSingleProposalTargetRevisionAdvance,
   issueActionConfirmationToken,
+  issueCatalogueCourseToken,
   proposalFromClaims,
   verifyActionConfirmationToken,
+  verifyCatalogueCourseToken,
 } from "./action-proposals";
 import type { ActiveStepSelectionV1 } from "./active-step-context";
 
@@ -42,6 +44,39 @@ const selection = {
     { targetKind: "school_application" as const, targetId, revision: 6 },
   ],
 };
+
+test("catalogue confirmation binds intended intake to its actor and preserves an explicit unknown", () => {
+  const catalogueClaims = {
+    kind: "create_school_from_cricos" as const,
+    actorUserId: chatId,
+    projectId,
+    snapshot: "a".repeat(64),
+    courseId: "00001A:120162F",
+    operationId: targetId,
+    issuedAt: now,
+    expiresAt: now + 60_000,
+  };
+  for (const intendedIntake of ["March 2027", null]) {
+    const secret = "test-secret";
+    const token = issueCatalogueCourseToken(
+      { ...catalogueClaims, intendedIntake },
+      secret
+    );
+    const input = { token, secret, actorUserId: chatId, now };
+    assert.equal(
+      verifyCatalogueCourseToken(input)?.intendedIntake,
+      intendedIntake
+    );
+    assert.equal(
+      verifyCatalogueCourseToken({ ...input, actorUserId: targetId }),
+      null
+    );
+    assert.equal(
+      verifyCatalogueCourseToken({ ...input, now: catalogueClaims.expiresAt }),
+      null
+    );
+  }
+});
 
 function claims(overrides: Partial<ActionConfirmationClaimsV1> = {}) {
   return {

@@ -3171,7 +3171,9 @@ export function ImmigrationAIWorkspace({
     const nextMessages = courseTurn
       ? [nextUserMessage]
       : [
-          ...(sanitizePoliticalHistory(messages) as WidgetMessage[]),
+          ...(!selectedProjectId || isActiveSelectedProjectConversation
+            ? (sanitizePoliticalHistory(messages) as WidgetMessage[])
+            : []),
           nextUserMessage,
         ];
     const submissionDecision = evaluateWidgetSubmission({
@@ -3179,8 +3181,17 @@ export function ImmigrationAIWorkspace({
       currentIntakeFacts: {},
     });
     if (submissionDecision.decision === "block") {
-      if (!explicitCourse) {
+      if (
+        !explicitCourse &&
+        (!selectedProjectId || isActiveSelectedProjectConversation)
+      ) {
         await appendBlockedResponse(submissionDecision);
+      } else if (!explicitCourse) {
+        toast.error(
+          locale.startsWith("zh")
+            ? "此消息无法发送。"
+            : "This message cannot be sent."
+        );
       }
       setStatus("ready");
       // The refusal is rendered as a real response, so the view can be revealed
@@ -3191,12 +3202,17 @@ export function ImmigrationAIWorkspace({
 
     let projectConversationId = conversationId;
     let submittedActiveStepSelection: ActiveStepSelectionV1 | null = null;
-    if (explicitCourse || conversationOriginRef.current === "project") {
+    if (
+      selectedProjectId ||
+      explicitCourse ||
+      conversationOriginRef.current === "project"
+    ) {
       const projectId = selectedProjectId;
       if (
         !projectId ||
-        (!explicitCourse &&
-          (!conversationId || !isActiveSelectedProjectConversation))
+        projectJourneyResource.load.status !== "ready" ||
+        projectJourneyResource.load.journey.project.id !== projectId ||
+        projectJourneyResource.load.journey.project.status !== "active"
       ) {
         toast.error(copy.projectEntry.projectWorkbench.targetUnavailable);
         return;
@@ -3213,8 +3229,9 @@ export function ImmigrationAIWorkspace({
         return;
       }
       const selectionVersion = projectTurnSelectionVersion.current;
-      if (explicitCourse && !isActiveSelectedProjectConversation) {
+      if (!isActiveSelectedProjectConversation) {
         if (
+          explicitCourse &&
           explicitCourse.turn.operation !== "discover" &&
           (!("collection" in explicitCourse.turn) ||
             !explicitCourse.turn.collection?.catalogue ||
@@ -3714,6 +3731,11 @@ export function ImmigrationAIWorkspace({
     <ProjectEntryPanel
       activeConversationId={conversationId}
       availability={projectAvailability}
+      canCloseProject={() =>
+        !businessDraftDirtyRef.current &&
+        !primaryChatStartBusy.current &&
+        !preparingProjectTurn.current
+      }
       clearSelectionSignal={projectSelectionReset}
       copy={copy.projectEntry}
       generalHeader={
@@ -4430,18 +4452,25 @@ export function ImmigrationAIWorkspace({
 
             {selectedProjectId && !isActiveSelectedProjectConversation ? (
               <div
-                className="flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-y-auto px-5 py-8"
+                className="flex min-h-0 min-w-0 flex-1 flex-col"
                 data-testid="project-chat-empty-state"
               >
-                <div className="max-w-lg text-center">
+                <div className="mx-auto flex max-w-lg flex-1 flex-col justify-center px-5 text-center">
                   <h2 className="text-lg font-semibold text-slate-950">
-                    {copy.projectEntry.projectWorkbench.noProjectChatTitle}
+                    {locale.startsWith("zh")
+                      ? "项目对话"
+                      : "Project conversation"}
                   </h2>
                   <p className="mt-3 text-sm leading-6 text-slate-600">
-                    {
-                      copy.projectEntry.projectWorkbench
-                        .noProjectChatDescription
-                    }
+                    {projectJourneyResource.load.status === "ready" &&
+                    projectJourneyResource.load.journey.project.purpose
+                      .state === "unknown"
+                      ? locale.startsWith("zh")
+                        ? "请先在工作区选择项目目标，也可以在此询问如何开始。"
+                        : "Choose your Project goal in the work area, or ask here for help getting started."
+                      : locale.startsWith("zh")
+                        ? "输入您的第一个问题。对话会在发送时创建。"
+                        : "Enter your first question. The conversation is created when you send it."}
                   </p>
                   {conversationLoading ? (
                     <p
@@ -4450,27 +4479,28 @@ export function ImmigrationAIWorkspace({
                     >
                       {copy.history.loading}
                     </p>
-                  ) : (
-                    <button
-                      className="mt-4 inline-flex min-h-10 items-center justify-center rounded-lg bg-[#001736] px-4 py-2 text-sm font-semibold text-white hover:bg-[#002b5b] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-800"
-                      data-testid="start-project-conversation"
-                      disabled={
-                        startingProjectConversation ||
-                        (projectJourneyResource.load.status === "ready" &&
-                          projectJourneyResource.load.journey.project.status ===
-                            "closed")
-                      }
-                      onClick={() => startProjectConversation()}
-                      type="button"
-                    >
-                      {startingProjectConversation
-                        ? copy.history.loading
-                        : locale.startsWith("zh")
-                          ? "开始项目对话"
-                          : "Start Project conversation"}
-                    </button>
-                  )}
+                  ) : null}
                 </div>
+                <WorkspaceChatComposer
+                  disabled={
+                    conversationLoading ||
+                    startingProjectConversation ||
+                    projectJourneyResource.load.status !== "ready" ||
+                    projectJourneyResource.load.journey.project.status !==
+                      "active"
+                  }
+                  inputLabel={copy.consultation.inputLabel}
+                  onSubmit={async (value) => {
+                    await submitMessage(value);
+                  }}
+                  onValueChange={setInput}
+                  placeholder={copy.consultation.placeholder}
+                  sendLabel={copy.consultation.send}
+                  status={status}
+                  submittedLabel={copy.status.submitted}
+                  typingLabel={copy.status.typing}
+                  value={input}
+                />
               </div>
             ) : !selectedProjectId && isNeutralProjectSelection ? (
               selectedProject ? (

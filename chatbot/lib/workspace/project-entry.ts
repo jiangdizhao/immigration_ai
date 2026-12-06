@@ -471,6 +471,10 @@ export function createProjectEntryController(input: {
   let chatsRequestSequence = 0;
   let projectOperationId: { name: string; operationId: string } | null = null;
   const chatOperationIds = new Map<string, string>();
+  const closeAttempts = new Map<
+    string,
+    { operationId: string; expectedRevision: number }
+  >();
   /**
    * Phase 14: one operation id per distinct rename request. An identical retry (same
    * Project, revision and name) replays safely; editing the name or reacting to a
@@ -866,6 +870,57 @@ export function createProjectEntryController(input: {
       if (!state.renamingProject) {
         publish({ renameDialogOpen: false, renameError: null });
       }
+    },
+    async closeProject(projectId: string): Promise<void> {
+      if (state.selectedProjectId !== projectId) {
+        throw new TypeError("Project selection changed");
+      }
+      let attempt = closeAttempts.get(projectId);
+      if (!attempt) {
+        const response = await fetcher(
+          `/api/projects/${encodeURIComponent(projectId)}`,
+          { cache: "no-store" }
+        );
+        const { project: row } = await readResponse<{ project: unknown }>(
+          response
+        );
+        const project = toProjectEntryProject(row);
+        if (
+          !project ||
+          project.id !== projectId ||
+          state.selectedProjectId !== projectId
+        ) {
+          throw new TypeError("Project is unavailable");
+        }
+        attempt = {
+          operationId: makeOperationId(),
+          expectedRevision: project.revision,
+        };
+        closeAttempts.set(projectId, attempt);
+      }
+      const response = await fetcher(
+        `/api/projects/${encodeURIComponent(projectId)}/close`,
+        {
+          method: "POST",
+          cache: "no-store",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(attempt),
+        }
+      );
+      if (response.status !== 204) {
+        if (response.status === 409) {
+          closeAttempts.delete(projectId);
+        }
+        throw new ProjectEntryHttpError(response.status);
+      }
+      closeAttempts.delete(projectId);
+      if (state.selectedProjectId === projectId) {
+        await this.selectProject(null);
+      }
+      publish({
+        projects: state.projects.filter((project) => project.id !== projectId),
+      });
+      await refreshProjects();
     },
     async renameProject(
       inputName: string

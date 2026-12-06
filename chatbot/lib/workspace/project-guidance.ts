@@ -21,7 +21,7 @@ export type GuidanceDestination = {
 };
 
 export type CourseGuideState = {
-  resultId: string;
+  resultId?: string;
   scopeKey: string;
   phase:
     | "review"
@@ -29,6 +29,7 @@ export type CourseGuideState = {
     | "destination"
     | "intake"
     | "preview"
+    | "preview_failed"
     | "confirm"
     | "pending";
   candidateLabel?: string;
@@ -184,6 +185,8 @@ export type Guidance = {
   alternative?: GuidanceAlternative;
   assistance?: GuidanceAlternative;
   upload?: GuidanceAlternative;
+  parallel?: GuidanceAlternative;
+  returnToSchool?: GuidanceAlternative;
 };
 
 type GuidanceAlternative = {
@@ -205,7 +208,7 @@ const courseGuideCopy = {
     "比较并选择课程",
     "Use Compare to review your shortlist, then choose the course you want to prepare for.",
     "可使用「比较」查看候选课程，再选择想申请的课程。",
-    "course-candidates",
+    "course-result-choices",
   ],
   destination: [
     "Choose where to save the course",
@@ -222,15 +225,22 @@ const courseGuideCopy = {
     "course-intake",
   ],
   preview: [
-    "Preview the School Application",
-    "预览学校申请",
-    "Check the course, save destination and intended intake before saving.",
-    "保存前请检查课程、保存位置和计划入学时间。",
+    "Go to the preview button",
+    "前往预览按钮",
+    "Use Preview application changes in the course draft to request a preview before saving.",
+    "请在课程草稿中点击「预览申请修改」，查看实际预览后再保存。",
     "course-preview-action",
   ],
+  preview_failed: [
+    "Course preview needs attention",
+    "课程预览需要处理",
+    "Your draft is still available. Check the message attached to the draft before trying again.",
+    "您的草稿仍保留。请先查看草稿旁的错误说明。",
+    null,
+  ],
   confirm: [
-    "Review and confirm the changes",
-    "审核并确认修改",
+    "Go to the preview to review and confirm",
+    "前往预览以审核并确认",
     "Read the preview and choose Confirm and save when it is correct. You can also cancel and make changes.",
     "核对预览后点击「确认并保存」，也可取消后调整。",
     "course-selection-preview",
@@ -251,6 +261,7 @@ export function courseGuidePhase(input: {
   candidate: boolean;
   destination: boolean;
   intakeReviewed: boolean;
+  previewFailed?: boolean;
 }): CourseGuideState["phase"] {
   if (!input.current) {
     return "review";
@@ -260,6 +271,9 @@ export function courseGuidePhase(input: {
   }
   if (input.preview) {
     return "confirm";
+  }
+  if (input.previewFailed) {
+    return "preview_failed";
   }
   if (!input.candidate) {
     return "candidate";
@@ -1278,7 +1292,22 @@ function visaGuidance(
     (!step &&
       node.missingInformationCodes.some((code) => code in circumstanceLabels))
   ) {
-    return circumstancesGuidance(node);
+    const circumstances = circumstancesGuidance(node);
+    return preparationAvailable
+      ? {
+          ...circumstances,
+          parallel: {
+            label: ["Continue GS preparation", "继续 GS 准备"],
+            description: [
+              "You can prepare a draft while other circumstances are still unknown.",
+              "部分情况尚未确定时，仍可以先准备草稿。",
+            ],
+            destination: here(
+              prep?.drafts.length ? "prep-draft-editor" : "prep-draft-create"
+            ),
+          },
+        }
+      : circumstances;
   }
   if (
     step === "genuine_student_preparation" ||
@@ -1632,6 +1661,28 @@ export function projectGuidance(
       interaction.returnToMaterialOrigin
     );
   }
+  if (
+    journey.project.purpose.state === "unknown" &&
+    (!task || task.stepKey === "project_goal") &&
+    (!interaction || interaction.view === "home")
+  ) {
+    const goal = journey.workflowProjection.tasks.find(
+      (entry) =>
+        entry.stepKey === "project_goal" &&
+        entry.targetId === journey.project.id
+    );
+    return next(
+      "start",
+      ["Choose your Project goal", "选择项目目标"],
+      [
+        "Choose what you want to prepare first. Select Undecided if you want help planning.",
+        "请先选择您要准备的事项。如果需要规划帮助，可以选择暂未确定。",
+      ],
+      journey.project.canEditGoal && goal
+        ? { view: "home", taskId: goal.taskId, control: "project-goal-choice" }
+        : undefined
+    );
+  }
   const course = interaction?.course;
   if (
     interaction?.view === "home" &&
@@ -1758,6 +1809,74 @@ export function projectGuidance(
             ? visaGuidance(journey, node, task?.stepKey, currentSave)
             : null;
     if (recommendation) {
+      const canStartParallelVisa =
+        (node.kind === "admission_case" ||
+          node.kind === "school_application") &&
+        journey.project.purpose.state === "recorded" &&
+        journey.project.purpose.goal === "school_and_student_500" &&
+        journey.sources.some(
+          (source) =>
+            source.key === "student500" && source.state === "available"
+        ) &&
+        !journey.nodes.some(
+          (entry) =>
+            entry.kind === "student500_application" &&
+            entry.progress !== "archived"
+        );
+      const guidance = canStartParallelVisa
+        ? {
+            ...recommendation,
+            parallel: {
+              label: [
+                "Start Student 500 preparation",
+                "开始学生签证准备",
+              ] as Copy,
+              description: [
+                "You can record your circumstances and draft GS while waiting for school evidence.",
+                "等待学校材料期间，您可以先记录个人情况并起草 GS。",
+              ] as Copy,
+              destination: {
+                view: "student500" as const,
+                control: "student500-create-open",
+              },
+            },
+          }
+        : recommendation;
+      if (
+        node.kind === "student500_application" &&
+        node.record &&
+        "schoolDependency" in node.record &&
+        node.record.schoolDependency.state === "linked" &&
+        "schoolApplicationId" in node.record.schoolDependency
+      ) {
+        const schoolId = node.record.schoolDependency.schoolApplicationId;
+        const school = journey.nodes.find(
+          (entry) =>
+            entry.kind === "school_application" &&
+            entry.targetId === schoolId &&
+            entry.progress !== "archived"
+        );
+        if (
+          school &&
+          journey.sources.some(
+            (source) =>
+              source.key === "schoolApplications" &&
+              source.state === "available"
+          )
+        ) {
+          guidance.returnToSchool = {
+            label: [
+              "Return to linked School Application",
+              "返回关联的学校申请",
+            ],
+            destination: focus(
+              school,
+              "applications",
+              "school-application-detail"
+            ),
+          };
+        }
+      }
       const needsMaterials =
         recommendation.destination?.control === "school-supporting-materials" ||
         recommendation.destination?.control === "admissions-requirements" ||
@@ -1772,7 +1891,7 @@ export function projectGuidance(
         )
       ) {
         return {
-          ...recommendation,
+          ...guidance,
           upload: {
             label: ["Upload supporting materials", "上传支持材料"],
             description: [
@@ -1787,7 +1906,7 @@ export function projectGuidance(
           },
         };
       }
-      return recommendation;
+      return guidance;
     }
   }
   if (task?.stepKey === "school_discovery") {

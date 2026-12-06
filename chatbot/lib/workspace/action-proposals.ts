@@ -300,6 +300,7 @@ const catalogueConfirmationClaims = z
     projectId: z.string().uuid(),
     snapshot: catalogueSnapshotSchema,
     courseId: catalogueIdSchema,
+    intendedIntake: z.string().trim().max(120).nullable().optional(),
     operationId: z.string().uuid(),
     issuedAt: z.number().int(),
     expiresAt: z.number().int(),

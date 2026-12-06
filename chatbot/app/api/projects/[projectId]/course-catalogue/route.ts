@@ -50,6 +50,7 @@ const requestSchema = z.discriminatedUnion("action", [
       action: z.literal("preview"),
       snapshot: catalogueSnapshotSchema,
       id: catalogueIdSchema,
+      intendedIntake: z.string().trim().max(120).nullable().optional(),
     })
     .strict(),
   z
@@ -202,6 +203,7 @@ export async function POST(
       return respond({
         course,
         snapshotDate: catalogueManifest.snapshotDate,
+        intendedIntake: payload.intendedIntake ?? null,
         confirmationToken: issueCatalogueCourseToken(
           {
             kind: "create_school_from_cricos",
@@ -209,6 +211,7 @@ export async function POST(
             projectId,
             snapshot,
             courseId: course.id,
+            intendedIntake: payload.intendedIntake ?? null,
             operationId: randomUUID(),
             issuedAt,
             expiresAt: issuedAt + ACTION_PROPOSAL_TTL_MS,
@@ -240,6 +243,9 @@ export async function POST(
       operationId: claims.operationId,
       courseTitle: course.title,
       institutionName: course.institution,
+      ...(claims.intendedIntake === undefined
+        ? {}
+        : { intakeLabel: claims.intendedIntake }),
     });
     const readback = await schoolApplicationService.getProjectState({
       actorUserId,
@@ -248,12 +254,14 @@ export async function POST(
     });
     if (
       readback.course.title !== course.title ||
-      readback.institution.name !== course.institution
+      readback.institution.name !== course.institution ||
+      readback.intake.label !== (claims.intendedIntake ?? null)
     ) {
       return respond({ error: "readback_unavailable" }, 409);
     }
     return respond({
       targetId: readback.applicationId,
+      readback: "verified",
       replayed: saved.replayed,
     });
   } catch (error) {

@@ -106,6 +106,7 @@ export function ProjectGoalPanel({
           </label>
           <select
             className="min-h-10 w-full rounded-md border border-slate-300 bg-white px-2 text-sm"
+            data-testid="project-goal-choice"
             disabled={busy || pending || saved}
             id={selectId}
             onChange={(event) =>

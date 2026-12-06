@@ -398,6 +398,7 @@ export function CatalogueCourseCard({
   onShortlist,
   onCompare,
   onPrepare,
+  selectedForPreparation,
   prepareBusy,
 }: {
   course: CatalogueMatch;
@@ -412,6 +413,7 @@ export function CatalogueCourseCard({
   onShortlist: () => void;
   onCompare: () => void;
   onPrepare: (() => void) | null;
+  selectedForPreparation: boolean;
   prepareBusy: boolean;
 }) {
   const zh = locale.startsWith("zh");
@@ -477,12 +479,19 @@ export function CatalogueCourseCard({
       preparation={
         onPrepare ? (
           <button
+            aria-pressed={selectedForPreparation}
             className={courseRowLinkClass}
             disabled={prepareBusy}
             onClick={onPrepare}
             type="button"
           >
-            {zh ? "预览新学校申请" : "Preview new School Application"}
+            {selectedForPreparation
+              ? zh
+                ? "已选择课程"
+                : "Course selected"
+              : zh
+                ? "选择此课程"
+                : "Choose this course"}
           </button>
         ) : null
       }

@@ -1,3 +1,11 @@
+## F01 lawyer feedback follow-up (2026-12-07)
+
+The local correction is ready for independent review. New Projects show a composer immediately and explain how to record a goal. The first explicit send finds or creates an ordinary Project Chat. Course choices have a browser-local unconfirmed draft, a separate preview and confirmation, and verified School readback. CRICOS confirmation carries the customer-entered intake or explicit unknown. The Action Guide labels navigation to the preview, surfaces preview failure without repeating it, and links independent Student 500 and GS work and the exact linked School. Close Project uses the existing owner-only lifecycle and retains records.
+
+Authenticated local Chromium reached the School package, linked Admissions preparation and confirmation, combined and independent Student 500, manual GS version 2, fresh sign-in readback, and tested Project closure, retry and denied non-owner closure. Normal local AI preview succeeded. A controlled foreign Origin reproduced a strict 403 and verified recovery copy. The original deployed failure still lacks a redacted runtime response. Review `/home/rico/phase15_f01_lawyer_feedback_local_report.md` and `/home/rico/phase15_f01_lawyer_feedback_review.patch`. `PHASE15_CLOSED_WITH_LIMITATIONS` and `LIVE_PRODUCTION_NO_GO` remain in effect.
+
+---
+
 ## F01 course results layout (2026-12-06)
 
 The right-hand course workspace now uses one result row for CRICOS entries and saved AI research. Providers and courses appear on the left, key facts in the middle, and details, shortlisting and comparison on the right. Narrow panes stack the facts. The catalogue search remains independent of AI. Source dates, tuition basis and missing fields remain visible.

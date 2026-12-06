@@ -68,6 +68,7 @@ export function ProjectEntryPanel({
   onOpenProjectChat,
   onProjectChatCreated,
   onSelectedProjectChange,
+  canCloseProject,
   clearSelectionSignal,
   navigationBusy,
   availability = "available",
@@ -90,6 +91,7 @@ export function ProjectEntryPanel({
     projectId: string | null,
     project?: ProjectEntryProject | null
   ) => boolean | undefined;
+  canCloseProject?: () => boolean;
   /**
    * Phase 14-A: the Workspace's current Project. The mobile navigation Sheet
    * mounts this panel afresh each time it opens, so the panel adopts this
@@ -135,6 +137,13 @@ export function ProjectEntryPanel({
   /** Phase 14 naming: the create-dialog draft and the rename-dialog draft. */
   const [createName, setCreateName] = useState("");
   const [renameName, setRenameName] = useState("");
+  const [closeTarget, setCloseTarget] = useState<ProjectEntryProject | null>(
+    null
+  );
+  const [closing, setClosing] = useState(false);
+  const [closeError, setCloseError] = useState(false);
+  const closePending = useRef(false);
+  const chinese = locale.startsWith("zh");
   const appliedClearSignal = useRef(clearSelectionSignal);
   const openingChatRef = useRef(false);
   const navigationBusyRef = useRef(navigationBusy);
@@ -356,6 +365,29 @@ export function ProjectEntryPanel({
     }
   }
 
+  async function confirmCloseProject() {
+    if (
+      !closeTarget ||
+      closePending.current ||
+      navigationBusyRef.current ||
+      canCloseProject?.() === false
+    ) {
+      return;
+    }
+    closePending.current = true;
+    setClosing(true);
+    setCloseError(false);
+    try {
+      await controller.closeProject(closeTarget.id);
+      setCloseTarget(null);
+    } catch {
+      setCloseError(true);
+    } finally {
+      closePending.current = false;
+      setClosing(false);
+    }
+  }
+
   return (
     <section
       aria-label={inProjectMode ? copy.selectedProject : copy.projects}
@@ -431,6 +463,20 @@ export function ProjectEntryPanel({
                 </button>
               ) : null}
             </div>
+            {selectedProject && !temporaryGuestProject ? (
+              <button
+                className="rounded-md px-2 py-1 text-xs font-medium text-slate-700 underline disabled:opacity-50"
+                data-testid="close-project-open"
+                disabled={navigationBusy}
+                onClick={() => {
+                  setCloseError(false);
+                  setCloseTarget(selectedProject);
+                }}
+                type="button"
+              >
+                {chinese ? "关闭项目" : "Close Project"}
+              </button>
+            ) : null}
             <div
               className="space-y-1 border-t border-blue-100 pt-2"
               data-testid="workspace-project-selector-list"
@@ -789,6 +835,60 @@ export function ProjectEntryPanel({
         </>
       )}
 
+      <Dialog
+        onOpenChange={(open) => {
+          if (!open && !closePending.current) {
+            setCloseTarget(null);
+          }
+        }}
+        open={closeTarget !== null}
+      >
+        <DialogContent className="max-w-md" data-testid="close-project-dialog">
+          <DialogTitle>{chinese ? "关闭项目" : "Close Project"}</DialogTitle>
+          <DialogDescription>
+            {chinese
+              ? "关闭后，项目将从进行中的列表移除。已有记录仍会保留。"
+              : "Closing removes this Project from your active list. Its existing records are retained."}
+          </DialogDescription>
+          {closeTarget ? (
+            <p className="text-sm font-medium">
+              {projectDisplayLabel(closeTarget, locale, copy)}
+            </p>
+          ) : null}
+          {canCloseProject?.() === false || closeError ? (
+            <p className="text-sm text-red-700" role="alert">
+              {canCloseProject?.() === false
+                ? chinese
+                  ? "请先保存或取消当前表单。"
+                  : "Save or cancel the current form first."
+                : chinese
+                  ? "无法确认项目已关闭。请重试。"
+                  : "The Project closure could not be confirmed. Try again."}
+            </p>
+          ) : null}
+          <DialogFooter>
+            <button
+              className="rounded-md border px-3 py-2 text-sm"
+              disabled={closing}
+              onClick={() => setCloseTarget(null)}
+              type="button"
+            >
+              {copy.createDialogCancel}
+            </button>
+            <button
+              className="rounded-md bg-slate-900 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50"
+              data-testid="close-project-confirm"
+              disabled={
+                closing || navigationBusy || canCloseProject?.() === false
+              }
+              onClick={confirmCloseProject}
+              type="button"
+            >
+              {chinese ? "确认关闭" : "Confirm closure"}
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <Dialog
         onOpenChange={(open) => {
           if (!open) {

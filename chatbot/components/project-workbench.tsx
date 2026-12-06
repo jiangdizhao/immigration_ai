@@ -1743,7 +1743,7 @@ export function ProjectTaskWorkspacePanel({
   const discoveryTask =
     selectedWorkflowTask && isCourseResearchScope(selectedWorkflowTask)
       ? selectedWorkflowTask
-      : !selectedWorkflowTask || selectedWorkflowTask.stepKey === "project_goal"
+      : !selectedWorkflowTask && journey?.project.purpose.state === "recorded"
         ? (journey ?? lastJourney.current)?.workflowProjection.tasks.find(
             (task) =>
               task.targetKind === "project" &&
@@ -1848,6 +1848,7 @@ export function ProjectTaskWorkspacePanel({
               }
             : undefined
         }
+        onRefresh={onRefresh}
         onResearch={
           onCourseSearch
             ? (question, selection) =>
@@ -1911,15 +1912,16 @@ export function ProjectTaskWorkspacePanel({
           view: projectView,
           material: materialProgress,
           returnToMaterialOrigin,
-          course: courseResearchResult?.candidates.length
-            ? courseGuide && courseGuide.scopeKey === courseScopeKey
+          course:
+            courseGuide && courseGuide.scopeKey === courseScopeKey
               ? courseGuide
-              : {
-                  phase: "review",
-                  resultId: courseResearchResult.assistantMessageId,
-                  scopeKey: courseScopeKey,
-                }
-            : undefined,
+              : courseResearchResult?.candidates.length
+                ? {
+                    phase: "review",
+                    resultId: courseResearchResult.assistantMessageId,
+                    scopeKey: courseScopeKey,
+                  }
+                : undefined,
         }}
         journey={journey}
         locale={locale}

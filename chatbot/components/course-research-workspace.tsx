@@ -20,7 +20,11 @@ import {
   useRef,
   useState,
 } from "react";
-import type { CatalogueMatch } from "@/lib/course-catalogue/catalogue";
+import { z } from "zod";
+import {
+  type CatalogueMatch,
+  catalogueScopeSchema,
+} from "@/lib/course-catalogue/catalogue";
 import {
   courseResearchWorkspaceContextKey,
   projectActionProposalContextKey,
@@ -70,6 +74,14 @@ type ProposalDisplay = {
   limitations: string[];
   packageNote: string;
 };
+
+const courseDraftSchema = z.object({
+  candidateId: z.string().max(128),
+  chatId: z.string().uuid().nullable(),
+  destination: z.string().max(40),
+  intendedIntake: z.string().max(120).optional(),
+  catalogue: catalogueScopeSchema.optional(),
+});
 
 type ProposalResponse = {
   operation?: string;
@@ -219,6 +231,7 @@ export function CourseResearchWorkspace({
   task,
   locale,
   onApplied,
+  onRefresh,
   onGuideChange,
   onRefine,
   onSelectionChange,
@@ -238,7 +251,8 @@ export function CourseResearchWorkspace({
   task: WorkflowTaskProjectionV1;
   locale: string;
   onApplied: (targetId: string) => void;
-  onGuideChange?: (state: CourseGuideState) => void;
+  onRefresh?: () => void;
+  onGuideChange?: (state: CourseGuideState | null) => void;
   onRefine?: () => void;
   onSelectionChange?: (selection: CourseSelection | null) => void;
   onAnalyze?: (selection: CourseSelection) => void;
@@ -290,6 +304,7 @@ export function CourseResearchWorkspace({
   const [cataloguePreview, setCataloguePreview] = useState<{
     course: CatalogueMatch;
     snapshotDate: string;
+    intendedIntake: string | null;
     confirmationToken: string;
   } | null>(null);
   const cataloguePreviewRef = useRef<HTMLElement>(null);
@@ -334,11 +349,91 @@ export function CourseResearchWorkspace({
     Record<string, string>
   >({});
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [previewFailed, setPreviewFailed] = useState(false);
+  const [draftRestored, setDraftRestored] = useState(false);
+  const [draftStorageReady, setDraftStorageReady] = useState(false);
+  const [draftStorageUnavailable, setDraftStorageUnavailable] = useState(false);
+  const [draftChatId, setDraftChatId] = useState<string | null>(null);
   const [proposal, setProposal] = useState<ProposalDisplay | null>(null);
   const [confirmationToken, setConfirmationToken] = useState<string | null>(
     null
   );
   const [confirming, setConfirming] = useState(false);
+  const requestPending = useRef(false);
+  const draftKey = catalogueViewerId
+    ? JSON.stringify([
+        "course-preparation-draft-v1",
+        catalogueViewerId,
+        projectId,
+        task.taskId,
+      ])
+    : null;
+  const loadCatalogue = catalogue.load;
+  useEffect(() => {
+    if (draftKey) {
+      try {
+        const draft = courseDraftSchema.safeParse(
+          JSON.parse(localStorage.getItem(draftKey) ?? "null")
+        );
+        if (draft.success) {
+          const saved = draft.data;
+          setCandidateId(saved.candidateId);
+          setDraftChatId(saved.chatId);
+          setDestination(saved.destination);
+          setIntendedIntake(saved.intendedIntake);
+          setDraftRestored(true);
+          if (saved.catalogue && saved.candidateId.startsWith("cricos:")) {
+            loadCatalogue(saved.catalogue, 0, [
+              saved.candidateId.slice("cricos:".length),
+            ]).catch(() => undefined);
+          } else {
+            setShowEarlierScopes(true);
+          }
+        }
+      } catch {
+        setDraftStorageUnavailable(true);
+      }
+    }
+    setDraftStorageReady(true);
+  }, [draftKey, loadCatalogue]);
+
+  const catalogueScope = catalogue.result?.scope;
+  useEffect(() => {
+    if (!draftKey || !draftStorageReady) {
+      return;
+    }
+    try {
+      if (candidateId) {
+        if (candidateId.startsWith("cricos:") && !catalogueScope) {
+          return;
+        }
+        localStorage.setItem(
+          draftKey,
+          JSON.stringify({
+            candidateId,
+            destination,
+            intendedIntake,
+            chatId: draftChatId,
+            catalogue: candidateId.startsWith("cricos:")
+              ? catalogueScope
+              : undefined,
+          })
+        );
+      } else {
+        localStorage.removeItem(draftKey);
+      }
+    } catch {
+      setDraftStorageUnavailable(true);
+    }
+  }, [
+    candidateId,
+    catalogueScope,
+    destination,
+    draftChatId,
+    draftKey,
+    draftStorageReady,
+    intendedIntake,
+  ]);
   const legacyScopeKey = courseResearchWorkspaceContextKey({
     chatId,
     projectId,
@@ -369,9 +464,11 @@ export function CourseResearchWorkspace({
       scopeGeneration.current += 1;
       setResearchView("all");
       setSubjectFilter("");
-      setCandidateId(null);
-      setDestination("");
-      setIntendedIntake(undefined);
+      if (!catalogueViewerId) {
+        setCandidateId(null);
+        setDestination("");
+        setIntendedIntake(undefined);
+      }
       setCataloguePreview(null);
       if (!catalogueViewerId) {
         setShortlist(new Set());
@@ -385,6 +482,8 @@ export function CourseResearchWorkspace({
       setBusyCandidate(null);
       setConfirming(false);
       setStatusMessage(null);
+      setPreviewFailed(false);
+      requestPending.current = false;
     }
     return () => {
       scopeGeneration.current += 1;
@@ -483,7 +582,9 @@ export function CourseResearchWorkspace({
     (candidate) => candidate.candidateId === candidateId
   );
   const selectedResearch =
-    selectedCandidate && !isCatalogueCard(selectedCandidate)
+    selectedCandidate &&
+    !isCatalogueCard(selectedCandidate) &&
+    draftChatId === chatId
       ? selectedCandidate
       : null;
   const resultId = result?.assistantMessageId;
@@ -562,23 +663,35 @@ export function CourseResearchWorkspace({
     destination === "new" ||
     schools.some((school) => school.id === destination);
   const phase = courseGuidePhase({
-    current,
+    current: current || Boolean(catalogue.result) || Boolean(selectedResearch),
     pending: confirming || busyCandidate !== null,
-    preview: Boolean(proposal && confirmationToken),
+    preview: Boolean((proposal && confirmationToken) || cataloguePreview),
     candidate: Boolean(selectedCandidate),
     destination: validDestination,
     intakeReviewed: intendedIntake !== undefined,
+    previewFailed,
   });
   useEffect(() => {
-    if (resultId) {
+    if (resultId || (exploratory && (catalogueScope || candidateId))) {
       onGuideChange?.({
         resultId,
         scopeKey: legacyScopeKey,
         phase,
         candidateLabel,
       });
+    } else {
+      onGuideChange?.(null);
     }
-  }, [candidateLabel, legacyScopeKey, onGuideChange, phase, resultId]);
+  }, [
+    candidateLabel,
+    candidateId,
+    catalogueScope,
+    exploratory,
+    legacyScopeKey,
+    onGuideChange,
+    phase,
+    resultId,
+  ]);
   const locations = [
     ...new Set(
       candidates
@@ -672,6 +785,7 @@ export function CourseResearchWorkspace({
   ) {
     const sourceResult = batchByCandidate.get(candidate.candidateId)?.batch;
     if (
+      requestPending.current ||
       !sourceResult ||
       !isCurrentBatch(sourceResult) ||
       !chatId ||
@@ -774,9 +888,77 @@ export function CourseResearchWorkspace({
     }
   }
 
+  function setCoursePreviewError(code: string) {
+    setPreviewFailed(true);
+    setStatusMessage(
+      code === "same_origin_required"
+        ? isChinese
+          ? "此网站地址的预览请求被拒绝。请从您登录的网站重新进入项目，或联系支持。"
+          : "The preview was rejected for this site address. Reopen the Project from the site where you signed in, or contact support."
+        : code === "linked_matter_conflict"
+          ? isChinese
+            ? "该申请已关联其他事项。请选择新建申请。"
+            : "This application is linked to another matter. Choose a new application."
+          : [
+                "active_step_selection_invalid",
+                "active_step_selection_stale",
+                "candidate_not_current_or_not_found",
+                "target_revision_changed",
+                "catalogue_snapshot_changed",
+              ].includes(code)
+            ? isChinese
+              ? "项目或课程结果已更新。请刷新工作区并核对课程草稿。"
+              : "The Project or course results have changed. Refresh the workspace and check the course draft."
+            : isChinese
+              ? "暂无法创建预览。课程草稿中的输入已保留。"
+              : "A preview could not be created. Your course draft is still available."
+    );
+  }
+
+  function clearDraft() {
+    setCandidateId(null);
+    setDestination("");
+    setIntendedIntake(undefined);
+    setDraftChatId(null);
+    setDraftRestored(false);
+    setPreviewFailed(false);
+    setStatusMessage(null);
+    setProposal(null);
+    setConfirmationToken(null);
+    setCataloguePreview(null);
+    try {
+      if (draftKey) {
+        localStorage.removeItem(draftKey);
+      }
+    } catch {
+      // The in-memory draft has already been cleared.
+    }
+  }
+
+  function chooseCandidate(candidate: DisplayCandidate) {
+    const fromCatalogue = isCatalogueCard(candidate);
+    setCandidateId(candidate.candidateId);
+    setDraftChatId(fromCatalogue ? null : chatId);
+    if (fromCatalogue) {
+      setDestination("new");
+    }
+    setDraftRestored(false);
+    setPreviewFailed(false);
+    setProposal(null);
+    setConfirmationToken(null);
+    setCataloguePreview(null);
+    setStatusMessage(null);
+    requestAnimationFrame(() => {
+      if (formRef.current) {
+        bringWorkspaceControlIntoView(formRef.current);
+      }
+    });
+  }
+
   async function createSelectionPreview(candidate: CourseResearchCandidateV1) {
     const sourceResult = batchByCandidate.get(candidate.candidateId)?.batch;
     if (
+      requestPending.current ||
       !sourceResult ||
       !isCurrentBatch(sourceResult) ||
       !chatId ||
@@ -785,8 +967,10 @@ export function CourseResearchWorkspace({
       return;
     }
     const requestGeneration = scopeGeneration.current;
+    requestPending.current = true;
     setBusyCandidate(candidate.candidateId);
     setStatusMessage(null);
+    setPreviewFailed(false);
     setProposal(null);
     setConfirmationToken(null);
     try {
@@ -840,27 +1024,21 @@ export function CourseResearchWorkspace({
       }
       const code =
         error instanceof Error ? error.message : "proposal_unavailable";
-      setStatusMessage(
-        code === "linked_matter_conflict"
-          ? isChinese
-            ? "该学校已关联录取或学生签证事项。当前服务不支持在更换课程时安全迁移这些记录。"
-            : "This School Application is linked to Admissions or Student 500 records. The current services cannot safely migrate those records with a course replacement."
-          : isChinese
-            ? "无法创建课程修改预览。请刷新工作区后重试。"
-            : "A course selection preview could not be created. Refresh the workspace and try again."
-      );
+      setCoursePreviewError(code);
     } finally {
       if (scopeGeneration.current === requestGeneration) {
+        requestPending.current = false;
         setBusyCandidate(null);
       }
     }
   }
 
   async function confirmSelection() {
-    if (!confirmationToken) {
+    if (!confirmationToken || requestPending.current) {
       return;
     }
     const requestGeneration = scopeGeneration.current;
+    requestPending.current = true;
     setConfirming(true);
     setStatusMessage(null);
     try {
@@ -884,8 +1062,7 @@ export function CourseResearchWorkspace({
       if (scopeGeneration.current !== requestGeneration) {
         return;
       }
-      setProposal(null);
-      setConfirmationToken(null);
+      clearDraft();
       setStatusMessage(
         isChinese
           ? "已保存并从业务服务重新读取。工作流正在刷新。"
@@ -902,6 +1079,7 @@ export function CourseResearchWorkspace({
       }
     } finally {
       if (scopeGeneration.current === requestGeneration) {
+        requestPending.current = false;
         setConfirming(false);
       }
     }
@@ -910,7 +1088,10 @@ export function CourseResearchWorkspace({
   async function submitCatalogueSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const query = queryFromCatalogueForm(event.currentTarget);
-    if (await catalogue.load({ query }, 0)) {
+    const pins = candidateId?.startsWith("cricos:")
+      ? [candidateId.slice("cricos:".length)]
+      : [];
+    if (await catalogue.load({ query }, 0, pins)) {
       setResearchView("all");
       setTextFilter("");
       setSubjectFilter("");
@@ -919,7 +1100,6 @@ export function CourseResearchWorkspace({
       setShowEarlierScopes(false);
       setShortlist(new Set());
       setCompareIds([]);
-      setCandidateId(null);
       setProposal(null);
       setConfirmationToken(null);
       setCataloguePreview(null);
@@ -930,7 +1110,13 @@ export function CourseResearchWorkspace({
     if (!catalogue.result) {
       return;
     }
-    const pins = [...new Set([...shortlist, ...compareIds])]
+    const pins = [
+      ...new Set([
+        ...(candidateId ? [candidateId] : []),
+        ...shortlist,
+        ...compareIds,
+      ]),
+    ]
       .filter((key) => key.startsWith("cricos:"))
       .map((key) => key.slice("cricos:".length))
       .slice(0, 24);
@@ -962,10 +1148,12 @@ export function CourseResearchWorkspace({
   }
 
   async function cataloguePrepare(course: CatalogueMatch) {
-    if (!catalogue.result || !exploratory) {
+    if (!catalogue.result || !exploratory || requestPending.current) {
       return;
     }
     const generation = scopeGeneration.current;
+    requestPending.current = true;
+    setPreviewFailed(false);
     setBusyCandidate(course.id);
     setStatusMessage(null);
     try {
@@ -975,41 +1163,45 @@ export function CourseResearchWorkspace({
         action: "preview",
         id: course.id,
         snapshot: catalogue.result.scope.snapshot,
+        intendedIntake: intendedIntake?.trim() || null,
       });
       if (generation === scopeGeneration.current) {
         setCataloguePreview(preview);
       }
-    } catch {
+    } catch (error) {
       if (generation === scopeGeneration.current) {
-        setStatusMessage(
-          isChinese
-            ? "学校申请预览暂不可用。"
-            : "School preparation preview is unavailable."
+        setCoursePreviewError(
+          error instanceof Error ? error.message : "preview_unavailable"
         );
       }
     } finally {
       if (generation === scopeGeneration.current) {
+        requestPending.current = false;
         setBusyCandidate(null);
       }
     }
   }
 
   async function confirmCataloguePreparation() {
-    if (!cataloguePreview) {
+    if (!cataloguePreview || requestPending.current) {
       return;
     }
     const generation = scopeGeneration.current;
+    requestPending.current = true;
     setConfirming(true);
     try {
-      const { targetId } = await courseCatalogueRequest<{ targetId: string }>(
-        projectId,
-        {
-          action: "confirm",
-          confirmationToken: cataloguePreview.confirmationToken,
-        }
-      );
+      const { targetId, readback } = await courseCatalogueRequest<{
+        targetId: string;
+        readback: string;
+      }>(projectId, {
+        action: "confirm",
+        confirmationToken: cataloguePreview.confirmationToken,
+      });
+      if (readback !== "verified" || typeof targetId !== "string") {
+        throw new Error("confirmation_failed");
+      }
       if (generation === scopeGeneration.current) {
-        setCataloguePreview(null);
+        clearDraft();
         onApplied(targetId);
       }
     } catch {
@@ -1022,6 +1214,7 @@ export function CourseResearchWorkspace({
       }
     } finally {
       if (generation === scopeGeneration.current) {
+        requestPending.current = false;
         setConfirming(false);
       }
     }
@@ -1052,60 +1245,13 @@ export function CourseResearchWorkspace({
         {isChinese ? "学校与专业探索" : "School and course discovery"}
       </h3>
       {catalogueViewerId ? (
-        <>
-          <CourseCatalogueSearch
-            catalogue={catalogue}
-            locale={locale}
-            onSearch={submitCatalogueSearch}
-          />
-          {cataloguePreview ? (
-            <section
-              className="rounded-lg border border-blue-300 p-3 text-sm"
-              data-testid="catalogue-preparation-preview"
-              ref={cataloguePreviewRef}
-              tabIndex={-1}
-            >
-              <h4 className="font-semibold">
-                {isChinese
-                  ? "审核新学校申请草稿"
-                  : "Review new School Application draft"}
-              </h4>
-              <p>
-                {cataloguePreview.course.institution} ·{" "}
-                {cataloguePreview.course.title}
-              </p>
-              <p className="text-xs">
-                CRICOS {cataloguePreview.course.courseCode} ·{" "}
-                {cataloguePreview.snapshotDate}
-              </p>
-              <p className="text-xs">
-                {isChinese
-                  ? "将作为客户确认的草稿保存。"
-                  : "This saves a customer-confirmed draft for preparation."}
-              </p>
-              <div className="mt-2 flex gap-2">
-                <button
-                  className="rounded border px-2.5 py-1.5"
-                  disabled={confirming}
-                  onClick={() => setCataloguePreview(null)}
-                  type="button"
-                >
-                  {isChinese ? "取消" : "Cancel"}
-                </button>
-                <button
-                  className="rounded bg-blue-800 px-2.5 py-1.5 text-white disabled:opacity-50"
-                  disabled={confirming}
-                  onClick={confirmCataloguePreparation}
-                  type="button"
-                >
-                  {isChinese ? "确认并保存" : "Confirm and save"}
-                </button>
-              </div>
-            </section>
-          ) : null}
-        </>
+        <CourseCatalogueSearch
+          catalogue={catalogue}
+          locale={locale}
+          onSearch={submitCatalogueSearch}
+        />
       ) : null}
-      {candidates.length > 0 ? (
+      {candidates.length > 0 || candidateId ? (
         <>
           <fieldset
             aria-label={isChinese ? "课程研究视图" : "Course research views"}
@@ -1279,10 +1425,14 @@ export function CourseResearchWorkspace({
                 : "No candidates match these filters."}
             </p>
           ) : null}
-          {statusMessage && catalogueViewerId ? (
+          {statusMessage && !candidateId && catalogueViewerId ? (
             <output className="text-xs text-slate-700">{statusMessage}</output>
           ) : null}
-          <div className="space-y-3">
+          <div
+            className="space-y-3"
+            data-testid="course-result-choices"
+            tabIndex={-1}
+          >
             {displayed.map((candidate) => {
               const isShortlisted = shortlist.has(candidate.candidateId);
               const isCompared = compareIds.includes(candidate.candidateId);
@@ -1295,13 +1445,14 @@ export function CourseResearchWorkspace({
                     locale={locale}
                     onCompare={() => toggleCompare(candidate.candidateId)}
                     onPrepare={
-                      exploratory
-                        ? () => cataloguePrepare(candidate.catalogue)
-                        : null
+                      exploratory ? () => chooseCandidate(candidate) : null
                     }
                     onShortlist={() => toggleShortlist(candidate.candidateId)}
                     prepareBusy={busyCandidate !== null || confirming}
                     searchLocation={catalogue.result.scope.query.location}
+                    selectedForPreparation={
+                      candidateId === candidate.candidateId
+                    }
                     shortlisted={isShortlisted}
                     source={catalogue.result}
                   />
@@ -1386,15 +1537,7 @@ export function CourseResearchWorkspace({
                         confirming ||
                         !chatId
                       }
-                      onClick={() => {
-                        setCandidateId(candidate.candidateId);
-                        setProposal(null);
-                        setConfirmationToken(null);
-                        setStatusMessage(null);
-                        if (formRef.current) {
-                          bringWorkspaceControlIntoView(formRef.current);
-                        }
-                      }}
+                      onClick={() => chooseCandidate(candidate)}
                       type="button"
                     >
                       {candidateId === candidate.candidateId
@@ -1671,23 +1814,53 @@ export function CourseResearchWorkspace({
               </p>
             </section>
           ) : null}
-          {current || selectedResearch ? (
+          {candidateId || current ? (
             <fieldset
               className="grid gap-2 rounded-lg border border-slate-200 p-3"
               ref={formRef}
             >
               <legend className="text-xs font-semibold">
-                {isChinese ? "保存课程前" : "Before saving a course"}
+                {isChinese ? "课程选择草稿" : "Course selection draft"}
               </legend>
+              <p
+                className="text-xs text-slate-600"
+                data-testid="course-draft-status"
+              >
+                {draftStorageUnavailable
+                  ? isChinese
+                    ? "此浏览器无法保留草稿。离开前请确认保存。"
+                    : "This browser cannot keep this draft. Confirm and save before leaving."
+                  : draftRestored
+                    ? isChinese
+                      ? "已从此浏览器恢复未保存的草稿。请核对课程和保存位置。"
+                      : "Unconfirmed draft recovered from this browser. Check the course and destination."
+                    : isChinese
+                      ? "确认前，这只是此浏览器上的草稿。"
+                      : "This is a draft on this browser until you confirm and save."}
+              </p>
+              {candidateId && !selectedCandidate ? (
+                <output className="text-xs text-amber-800">
+                  {isChinese
+                    ? "正在核对已选择的课程。如仍不可用，请重新选择。"
+                    : "Checking the draft course. Choose it again if it remains unavailable."}
+                </output>
+              ) : null}
               {exploratory ? (
                 <label className="grid gap-1 text-xs">
                   {isChinese ? "保存到" : "Save to"}
                   <select
                     className="min-h-9 rounded border px-2"
                     data-testid="course-save-destination"
-                    disabled={busyCandidate !== null || confirming}
+                    disabled={
+                      busyCandidate !== null ||
+                      confirming ||
+                      Boolean(
+                        selectedCandidate && isCatalogueCard(selectedCandidate)
+                      )
+                    }
                     onChange={(event) => {
                       setDestination(event.target.value);
+                      setPreviewFailed(false);
                       setProposal(null);
                       setConfirmationToken(null);
                     }}
@@ -1717,6 +1890,8 @@ export function CourseResearchWorkspace({
                   maxLength={120}
                   onChange={(event) => {
                     setIntendedIntake(event.target.value);
+                    setCataloguePreview(null);
+                    setPreviewFailed(false);
                     setProposal(null);
                     setConfirmationToken(null);
                   }}
@@ -1728,6 +1903,8 @@ export function CourseResearchWorkspace({
                 disabled={busyCandidate !== null || confirming}
                 onClick={() => {
                   setIntendedIntake("");
+                  setCataloguePreview(null);
+                  setPreviewFailed(false);
                   setProposal(null);
                   setConfirmationToken(null);
                 }}
@@ -1743,13 +1920,24 @@ export function CourseResearchWorkspace({
                 className="min-h-9 justify-self-start rounded-md bg-blue-900 px-3 text-sm font-semibold text-white disabled:opacity-50"
                 data-testid="course-preview-action"
                 disabled={
-                  !selectedResearch ||
+                  !(selectedCandidate && isCatalogueCard(selectedCandidate)
+                    ? catalogueScope && exploratory
+                    : selectedResearch &&
+                      isCurrentBatch(
+                        batchByCandidate.get(selectedResearch.candidateId)
+                          ?.batch
+                      )) ||
                   !validDestination ||
+                  intendedIntake === undefined ||
                   busyCandidate !== null ||
                   confirming
                 }
                 onClick={() => {
-                  if (selectedResearch) {
+                  if (selectedCandidate && isCatalogueCard(selectedCandidate)) {
+                    cataloguePrepare(selectedCandidate.catalogue).catch(
+                      () => undefined
+                    );
+                  } else if (selectedResearch) {
                     createSelectionPreview(selectedResearch).catch(
                       () => undefined
                     );
@@ -1759,6 +1947,32 @@ export function CourseResearchWorkspace({
               >
                 {isChinese ? "预览申请修改" : "Preview application changes"}
               </button>
+              {statusMessage ? (
+                <output className="text-xs text-amber-900">
+                  {statusMessage}
+                </output>
+              ) : null}
+              <div className="flex flex-wrap gap-3 text-xs">
+                {previewFailed && onRefresh ? (
+                  <button
+                    className="text-blue-800 underline"
+                    onClick={onRefresh}
+                    type="button"
+                  >
+                    {isChinese ? "刷新工作区" : "Refresh workspace"}
+                  </button>
+                ) : null}
+                {candidateId ? (
+                  <button
+                    className="text-blue-800 underline disabled:opacity-50"
+                    disabled={confirming || busyCandidate !== null}
+                    onClick={clearDraft}
+                    type="button"
+                  >
+                    {isChinese ? "丢弃草稿" : "Discard draft"}
+                  </button>
+                ) : null}
+              </div>
               <p className="text-xs text-slate-600">
                 {isChinese
                   ? "研究显示的时间仅供参考。更换学校或课程时，如未填写计划，入学时间将留待确认。"
@@ -1766,10 +1980,60 @@ export function CourseResearchWorkspace({
               </p>
             </fieldset>
           ) : null}
-          {statusMessage && !catalogueViewerId ? (
+          {statusMessage && !candidateId && !catalogueViewerId ? (
             <output className="block rounded-lg bg-slate-50 p-2 text-xs leading-5 text-slate-700">
               {statusMessage}
             </output>
+          ) : null}
+          {cataloguePreview ? (
+            <section
+              className="rounded-lg border border-blue-300 p-3 text-sm"
+              data-testid="course-selection-preview"
+              ref={cataloguePreviewRef}
+              tabIndex={-1}
+            >
+              <h4 className="font-semibold">
+                {isChinese
+                  ? "审核新学校申请草稿"
+                  : "Review new School Application draft"}
+              </h4>
+              <p>
+                {cataloguePreview.course.institution} ·{" "}
+                {cataloguePreview.course.title}
+              </p>
+              <p className="text-xs">
+                CRICOS {cataloguePreview.course.courseCode} ·{" "}
+                {cataloguePreview.snapshotDate}
+              </p>
+              <p className="text-xs" data-testid="catalogue-preview-intake">
+                {isChinese ? "计划入学时间" : "Intended intake"} ·{" "}
+                {cataloguePreview.intendedIntake ??
+                  (isChinese ? "暂不确定" : "Unresolved")}
+              </p>
+              <p className="text-xs">
+                {isChinese
+                  ? "将作为客户确认的草稿保存。"
+                  : "This saves a customer-confirmed draft for preparation."}
+              </p>
+              <div className="mt-2 flex gap-2">
+                <button
+                  className="rounded border px-2.5 py-1.5"
+                  disabled={confirming}
+                  onClick={() => setCataloguePreview(null)}
+                  type="button"
+                >
+                  {isChinese ? "取消" : "Cancel"}
+                </button>
+                <button
+                  className="rounded bg-blue-800 px-2.5 py-1.5 text-white disabled:opacity-50"
+                  disabled={confirming}
+                  onClick={confirmCataloguePreparation}
+                  type="button"
+                >
+                  {isChinese ? "确认并保存" : "Confirm and save"}
+                </button>
+              </div>
+            </section>
           ) : null}
           {proposal && confirmationToken ? (
             <section
