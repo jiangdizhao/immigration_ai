@@ -1,6 +1,7 @@
 import { DEFAULT_CHAT_MODEL } from "../ai/models";
 import type { AssistantMode } from "../assistant-mode";
 import type { ActiveStepSelectionV1 } from "../workspace/active-step-context";
+import type { CourseTurn } from "../workspace/course-turn";
 
 /**
  * Phase 12 Stage 2 hotfix — request construction for one widget turn.
@@ -28,6 +29,7 @@ export type WidgetTurnRequestBody = {
   policySlug?: string;
   /** Browser task selection is only an untrusted server-validated hint. */
   activeStepSelection?: ActiveStepSelectionV1;
+  courseTurn?: CourseTurn;
   messages: Array<{
     id: string;
     role: string;
@@ -76,6 +78,7 @@ export function buildWidgetTurnRequestBody(input: {
   messages: Array<{ id: string; role: string; text: string }>;
   selectedChatModel?: string;
   activeStepSelection?: ActiveStepSelectionV1 | null;
+  courseTurn?: CourseTurn;
 }): WidgetTurnRequestBody {
   const body: WidgetTurnRequestBody = {
     id: input.conversationId,
@@ -100,6 +103,9 @@ export function buildWidgetTurnRequestBody(input: {
   }
   if (input.activeStepSelection) {
     body.activeStepSelection = input.activeStepSelection;
+  }
+  if (input.courseTurn) {
+    body.courseTurn = input.courseTurn;
   }
   return body;
 }

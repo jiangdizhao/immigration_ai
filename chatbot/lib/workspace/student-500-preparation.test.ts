@@ -517,3 +517,21 @@ test("GS edits remain dirty only while they differ from the recorded draft", () 
     true
   );
 });
+
+test("restored GS wording and untouched placeholders leave navigation unlocked", () => {
+  const sections = [
+    { sectionKey: "study", text: "Recorded text", source: "customer_edited" },
+    { sectionKey: "future", text: "Needs information", source: "missing" },
+  ];
+  assert.equal(
+    hasUnsavedPreparationEdits(sections, {
+      study: " Recorded text\r\n",
+      future: "",
+    }),
+    false
+  );
+  assert.equal(
+    hasUnsavedPreparationEdits(sections, { future: "My plans" }),
+    true
+  );
+});

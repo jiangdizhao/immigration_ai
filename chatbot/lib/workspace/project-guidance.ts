@@ -388,8 +388,8 @@ function schoolGuidance(
           "review",
           ["Compare courses for this application", "比较此申请的课程选项"],
           [
-            "Inspect the current results and sources. If you need more options, send a question in Legal Check.",
-            "请查看当前研究结果及来源。如需更多选项，可使用 Legal Check 核对模式提问。",
+            "Inspect the current results and sources. If you need more options, ask a follow-up in this conversation.",
+            "请查看当前研究结果及来源。如需更多选项，可在当前对话中继续提问。",
           ]
         ),
         alternative: {
@@ -443,37 +443,38 @@ function schoolGuidance(
   if (admissionsContinuation) {
     return admissionsContinuation;
   }
-  if (
-    !school.package?.usable &&
-    node.actions.some(
-      (action) => action.code === "add_application_reference"
-    ) &&
-    journey.sources.some(
-      (source) =>
-        (source.key === "projectFacts" || source.key === "projectDocuments") &&
-        source.state === "available"
-    )
-  ) {
-    return next(
-      "resolve",
-      ["Review supporting material", "查看支持材料"],
-      [
-        "Open supporting materials, choose an available Project fact or document, and add it to this School Application.",
-        "打开支持材料，选择可用的项目事实或文件，然后将其添加到本学校申请。",
-      ],
-      here("school-supporting-materials")
-    );
-  }
   if (school.package?.usable) {
-    return next(
-      "review",
-      ["Review the saved preparation package", "查看已保存的准备材料包"],
-      [
-        "You can review the current version and check service or submission options where available.",
-        "您可以查看当前版本，并在功能可用时查看服务或递交选项。",
-      ],
-      focus(node, "applications", "school-application-detail")
+    const parallelVisa = journey.nodes.find(
+      (entry) =>
+        entry.kind === "student500_application" &&
+        entry.progress !== "archived" &&
+        entry.record &&
+        "preparation" in entry.record &&
+        entry.record.preparation.state === "available"
     );
+    return {
+      ...next(
+        "wait",
+        ["School preparation package is current", "学校准备材料包为当前版本"],
+        [
+          "Check any open evidence requirements separately. Record external outcomes only when received.",
+          "请单独核对仍缺少的证据，收到外部结果后再记录。",
+        ]
+      ),
+      alternative: parallelVisa
+        ? {
+            label: [
+              "Continue Student 500 preparation",
+              "继续 Student 500 准备",
+            ],
+            destination: focus(parallelVisa, "student500", "student500-detail"),
+          }
+        : undefined,
+      assistance: {
+        label: ["View the saved package", "查看已保存的材料包"],
+        destination: here("school-application-detail"),
+      },
+    };
   }
   const result = next(
     "continue",
@@ -601,6 +602,7 @@ function admissionGuidance(
   if (
     available?.preparationVersion &&
     available.preparationConfirmed === false &&
+    step !== "admissions_requirements" &&
     step !== "offer_coe_evidence"
   ) {
     return next(
@@ -625,66 +627,247 @@ function admissionGuidance(
       "agent_submission",
     ].includes(entry.actionKind)
   );
-  const outstanding = available?.requirements.some(
-    (entry) =>
-      ["missing", "conflicting"].includes(entry.status) ||
-      (Boolean(step) && entry.status === "unverified")
-  );
-  if (!step && available?.preparationConfirmed && !outstanding) {
-    return next(
-      "wait",
-      ["Admissions draft is confirmed", "入学准备草稿已确认"],
-      [
-        "Check any remaining independent verification and record an external outcome only when received.",
-        "请按需完成独立核验，并在收到外部结果后再记录。",
-      ]
+  const outstanding =
+    available?.requirements.filter(
+      (entry) =>
+        entry.required !== false &&
+        (!entry.appliesTo ||
+          entry.appliesTo === "both" ||
+          entry.appliesTo === available.serviceMode) &&
+        ["missing", "conflicting", "unknown", "unverified"].includes(
+          entry.status
+        )
+    ) ?? [];
+  const issue = (code: string) =>
+    outstanding.find((entry) => entry.code === code);
+  const sourceAvailable = (key: "projectDocuments" | "projectFacts") =>
+    journey.sources.some(
+      (source) => source.key === key && source.state === "available"
     );
-  }
-  if (outstanding && !independent && step !== "offer_coe_evidence") {
-    const materialsAvailable =
-      linkedSchool &&
-      journey.sources.some(
-        (source) =>
-          (source.key === "projectFacts" ||
-            source.key === "projectDocuments") &&
-          source.state === "available"
-      );
+  const documentAvailable = sourceAvailable("projectDocuments");
+  const factAvailable = sourceAvailable("projectFacts");
+  const parallelVisa = journey.nodes.find(
+    (entry) =>
+      entry.kind === "student500_application" &&
+      entry.progress !== "archived" &&
+      entry.record &&
+      "preparation" in entry.record &&
+      entry.record.preparation.state === "available"
+  );
+  const confirmedDraft =
+    available?.preparationConfirmed ??
+    available?.preparationState === "customer_confirmed";
+  const savedDraftLink =
+    available?.preparationVersion || confirmedDraft
+      ? {
+          label: [
+            "View the saved Admissions draft",
+            "查看已保存的入学草稿",
+          ] as Copy,
+          destination: here("admissions-draft"),
+        }
+      : undefined;
+  const continuePreparation = confirmedDraft
+    ? undefined
+    : available?.preparationVersion ||
+        available?.preparationState === "ready_for_customer_review"
+      ? {
+          label: [
+            "Review and confirm the current draft",
+            "审核并确认当前草稿",
+          ] as Copy,
+          destination: here("admissions-draft"),
+        }
+      : {
+          label: ["Prepare the Admissions draft", "准备入学草稿"] as Copy,
+          destination: here("admissions-prepare"),
+        };
+  const visaAlternative = parallelVisa
+    ? {
+        label: [
+          "Continue Student 500 preparation",
+          "继续 Student 500 准备",
+        ] as Copy,
+        destination: focus(parallelVisa, "student500", "student500-detail"),
+      }
+    : undefined;
+  if (
+    step !== "offer_coe_evidence" &&
+    confirmedDraft &&
+    outstanding.length === 0
+  ) {
     return {
       ...next(
+        "wait",
+        ["Admissions draft is confirmed", "入学准备草稿已确认"],
+        [
+          "Check any remaining independent verification and record an external outcome only when received.",
+          "请按需完成独立核验，并在收到外部结果后再记录。",
+        ]
+      ),
+      alternative: visaAlternative,
+      assistance: savedDraftLink,
+    };
+  }
+  if (outstanding.length > 0 && !independent && step !== "offer_coe_evidence") {
+    if (
+      linkedSchool &&
+      issue("application_target_complete")?.status === "missing"
+    ) {
+      return next(
         "resolve",
         [
-          "Work through outstanding Admissions requirements",
-          "处理尚未完成的入学要求",
+          "Complete the linked School application details",
+          "补全关联学校申请资料",
         ],
-        materialsAvailable
-          ? [
-              "Check the missing and unverified items. Use supporting materials in the linked School Application where relevant, then review or rebuild the current draft.",
-              "先查看缺失和未核实的项目，按需在关联学校申请中补充支持材料，再审核或重新生成当前草稿。",
-            ]
-          : [
-              "Check the missing and unverified items. Where Project facts or documents are unavailable, review the draft and check what you can obtain directly from the school.",
-              "请查看缺失和未核实的项目。项目事实或文件不可用时，可先查看草稿，并向学校核实可获取的资料。",
+        [
+          "Check the institution, course and intended intake on the linked School.",
+          "请核对关联学校申请的学校、课程和计划入学时间。",
+        ],
+        focus(linkedSchool, "applications", "school-application-edit-open")
+      );
+    }
+    if (
+      linkedSchool &&
+      issue("preparation_package_usable")?.status === "missing"
+    ) {
+      return next(
+        "resolve",
+        ["Prepare the linked School package", "准备关联学校材料包"],
+        [
+          "Review the saved School details and build the package before preparing Admissions.",
+          "核对已保存的学校申请资料并生成材料包，然后继续入学准备。",
+        ],
+        focus(linkedSchool, "applications", "school-application-build-package")
+      );
+    }
+    const missingDocument =
+      issue("evidence_document_available")?.status === "missing";
+    const factIssue = issue("evidence_fact_available");
+    if (factIssue?.status === "conflicting" && factAvailable) {
+      return {
+        ...next(
+          "resolve",
+          ["Review conflicting Project facts", "核对冲突的项目事实"],
+          [
+            "Resolve the conflicting facts before using them in Admissions preparation.",
+            "请先核对并处理冲突的事实，再用于入学准备。",
+          ],
+          { view: "documents", control: "project-facts-panel" }
+        ),
+        alternative: visaAlternative,
+      };
+    }
+    if (missingDocument) {
+      if (documentAvailable && linkedSchool) {
+        return {
+          ...next(
+            "resolve",
+            [
+              "Associate an authorized document with the linked School",
+              "为关联学校申请添加已授权文件",
             ],
-        here("admissions-requirements")
+            [
+              "Select an eligible current document from this Project. The Admissions requirement updates after the reference is saved.",
+              "选择项目中当前合格的文件。保存关联后会更新入学要求。",
+            ],
+            focus(linkedSchool, "applications", "school-supporting-materials")
+          ),
+          upload: {
+            label: ["Upload supporting materials", "上传支持材料"],
+            destination: {
+              view: "documents",
+              nodeId: node.id,
+              control: "project-document-upload",
+            },
+          },
+          alternative: continuePreparation,
+        };
+      }
+      return {
+        ...next(
+          "unavailable",
+          [
+            "An authorized supporting document is still missing",
+            "仍缺少已授权的支持文件",
+          ],
+          [
+            continuePreparation || visaAlternative
+              ? "Trusted Project document processing is unavailable for this case. The requirement stays open while you continue other preparation."
+              : "Trusted Project document processing is unavailable. No further action for this requirement is available here. Ask the school what it can provide.",
+            continuePreparation || visaAlternative
+              ? "此个案暂无法使用受信任的项目文件处理。您可继续其他准备工作，文件要求仍待处理。"
+              : "此个案暂无法使用受信任的项目文件处理。当前没有可在此完成的操作，请向学校核实可提供的文件。",
+          ]
+        ),
+        alternative: continuePreparation ?? visaAlternative,
+        assistance: confirmedDraft ? savedDraftLink : visaAlternative,
+      };
+    }
+    if (factIssue?.status === "missing" && linkedSchool && factAvailable) {
+      return {
+        ...next(
+          "resolve",
+          [
+            "Associate reviewed information with the linked School",
+            "为关联学校申请添加已核对的信息",
+          ],
+          [
+            "Use a relevant authorized Project fact, or continue preparing the draft with the information you have.",
+            "可添加相关且已授权的项目事实，或使用现有信息继续准备草稿。",
+          ],
+          focus(linkedSchool, "applications", "school-supporting-materials")
+        ),
+        alternative: continuePreparation,
+      };
+    }
+    if (
+      continuePreparation &&
+      issue("customer_confirmation_recorded")?.status === "missing"
+    ) {
+      return next(
+        "continue",
+        continuePreparation.label,
+        [
+          "Check the recorded information. Confirm a draft only after reviewing it.",
+          "请核对记录的信息，审核草稿后再确认。",
+        ],
+        continuePreparation.destination
+      );
+    }
+    if (
+      issue("education_source_resolved") ||
+      issue("outcome_pathway_present")
+    ) {
+      return {
+        ...next(
+          "wait",
+          [
+            "Check the remaining information directly with the school",
+            "向学校核实其余资料",
+          ],
+          [
+            "The recorded evidence does not establish this requirement or outcome. You can still work on other available preparation.",
+            "当前记录的证据尚不能确定此项要求或结果。您仍可继续其他可用的准备工作。",
+          ]
+        ),
+        alternative: visaAlternative ?? continuePreparation,
+      };
+    }
+    return {
+      ...next(
+        "wait",
+        [
+          "An Admissions requirement still needs verification",
+          "仍有入学要求待核实",
+        ],
+        [
+          "Review what is known and continue with available preparation. The outstanding requirement remains open.",
+          "请核对已知信息并继续可用的准备工作，尚未核实的要求仍待处理。",
+        ]
       ),
-      alternative: materialsAvailable
-        ? {
-            label: [
-              "Open supporting materials for this School",
-              "打开该学校申请的支持材料",
-            ],
-            description: [
-              "Add a relevant authorized Project fact or document to the linked School Application.",
-              "将相关的已授权项目事实或文件添加到关联学校申请。",
-            ],
-            destination: focus(
-              linkedSchool,
-              "applications",
-              "school-supporting-materials"
-            ),
-          }
-        : support,
-      assistance: materialsAvailable ? support : undefined,
+      alternative: visaAlternative ?? continuePreparation,
+      assistance: confirmedDraft ? savedDraftLink : undefined,
     };
   }
   const hasOutcome = available?.outcomes.some((outcome) => !outcome.superseded);
@@ -760,7 +943,7 @@ function admissionGuidance(
         draftReady
           ? "admissions-draft"
           : available?.preparationState === "customer_confirmed"
-            ? "admissions-requirements"
+            ? "admissions-draft"
             : "admissions-prepare"
       )
     ),
@@ -1624,7 +1807,10 @@ export function projectGuidance(
           focus(recorded, "applications", "school-application-detail")
         ),
         alternative: {
-          label: ["Open course research chat", "打开课程研究对话"],
+          label: [
+            "Research courses in this conversation",
+            "在当前对话中研究课程",
+          ],
           destination: { view: "home", openCourseChat: true },
         },
       };
@@ -1632,10 +1818,10 @@ export function projectGuidance(
     return {
       ...next(
         "start",
-        ["Open course research chat", "打开课程研究对话"],
+        ["Research courses in this conversation", "在当前对话中研究课程"],
         [
-          "In the Project Chat, choose Legal Check to research courses. You can also enter a course you already know.",
-          "在项目对话中选择 Legal Check 核对模式进行课程研究。您也可以直接录入已知课程。",
+          "Ask this Project conversation to research public courses. You can also enter a course you already know.",
+          "在当前项目对话中研究公开课程。您也可以直接录入已知课程。",
         ],
         { view: "home", openCourseChat: true }
       ),
@@ -1711,7 +1897,11 @@ export function projectGuidance(
           "Compare courses and save your choice only once you decide what to prepare.",
           "请先比较课程，确定后再保存您的选择。",
         ],
-        { view: "home", taskId: research.taskId }
+        {
+          view: "home",
+          taskId: research.taskId,
+          control: "course-research-workspace",
+        }
       )
     : null;
 }
@@ -1747,7 +1937,8 @@ export function recommendedProjectGuidance(
       };
       // A current Admissions draft still needs affirmative confirmation.
       const rank =
-        guidance.destination?.control === "admissions-draft"
+        guidance.destination?.control === "admissions-draft" &&
+        guidance.category === "review"
           ? 3
           : categoryPriority[guidance.category];
       return [{ guidance, rank }];

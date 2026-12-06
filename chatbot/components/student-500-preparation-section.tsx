@@ -1,6 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Student500ReviewedDraft } from "@/components/student-500-reviewed-draft";
 import type { BusinessSave } from "@/lib/workspace/project-guidance";
 import {
@@ -9,8 +15,10 @@ import {
   loadLinkableStudyEvidence,
   type PreparationDraftVersion,
   type PreparationErrorKind,
+  type PreparationSection,
   type PreparationSnapshot,
   type PreparationView,
+  readStudent500DraftVersion,
   resolveSchoolKindIntent,
   schoolContextRequestFromRecord,
 } from "@/lib/workspace/student-500-preparation";
@@ -28,7 +36,8 @@ export type PreparationHandlers = {
   readonly saveDraft: (
     baseDraftId: string,
     edits: readonly { readonly sectionKey: string; readonly text: string }[]
-  ) => void;
+  ) => Promise<boolean> | undefined;
+  readonly refreshDraft?: () => void;
   readonly createSnapshot: () => void;
 };
 
@@ -426,14 +435,26 @@ export function PreparationRequirements({
   );
 }
 
+function changedPreparationSections(
+  sections: readonly { sectionKey: string; text: string; source?: string }[],
+  edits: Readonly<Record<string, string>>
+) {
+  return sections.flatMap((section) => {
+    const edit = edits[section.sectionKey];
+    const original = section.source === "missing" ? "" : section.text;
+    return edit !== undefined &&
+      edit.replace(/\r\n/gu, "\n").trim() !==
+        original.replace(/\r\n/gu, "\n").trim()
+      ? [{ sectionKey: section.sectionKey, text: edit }]
+      : [];
+  });
+}
+
 export function hasUnsavedPreparationEdits(
-  sections: readonly { sectionKey: string; text: string }[],
+  sections: readonly { sectionKey: string; text: string; source?: string }[],
   edits: Readonly<Record<string, string>>
 ): boolean {
-  return Object.entries(edits).some(
-    ([key, value]) =>
-      sections.find((section) => section.sectionKey === key)?.text !== value
-  );
+  return changedPreparationSections(sections, edits).length > 0;
 }
 
 const gsSectionChinese: Readonly<Record<string, string>> = {
@@ -450,32 +471,115 @@ export function PreparationDraft({
   handlers,
   view,
   onDirtyChange,
+  saveError,
+  pending = false,
   locale = "en",
 }: {
   copy: PanelCopy;
   handlers: PreparationHandlers;
   view: PreparationView;
   onDirtyChange?: (dirty: boolean) => void;
+  saveError?: PreparationErrorKind | null;
+  pending?: boolean;
   locale?: string;
 }) {
   const latest = view.drafts.at(-1) ?? null;
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [baseDraftId, setBaseDraftId] = useState<string | null>(null);
 
-  useEffect(() => {
-    // Selecting a different draft version always resets the local edit buffer so an
-    // edit can never be applied to a version the customer is not looking at.
-    setEdits({});
-    setBaseDraftId(latest?.draftId ?? null);
-  }, [latest?.draftId]);
-
-  const base =
-    view.drafts.find((draft) => draft.draftId === baseDraftId) ?? latest;
-  const dirty = hasUnsavedPreparationEdits(base?.sections ?? [], edits);
-  useEffect(() => {
+  const [historyId, setHistoryId] = useState<string | null>(null);
+  const [history, setHistory] = useState<PreparationSection[] | null>(null);
+  const [historyFailed, setHistoryFailed] = useState(false);
+  const historyRead = useRef<AbortController | null>(null);
+  const readOnly = view.applicationStatus === "archived";
+  const zh = locale.startsWith("zh");
+  const pinnedBase = view.drafts.find((draft) => draft.draftId === baseDraftId);
+  const missingBase =
+    baseDraftId !== null && !pinnedBase && Object.keys(edits).length > 0;
+  const dirty =
+    missingBase ||
+    hasUnsavedPreparationEdits((pinnedBase ?? latest)?.sections ?? [], edits);
+  const base = dirty ? (pinnedBase ?? latest) : latest;
+  const newerVersion =
+    dirty && baseDraftId !== null && baseDraftId !== latest?.draftId;
+  useLayoutEffect(() => {
     onDirtyChange?.(dirty);
-    return () => onDirtyChange?.(false);
   }, [dirty, onDirtyChange]);
+  useLayoutEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
+  useEffect(() => {
+    if (!dirty) {
+      return;
+    }
+    function warnOnLeave(event: BeforeUnloadEvent) {
+      event.preventDefault();
+      event.returnValue = "";
+    }
+    window.addEventListener("beforeunload", warnOnLeave);
+    return () => window.removeEventListener("beforeunload", warnOnLeave);
+  }, [dirty]);
+  useEffect(() => () => historyRead.current?.abort(), []);
+
+  function setEditedSection(sectionKey: string, text: string) {
+    if (!base) {
+      return;
+    }
+    setBaseDraftId(dirty ? (baseDraftId ?? base.draftId) : base.draftId);
+    setEdits((current) => {
+      const updated = { ...current, [sectionKey]: text };
+      if (missingBase) {
+        return updated;
+      }
+      return Object.fromEntries(
+        changedPreparationSections(base.sections, updated).map((edit) => [
+          edit.sectionKey,
+          edit.text,
+        ])
+      );
+    });
+  }
+
+  async function openHistory(draftId: string) {
+    historyRead.current?.abort();
+    const request = new AbortController();
+    historyRead.current = request;
+    setHistoryId(draftId);
+    setHistory(null);
+    setHistoryFailed(false);
+    const sections = await readStudent500DraftVersion({
+      projectId: view.projectId,
+      applicationId: view.applicationId,
+      draftId,
+      signal: request.signal,
+    }).catch(() => null);
+    if (request.signal.aborted) {
+      return;
+    }
+    if (!sections) {
+      setHistoryFailed(true);
+      return;
+    }
+    setHistory(sections);
+  }
+
+  async function save() {
+    if (
+      !base ||
+      newerVersion ||
+      readOnly ||
+      pending ||
+      (!dirty && !base.stale)
+    ) {
+      return;
+    }
+    const saved = await handlers.saveDraft(
+      base.draftId,
+      changedPreparationSections(base.sections, edits)
+    );
+    if (saved === true) {
+      setEdits({});
+      setBaseDraftId(null);
+    }
+  }
 
   return (
     <div className="space-y-2 rounded-lg border border-slate-200 bg-white p-3">
@@ -485,8 +589,9 @@ export function PreparationDraft({
       {base ? (
         <div className="space-y-2" data-testid="prep-draft-editor">
           <p className="text-[11px] font-semibold text-slate-800">
-            {copy.prepDraftHeading} ·{" "}
-            {new Date(base.createdAt).toLocaleDateString()}
+            {zh ? "GS 编辑器" : "GS editor"} · {zh ? "版本" : "Version"}{" "}
+            {base.version} ·{" "}
+            {new Date(base.createdAt).toLocaleDateString(locale)}
           </p>
           {base.stale ? (
             <p
@@ -506,12 +611,13 @@ export function PreparationDraft({
               这是用于核对学习背景、选课原因和未来计划的初稿。下方保留草稿原文。请只填写您能说明的事实，并在内容准确时保存新版本。
             </p>
           ) : null}
-          {base.stale ? null : (
+          {base.stale || readOnly || newerVersion ? null : (
             <Student500ReviewedDraft
               applicationId={view.applicationId}
-              apply={(sectionKey, text) =>
-                setEdits((current) => ({ ...current, [sectionKey]: text }))
-              }
+              apply={(sectionKey, text) => {
+                setBaseDraftId(base.draftId);
+                setEdits((current) => ({ ...current, [sectionKey]: text }));
+              }}
               draftId={base.draftId}
               headings={
                 locale.startsWith("zh")
@@ -538,12 +644,11 @@ export function PreparationDraft({
               <textarea
                 className="mt-1 h-24 w-full rounded-lg border border-slate-300 px-2 py-1 text-[11px] text-slate-900"
                 data-testid={`prep-draft-section-${section.sectionKey}`}
-                onChange={(event) =>
-                  setEdits((current) => ({
-                    ...current,
-                    [section.sectionKey]: event.target.value,
-                  }))
-                }
+                disabled={pending}
+                onChange={(event) => {
+                  setEditedSection(section.sectionKey, event.target.value);
+                }}
+                readOnly={readOnly}
                 value={
                   edits[section.sectionKey] ??
                   (section.source === "missing" ? "" : section.text)
@@ -557,19 +662,73 @@ export function PreparationDraft({
             </label>
           ))}
           <p className="text-[10px] text-slate-500">{copy.prepDraftEditHint}</p>
+          {newerVersion || (dirty && saveError === "state_changed") ? (
+            <div
+              aria-live="polite"
+              className="rounded-lg bg-amber-50 p-2 text-xs text-amber-950"
+            >
+              <p>
+                {zh
+                  ? "已有较新版本或草稿状态已变化。您的编辑仍在此处。"
+                  : "The draft state changed. Your unsaved edits are still here."}
+              </p>
+              {newerVersion && latest ? (
+                <>
+                  <details>
+                    <summary className="cursor-pointer font-semibold">
+                      {zh
+                        ? "核对最新保存的文字"
+                        : "Review the latest saved wording"}
+                    </summary>
+                    {latest.sections
+                      .filter((section) => section.source !== "missing")
+                      .map((section) => (
+                        <p
+                          className="mt-2 whitespace-pre-wrap"
+                          key={section.sectionKey}
+                        >
+                          {section.text}
+                        </p>
+                      ))}
+                  </details>
+                  <button
+                    className="min-h-8 underline"
+                    onClick={() => {
+                      setEdits(
+                        Object.fromEntries(
+                          changedPreparationSections(
+                            latest.sections,
+                            edits
+                          ).map((edit) => [edit.sectionKey, edit.text])
+                        )
+                      );
+                      setBaseDraftId(latest.draftId);
+                    }}
+                    type="button"
+                  >
+                    {zh
+                      ? "使用最新版本并保留我的编辑"
+                      : "Use the latest version and keep my edits"}
+                  </button>
+                </>
+              ) : (
+                <button
+                  className="min-h-8 underline"
+                  onClick={handlers.refreshDraft}
+                  type="button"
+                >
+                  {zh ? "读取最新版本" : "Load the latest version"}
+                </button>
+              )}
+            </div>
+          ) : null}
           <button
             className="rounded-lg bg-[#001736] px-3 py-1.5 text-xs font-semibold text-white"
             data-testid="prep-draft-save"
-            disabled={!dirty && !base.stale}
-            onClick={() =>
-              handlers.saveDraft(
-                base.draftId,
-                Object.entries(edits).map(([sectionKey, text]) => ({
-                  sectionKey,
-                  text,
-                }))
-              )
+            disabled={
+              pending || readOnly || newerVersion || (!dirty && !base.stale)
             }
+            onClick={save}
             type="button"
           >
             {base.stale && !dirty
@@ -581,25 +740,100 @@ export function PreparationDraft({
           {dirty ? (
             <button
               className="ml-2 rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
-              onClick={() => setEdits({})}
+              disabled={pending}
+              onClick={() => {
+                historyRead.current?.abort();
+                setEdits({});
+                setBaseDraftId(null);
+              }}
               type="button"
             >
-              {copy.cancel}
+              {zh ? "放弃未保存的修改" : "Discard unsaved changes"}
             </button>
           ) : null}
         </div>
       ) : (
         <p className="text-[11px] text-slate-600">{copy.prepDraftEmpty}</p>
       )}
-      <button
-        className="rounded-lg border border-slate-300 px-3 py-1 text-[11px] font-semibold text-slate-700"
-        data-testid="prep-draft-create"
-        onClick={() => handlers.createDraft()}
-        type="button"
-      >
-        {copy.prepDraftCreate}
-      </button>
-      <DraftHistory copy={copy} drafts={view.drafts} />
+      {latest ? null : (
+        <button
+          className="rounded-lg border border-slate-300 px-3 py-1 text-[11px] font-semibold text-slate-700"
+          data-testid="prep-draft-create"
+          disabled={readOnly || pending || dirty}
+          onClick={() => handlers.createDraft()}
+          type="button"
+        >
+          {zh ? "创建手动编辑的 GS 草稿" : "Create a GS draft to edit"}
+        </button>
+      )}
+      <DraftHistory
+        copy={copy}
+        drafts={view.drafts}
+        locale={locale}
+        onOpen={(id) => openHistory(id)}
+      />
+      {historyId ? (
+        <section
+          className="space-y-2 rounded-lg border border-slate-300 bg-slate-50 p-3"
+          data-testid="prep-historical-draft"
+        >
+          <h5 className="text-sm font-semibold">
+            {zh ? "历史版本（只读）" : "Historical version (read only)"} ·{" "}
+            {view.drafts.find((draft) => draft.draftId === historyId)?.version}
+          </h5>
+          {historyFailed ? <p role="alert">{copy.errorRequestFailed}</p> : null}
+          {!history && !historyFailed ? <p>{copy.prepLoading}</p> : null}
+          {history
+            ?.filter((section) => section.source !== "missing")
+            .map((section) => (
+              <div className="space-y-1 text-xs" key={section.sectionKey}>
+                <strong>
+                  {zh
+                    ? (gsSectionChinese[section.sectionKey] ?? section.heading)
+                    : section.heading}
+                </strong>
+                <p className="whitespace-pre-wrap">{section.text}</p>
+                {readOnly ||
+                newerVersion ||
+                !section.text ||
+                !base?.sections.some(
+                  (entry) => entry.sectionKey === section.sectionKey
+                ) ? null : (
+                  <button
+                    className="min-h-8 font-semibold text-blue-900 underline"
+                    disabled={pending}
+                    onClick={() =>
+                      setEditedSection(section.sectionKey, section.text)
+                    }
+                    type="button"
+                  >
+                    {zh
+                      ? "将此段文字复制到当前编辑器"
+                      : "Copy this wording to the current editor"}
+                  </button>
+                )}
+              </div>
+            ))}
+          {history?.every((section) => section.source === "missing") ? (
+            <p className="text-xs">
+              {zh
+                ? "此版本没有当前可显示的文字。"
+                : "No wording from this version is currently available to display."}
+            </p>
+          ) : null}
+          <button
+            className="min-h-8 text-xs underline"
+            onClick={() => {
+              historyRead.current?.abort();
+              setHistoryId(null);
+              setHistory(null);
+            }}
+            type="button"
+          >
+            {zh ? "关闭历史版本" : "Close historical version"}
+          </button>
+        </section>
+      ) : null}
     </div>
   );
 }
@@ -607,9 +841,13 @@ export function PreparationDraft({
 export function DraftHistory({
   copy,
   drafts,
+  onOpen,
+  locale = "en",
 }: {
   copy: PanelCopy;
   drafts: readonly PreparationDraftVersion[];
+  onOpen?: (draftId: string) => void;
+  locale?: string;
 }) {
   if (drafts.length === 0) {
     return null;
@@ -623,9 +861,20 @@ export function DraftHistory({
           key={draft.draftId}
         >
           <span>
-            {copy.prepDraftHeading} ·{" "}
-            {new Date(draft.createdAt).toLocaleDateString()}
+            {locale.startsWith("zh") ? "版本" : "Version"} {draft.version} ·{" "}
+            {new Date(draft.createdAt).toLocaleDateString(locale)}
           </span>
+          {onOpen ? (
+            <button
+              className="min-h-9 text-xs font-semibold text-blue-900 underline"
+              onClick={() => onOpen(draft.draftId)}
+              type="button"
+            >
+              {locale.startsWith("zh")
+                ? "查看已保存版本"
+                : "View saved version"}
+            </button>
+          ) : null}
           {draft.stale ? (
             <span className={chipClass("warn")}>{copy.prepDraftStale}</span>
           ) : null}
@@ -821,6 +1070,8 @@ export function Student500PreparationView({
         handlers={handlers}
         locale={locale}
         onDirtyChange={onDraftDirtyChange}
+        pending={state.loading || state.pendingAction !== null}
+        saveError={state.error}
         view={view}
       />
       <PreparationSnapshots copy={copy} handlers={handlers} view={view} />
@@ -908,7 +1159,7 @@ export function Student500PreparationSection({
   ) {
     const before = controller.getSnapshot().view;
     if (!before) {
-      return;
+      return false;
     }
     const ids = (view: typeof before) =>
       kind === "draft"
@@ -918,7 +1169,7 @@ export function Student500PreparationSection({
     const error = await action();
     const after = controller.getSnapshot().view;
     if (error !== null || after?.applicationId !== applicationId) {
-      return;
+      return false;
     }
     const artifactId = ids(after).find((id) => !known.has(id));
     if (artifactId && onSaved) {
@@ -932,6 +1183,7 @@ export function Student500PreparationSection({
     } else {
       onChanged?.();
     }
+    return Boolean(artifactId);
   }
 
   function notifyPreparationChange(
@@ -958,10 +1210,12 @@ export function Student500PreparationSection({
         () => undefined
       );
     },
-    saveDraft: (baseDraftId, edits) => {
+    saveDraft: (baseDraftId, edits) =>
       saveArtifact("draft", () =>
         controller.saveDraft(baseDraftId, edits)
-      ).catch(() => undefined);
+      ).catch(() => false),
+    refreshDraft: () => {
+      controller.load(projectId, applicationId).catch(() => undefined);
     },
     selectFact: (factAssertionId, factVersion) => {
       notifyPreparationChange(

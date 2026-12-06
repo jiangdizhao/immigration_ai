@@ -171,6 +171,7 @@ export async function beginWidgetTurn(input: {
   question: string;
   userMessageId?: string | null;
   assistantMode: string;
+  courseRequestIdentity?: string;
 }): Promise<WidgetTurnStart> {
   const service = getConversationTurnService();
   let started: Awaited<ReturnType<typeof service.beginTurn>>;
@@ -182,6 +183,7 @@ export async function beginWidgetTurn(input: {
       question: input.question,
       userMessageId: input.userMessageId ?? null,
       assistantMode: input.assistantMode,
+      courseRequestIdentity: input.courseRequestIdentity,
     });
   } catch (error) {
     if (

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { requestPolicySlugSchema } from "../policy-intelligence/request-policy-slug";
 import { activeStepSelectionV1Schema } from "../workspace/active-step-context";
+import { courseTurnSchema } from "../workspace/course-turn";
 
 /**
  * Phase 12 Stage 2 hotfix — the real request contract shared by the three widget
@@ -63,6 +64,7 @@ export const fastWidgetRequestSchema = z.object({
   responseLanguage: z.enum(["en", "zh"]).optional(),
   answerPreference: answerPreferenceSchema,
   activeStepSelection: activeStepSelectionV1Schema.optional(),
+  courseTurn: courseTurnSchema.optional(),
 });
 
 /** Legal Check — the bounded Default AgentRuntime path. */
@@ -83,6 +85,7 @@ export const legalCheckWidgetRequestSchema = z.object({
   responseLanguage: z.enum(["en", "zh"]).optional(),
   answerPreference: answerPreferenceSchema,
   activeStepSelection: activeStepSelectionV1Schema.optional(),
+  courseTurn: courseTurnSchema.optional(),
 });
 
 /** Premium — direct web answer. */
@@ -103,4 +106,5 @@ export const premiumWidgetRequestSchema = z.object({
   responseLanguage: z.enum(["en", "zh"]).optional(),
   answerPreference: answerPreferenceSchema,
   activeStepSelection: activeStepSelectionV1Schema.optional(),
+  courseTurn: courseTurnSchema.optional(),
 });

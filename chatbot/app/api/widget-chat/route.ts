@@ -65,6 +65,11 @@ import {
   courseResearchScopeFingerprint,
   courseResearchSelectionScopeFingerprint,
 } from "@/lib/workspace/course-research";
+import { collectionRequestIdentity } from "@/lib/workspace/course-turn";
+import {
+  catalogueResearchScopeKey,
+  courseTurnProviderPayload,
+} from "@/lib/workspace/course-turn-server";
 import { bindProjectNavigationAnswer } from "@/lib/workspace/project-platform-actions";
 
 export const maxDuration = 390;
@@ -853,6 +858,7 @@ async function handleWidgetRequest(request: Request, requestId: string) {
       answerPreference,
       currentIntakeFacts,
       activeStepSelection,
+      courseTurn,
     } = widgetRequestBodySchema.parse(json);
 
     // This is intentionally before rate limiting, authentication, database
@@ -982,6 +988,7 @@ async function handleWidgetRequest(request: Request, requestId: string) {
           question,
           userMessageId: latestUserMessageId(safeMessages),
           assistantMode,
+          courseRequestIdentity: collectionRequestIdentity(courseTurn),
         })
       : { status: "unscoped" };
     if (frontendChatId) {
@@ -1138,8 +1145,11 @@ async function handleWidgetRequest(request: Request, requestId: string) {
     });
     const {
       evidence: customerDocumentEvidence,
-      manifest: customerDocumentManifest,
+      manifest: workspaceDocumentManifest,
     } = workspaceContext.documents;
+    const customerDocumentManifest = courseTurn
+      ? []
+      : workspaceDocumentManifest;
     const customerDocumentStatus = workspaceContext.documents.status;
 
     if (turnStart.status === "proceed") {
@@ -1177,6 +1187,13 @@ async function handleWidgetRequest(request: Request, requestId: string) {
 
     const currentProjectContext =
       await workspaceContext.refreshProjectContextBeforeProvider();
+    const publicCoursePayload = courseTurn
+      ? await courseTurnProviderPayload({
+          turn: courseTurn,
+          packet: currentProjectContext,
+          chatId: activeFrontendChatId ?? null,
+        })
+      : null;
     const legalServiceResult = await fetchLegalServiceJson({
       requestId,
       url: `${legalServiceUrl}/api/v1/query`,
@@ -1187,31 +1204,33 @@ async function handleWidgetRequest(request: Request, requestId: string) {
         client_turn_id: requestId,
         question,
         response_language: responseLanguage,
-        matter_id: effectiveMatterId,
         session_id: id,
         frontend_chat_id: activeFrontendChatId,
         frontend_user_id: frontendUserId,
         preferred_jurisdiction: jurisdiction,
         preferred_source_types: sourceTypes,
-        intake_facts: intakeFacts ?? {},
         top_k: 8,
         answer_preference: answerPreference,
         assistant_mode: assistantMode,
         political_gate_version: gateDecision.policyVersion,
         political_gate_decision_id: gateDecision.decisionId,
-        current_intake_facts: currentIntakeFacts ?? null,
-        frontend_messages: [
-          ...serializeFrontendMessages(safeMessages),
-          ...(policyTopicContext ? [policyTopicContext] : []),
-        ],
-        customer_document_evidence: customerDocumentEvidence,
-        /**
-         * Bounded availability counts + filenames of this conversation's files.
-         * Not evidence: it prevents an answer from implying it read a file whose
-         * extraction produced nothing usable.
-         */
-        customer_document_summary: customerDocumentStatus,
-        ...projectContextRequestPayload(currentProjectContext),
+        ...(publicCoursePayload ?? {
+          matter_id: effectiveMatterId,
+          intake_facts: intakeFacts ?? {},
+          current_intake_facts: currentIntakeFacts ?? null,
+          frontend_messages: [
+            ...serializeFrontendMessages(safeMessages),
+            ...(policyTopicContext ? [policyTopicContext] : []),
+          ],
+          customer_document_evidence: customerDocumentEvidence,
+          /**
+           * Bounded availability counts + filenames of this conversation's files.
+           * Not evidence: it prevents an answer from implying it read a file whose
+           * extraction produced nothing usable.
+           */
+          customer_document_summary: customerDocumentStatus,
+          ...projectContextRequestPayload(currentProjectContext),
+        }),
       },
     });
 
@@ -1245,7 +1264,12 @@ async function handleWidgetRequest(request: Request, requestId: string) {
             assistantMessageId: predictedAssistantMessageId,
           })
         : null;
-    const courseResearchResult = courseResearchBinding?.result ?? null;
+    const boundCourseResult = courseResearchBinding?.result ?? null;
+    const catalogueScopeKey = catalogueResearchScopeKey(courseTurn);
+    const courseResearchResult =
+      boundCourseResult && catalogueScopeKey
+        ? { ...boundCourseResult, catalogueScopeKey }
+        : boundCourseResult;
     const finalResponseLanguage = normalizeResponseLanguage(
       data.response_language,
       responseLanguage
@@ -1370,7 +1394,7 @@ async function handleWidgetRequest(request: Request, requestId: string) {
           chatId: frontendChatId,
           userId: frontendUserId,
           title: question.slice(0, 80) || "Immigration conversation",
-          legalMatterId: data.matter_id ?? null,
+          legalMatterId: courseTurn ? null : (data.matter_id ?? null),
         });
       } catch {
         if (persistence) {

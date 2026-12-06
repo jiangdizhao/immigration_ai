@@ -22,6 +22,7 @@ export type BoundProjectNavigation = z.infer<
 >;
 
 const supportedControls = new Set([
+  "course-research-workspace",
   "admissions-application",
   "admissions-detail",
   "admissions-draft",
@@ -114,6 +115,28 @@ export function projectPlatformActions(
     }
   }
   add(recommendedProjectGuidance(journey));
+  const discovery = journey.workflowProjection.tasks.find(
+    (task) =>
+      task.targetKind === "project" &&
+      task.stepKey === "school_discovery" &&
+      task.applicability === "applicable"
+  );
+  if (discovery && journey.project.status === "active") {
+    add({
+      category: "start",
+      title: ["Research courses in this conversation", "在当前对话中研究课程"],
+      reason: [
+        "Prepare a public course research question in the selected mode.",
+        "使用所选模式准备公开课程研究问题。",
+      ],
+      destination: {
+        view: "home",
+        taskId: discovery.taskId,
+        control: "course-research-workspace",
+        openCourseChat: true,
+      },
+    });
+  }
   for (const node of journey.nodes) {
     if (
       node.kind === "route_entry" ||
@@ -197,7 +220,12 @@ export function bindProjectNavigationAnswer(
 ) {
   const scope = packet?.assistantContext?.project;
   if (!scope || !chatId || scope.id !== packet?.projectId) {
-    return { text: answer, navigation: null };
+    return {
+      text: answer
+        .replace(/\[\[project-action:[^\]\r\n]*(?:\]\]|$)/gmu, "")
+        .trimEnd(),
+      navigation: null,
+    };
   }
   return readProjectNavigationSelection(
     answer,

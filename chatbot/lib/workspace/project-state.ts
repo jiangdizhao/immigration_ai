@@ -237,7 +237,12 @@ export type ProjectStateAdmission = {
   preparationConfirmed?: boolean;
   progress: ProjectStateProgressState;
   nextStepCodes: string[];
-  requirements: Array<{ code: string; status: string }>;
+  requirements: Array<{
+    code: string;
+    status: string;
+    required?: boolean;
+    appliesTo?: "self_service" | "managed_service" | "both";
+  }>;
   outcomes: ProjectStateOutcome[];
   externalActions: Array<{
     actionId: string;
@@ -702,10 +707,14 @@ function toAdmission(
       updatedAt: input.updatedAt,
     }),
     progress: progressForAdmission(input, schoolApplicationLinkState),
-    requirements: input.requirements.map(({ code, status }) => ({
-      code,
-      status,
-    })),
+    requirements: input.requirements.map(
+      ({ code, status, required, appliesTo }) => ({
+        code,
+        status,
+        ...(required === undefined ? {} : { required }),
+        ...(appliesTo === undefined ? {} : { appliesTo }),
+      })
+    ),
     responsibleActor: "unknown",
     schoolReceipt: { state: "unrecorded" },
     serviceMode: input.serviceMode,

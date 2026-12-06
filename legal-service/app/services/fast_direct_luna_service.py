@@ -9,7 +9,7 @@ from openai import OpenAI
 
 from app.core.config import get_settings
 from app.schemas.query import QueryRequest, QueryResponse
-from app.services.project_context import render_project_assistant_context_prompt_section, render_project_context_prompt_section
+from app.services.project_context import render_course_turn_prompt_section, render_project_assistant_context_prompt_section, render_project_context_prompt_section
 from app.schemas.source import CitationOut
 from app.services.agent_observability_service import AbsoluteTurnDeadline
 from app.services.customer_document_context import (
@@ -21,13 +21,21 @@ from app.services.openai_responses_adapter import (
     consume_responses_stream,
 )
 
+from app.services.direct_project_output import (
+    bind_direct_project_output,
+    decode_course_answer,
+    project_course_answer_format,
+    project_output_instructions,
+    split_project_output,
+)
+
 logger = logging.getLogger(__name__)
 
 
 class FastDirectLunaService:
     """One-call, speed-first Luna lane with only hosted native web search.
 
-    This service deliberately has no QueryService, DB, evidence registry,
+    This service deliberately has no QueryService, DB, legal evidence pipeline,
     retrieval, graph, Schedule, checker, ReasoningBank, or application tool
     dependency. A provider failure is converted into a Fast-specific response;
     it never retries through another mode.
@@ -55,6 +63,8 @@ class FastDirectLunaService:
         language = self._response_language(payload)
         question = payload.question.strip()
         model_input = self._model_input(payload, question)
+        project_instructions = project_output_instructions(payload)
+        course_format = project_course_answer_format(payload)
         native_web_used = False
         source_count = 0
         native_web_search_call_count = 0
@@ -86,7 +96,7 @@ class FastDirectLunaService:
             request_kwargs: dict[str, Any] = {
                 "model": self.model,
                 "input": model_input,
-                "instructions": self._instructions(language),
+                "instructions": self._instructions(language) + project_instructions,
                 "reasoning": {"effort": self.reasoning_effort},
                 "tools": [
                     {
@@ -102,6 +112,11 @@ class FastDirectLunaService:
                 "max_tool_calls": self.max_tool_calls,
                 "stream": True,
             }
+            if payload.course_turn is not None and payload.course_turn.operation == "analyze":
+                for key in ("tools", "tool_choice", "include", "max_tool_calls"):
+                    request_kwargs.pop(key)
+            if course_format:
+                request_kwargs["text"] = {"format": course_format}
             if self.max_output_tokens is not None:
                 request_kwargs["max_output_tokens"] = self.max_output_tokens
             if self.service_tier:
@@ -119,9 +134,10 @@ class FastDirectLunaService:
                 accumulator = consume_responses_stream(
                     response,
                     allocated_timeout_seconds=timeout_ms / 1000.0,
+                    preserve_citation_segment_identity=bool(course_format),
                 )
             else:
-                accumulator = ResponsesStreamAccumulator()
+                accumulator = ResponsesStreamAccumulator(preserve_citation_segment_identity=bool(course_format))
                 accumulator.consume_response(response)
             provider_elapsed_ms = (time.perf_counter() - provider_started) * 1000.0
             response_id = accumulator.response_id or None
@@ -144,6 +160,16 @@ class FastDirectLunaService:
             source_count = len(sources)
             if accumulator.completed and accumulator.status == "ok":
                 answer = "".join(accumulator.text_parts).strip()
+                course = action = course_diagnostics = None
+                if project_instructions:
+                    if course_format:
+                        answer, frame, output_status = decode_course_answer(answer)
+                    else:
+                        answer, frame = split_project_output(answer)
+                        output_status = "missing"
+                    course, action, course_diagnostics = bind_direct_project_output(
+                        payload, frame, accumulator, output_status
+                    )
                 if answer:
                     completion_status = "complete"
                     self._record_provider(
@@ -154,7 +180,7 @@ class FastDirectLunaService:
                         accumulator=accumulator,
                         provider_elapsed_ms=provider_elapsed_ms,
                     )
-                    return self._success_response(
+                    response = self._success_response(
                         payload=payload,
                         answer=answer,
                         language=language,
@@ -177,6 +203,11 @@ class FastDirectLunaService:
                         web_action_find_in_page_count=web_action_find_in_page_count,
                         web_search_query_count=web_search_query_count,
                     )
+                    response.course_research_result = course
+                    response.ai_action_suggestion = action
+                    if course_diagnostics is not None:
+                        response.retrieval_debug["course_research"] = course_diagnostics
+                    return response
             completion_status = "incomplete" if accumulator.status == "timeout" else "error"
             raise RuntimeError("Fast Luna response did not complete with answer text")
         except Exception as exc:
@@ -336,6 +367,15 @@ class FastDirectLunaService:
             if language == "zh"
             else "Quick Answer is temporarily unavailable. Please try again shortly. If you need deeper source checking, sign in and switch to Legal Check, or arrange a lawyer consultation."
         )
+        _, _, course_diagnostics = bind_direct_project_output(
+            payload, {}, None, "unavailable"
+        )
+        if course_diagnostics:
+            answer = (
+                "本轮课程研究未完成，未生成课程卡片。您可以继续查看已有结果，或手动录入已选课程。"
+                if language == "zh"
+                else "This course research turn did not finish. You can review saved results or enter a course you have already chosen."
+            )
         return QueryResponse(
             matter_id=payload.matter_id,
             answer=answer,
@@ -348,7 +388,7 @@ class FastDirectLunaService:
             escalate=False,
             next_action="ask_followup",
             architecture_version="fast.direct_luna",
-            research_status="incomplete" if native_web_used else "not_required",
+            research_status="incomplete" if native_web_used or course_diagnostics else "not_required",
             retrieval_debug=self._debug(
                 elapsed_ms=(time.perf_counter() - started) * 1000.0,
                 native_web_used=native_web_used,
@@ -369,7 +409,7 @@ class FastDirectLunaService:
                 web_action_open_page_count=web_action_open_page_count,
                 web_action_find_in_page_count=web_action_find_in_page_count,
                 web_search_query_count=web_search_query_count,
-            ),
+            ) | ({"course_research": course_diagnostics} if course_diagnostics else {}),
         )
 
     def _record_provider(
@@ -426,6 +466,8 @@ class FastDirectLunaService:
 
     @staticmethod
     def _model_input(payload: QueryRequest, question: str) -> str:
+        if payload.course_turn is not None:
+            return f"{render_course_turn_prompt_section(payload.course_turn)}\n\nUser: {question}"
         lines: list[str] = []
         topic_context = [
             " ".join(str(message.get("text") or "").split())[:1200]

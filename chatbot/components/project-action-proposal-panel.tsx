@@ -1,11 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ActiveStepSelectionV1 } from "@/lib/workspace/active-step-context";
 import {
   type BoundAIActionSuggestionV1,
   boundSuggestionMatchesTask,
 } from "@/lib/workspace/ai-action-suggestions";
+import { bringWorkspaceControlIntoView } from "@/lib/workspace/project-guidance-navigation";
 import type { WorkflowTaskProjectionV1 } from "@/lib/workspace/project-workflows";
 
 type ProposalPreview = {
@@ -72,6 +73,13 @@ export function ProjectActionProposalPanel({
     "onshore" | "offshore" | "unknown"
   >("unknown");
   const [preview, setPreview] = useState<ProposalPreview | null>(null);
+  const previewRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (preview && previewRef.current) {
+      bringWorkspaceControlIntoView(previewRef.current);
+      previewRef.current.focus({ preventScroll: true });
+    }
+  }, [preview]);
   const [confirmationToken, setConfirmationToken] = useState<string | null>(
     null
   );
@@ -378,7 +386,11 @@ export function ProjectActionProposalPanel({
         <p className="text-xs leading-5 text-slate-700">{copy.unavailable}</p>
       )}
       {preview ? (
-        <div className="space-y-3 rounded-lg border border-slate-300 bg-white p-3 text-xs leading-5 text-slate-800">
+        <div
+          className="space-y-3 rounded-lg border border-slate-300 bg-white p-3 text-xs leading-5 text-slate-800"
+          ref={previewRef}
+          tabIndex={-1}
+        >
           <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
             <dt className="font-semibold">{copy.target}</dt>
             <dd className="break-words">{preview.display.targetLabel}</dd>

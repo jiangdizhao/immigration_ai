@@ -488,6 +488,14 @@ class ProjectAssistantContextPacket(BaseSchema):
         return self
 
 
+class CourseTurnPacket(BaseSchema):
+    """Public criteria or saved authorized course data from the authenticated widget."""
+
+    model_config = {"from_attributes": True, "extra": "forbid"}
+    operation: Literal["discover", "analyze", "context"]
+    selection: str | None = Field(default=None, max_length=24_000)
+
+
 class QueryRequest(BaseSchema):
     question: str = Field(min_length=1, max_length=4000)
 
@@ -531,6 +539,7 @@ class QueryRequest(BaseSchema):
     # constructs it. Older/direct callers omit it.
     project_context: ProjectContextPacket | None = None
     project_assistant_context: ProjectAssistantContextPacket | None = None
+    course_turn: CourseTurnPacket | None = None
 
     @field_validator("question")
     @classmethod

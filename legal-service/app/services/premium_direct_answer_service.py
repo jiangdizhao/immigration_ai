@@ -15,12 +15,21 @@ from app.services.customer_document_context import (
     customer_document_usage_fields,
     format_customer_document_prompt_section,
 )
-from app.services.project_context import render_project_assistant_context_prompt_section, render_project_context_prompt_section
+from app.services.project_context import render_course_turn_prompt_section, render_project_assistant_context_prompt_section, render_project_context_prompt_section
 from app.services.openai_responses_adapter import (
     ResponsesStreamAccumulator,
     consume_responses_stream,
 )
 from app.services.evidence_salvage_finalizer import EvidenceSalvageFinalizer
+from app.services.direct_project_output import (
+    FRAME_START,
+    bind_direct_project_output,
+    decode_course_answer,
+    detach_project_navigation,
+    project_course_answer_format,
+    project_output_instructions,
+    split_project_output,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -347,14 +356,25 @@ class PremiumDirectAnswerService:
             effective_question
         )
 
+        project_instructions = project_output_instructions(payload)
         answer_text, web_sources, model_debug = self._answer_with_fallback(
             model_input=model_input,
             terminal_model_input=terminal_model_input,
-            instructions=instructions,
+            instructions=instructions + project_instructions,
+            course_format=project_course_answer_format(payload),
+            saved_course_analysis=payload.course_turn is not None and payload.course_turn.operation == "analyze",
             deadline=lane_deadline,
             current_fact_request=self._is_current_fact_request(question_for_model),
             is_zh=is_zh,
         )
+
+        project_output = model_debug.pop("_project_output_internal", None)
+        course = action = course_diagnostics = None
+        if project_instructions:
+            frame, accumulator, output_status = project_output or ({}, None, "unavailable")
+            course, action, course_diagnostics = bind_direct_project_output(
+                payload, frame, accumulator, output_status
+            )
 
         salvage = None
         if (
@@ -393,6 +413,9 @@ class PremiumDirectAnswerService:
                 ),
             )
 
+        navigation = ""
+        if payload.project_context is not None or payload.project_assistant_context is not None:
+            answer_text, navigation = detach_project_navigation(answer_text)
         if web_sources:
             answer_text = self._append_actual_web_sources(
                 answer_text=answer_text,
@@ -415,6 +438,9 @@ class PremiumDirectAnswerService:
             is_zh=is_zh,
             live_web_search_used=bool(web_sources) or salvage is not None,
         )
+
+        if navigation:
+            answer_text = f"{answer_text.rstrip()}\n{navigation}"
 
         model_debug.setdefault(
             "source_provenance",
@@ -449,6 +475,8 @@ class PremiumDirectAnswerService:
         return QueryResponse(
             matter_id=matter_id,
             answer=answer_text,
+            course_research_result=course,
+            ai_action_suggestion=action,
             customer_document_evidence_used=_document_used,
             customer_document_usage=_document_usage,
             response_language="zh" if is_zh else "en",
@@ -470,6 +498,7 @@ class PremiumDirectAnswerService:
                 else "answer"
             ),
             retrieval_debug={
+                **({"course_research": course_diagnostics} if course_diagnostics else {}),
                 "original_question": original_question,
                 "effective_question": effective_question,
                 "semantic_turn_analysis": semantic_turn_debug or {},
@@ -662,6 +691,8 @@ class PremiumDirectAnswerService:
         *,
         model_input: str,
         terminal_model_input: str | None = None,
+        course_format: dict[str, Any] | None = None,
+        saved_course_analysis: bool = False,
         instructions: str = "",
         deadline: AbsoluteTurnDeadline | None = None,
         current_fact_request: bool = False,
@@ -738,6 +769,8 @@ class PremiumDirectAnswerService:
                     model_input=model_input,
                     instructions=instructions,
                     deadline=deadline,
+                    **({"course_format": course_format} if course_format else {}),
+                    **({"web_search_enabled": False} if saved_course_analysis else {}),
                 )
                 verified_sources = self._merge_sources(verified_sources, primary_sources)
             except Exception as exc:
@@ -832,6 +865,8 @@ class PremiumDirectAnswerService:
                 "user_facing_outcome": "complete_answer",
                 "degraded_recovery_used": False,
             })
+            if "_project_output_internal" in primary_call_debug:
+                primary_base["_project_output_internal"] = primary_call_debug["_project_output_internal"]
             return primary_text, verified_sources, primary_base
 
         if primary_text:
@@ -940,6 +975,8 @@ class PremiumDirectAnswerService:
                 model_input=model_input,
                 instructions=instructions,
                 deadline=deadline,
+                **({"course_format": course_format} if course_format else {}),
+                **({"web_search_enabled": False} if saved_course_analysis else {}),
             )
             verified_sources = self._merge_sources(verified_sources, fallback_sources)
         except Exception as exc:
@@ -999,6 +1036,8 @@ class PremiumDirectAnswerService:
                 "user_facing_outcome": "complete_answer",
                 "degraded_recovery_used": False,
             })
+            if "_project_output_internal" in fallback_call_debug:
+                fallback_base["_project_output_internal"] = fallback_call_debug["_project_output_internal"]
             return fallback_text, verified_sources, fallback_base
 
         if fallback_text:
@@ -1359,6 +1398,7 @@ class PremiumDirectAnswerService:
         instructions: str = "",
         deadline: AbsoluteTurnDeadline | None = None,
         web_search_enabled: bool | None = None,
+        course_format: dict[str, Any] | None = None,
     ) -> tuple[str, list[dict[str, str]], dict[str, Any]]:
         def create_response(request_kwargs: dict[str, Any]) -> Any:
             request_timeout_seconds = timeout_seconds
@@ -1395,7 +1435,23 @@ class PremiumDirectAnswerService:
                 accumulator.consume_response(response)
             answer_text = "".join(accumulator.text_parts).strip()
             web_sources = self._stream_sources(accumulator.materialized_sources())
+            project_output = {}
+            completed_segments = list(accumulator.completed_text_segments)
+            if course_format:
+                answer_text, frame, output_status = decode_course_answer(answer_text)
+                if accumulator.status == "ok":
+                    project_output["_project_output_internal"] = (frame, accumulator, output_status)
+                # An interrupted envelope is transport data, not completed evidence prose.
+                completed_segments = []
+            elif "<project-output-json>" in instructions:
+                answer_text, frame = split_project_output(answer_text)
+                if accumulator.status == "ok" and frame:
+                    project_output["_project_output_internal"] = (frame, accumulator, "missing")
+                # Exclude metadata-bearing segments from partial text recovery.
+                if any(FRAME_START.strip() in str(segment.get("text", "")) for segment in completed_segments):
+                    completed_segments = []
             return answer_text, web_sources, {
+                **project_output,
                 "response_id": accumulator.response_id or None,
                 "provider_status": accumulator.status,
                 "stream_completed": accumulator.status == "ok",
@@ -1429,9 +1485,7 @@ class PremiumDirectAnswerService:
                     accumulator.status == "timeout" and accumulator.partial
                 ),
                 "stream_error": accumulator.stream_error,
-                "_completed_text_segments_internal": list(
-                    accumulator.completed_text_segments
-                ),
+                "_completed_text_segments_internal": completed_segments,
                 "_citation_annotations_internal": list(
                     accumulator.citation_annotations
                 ),
@@ -1443,6 +1497,8 @@ class PremiumDirectAnswerService:
         }
         if instructions:
             request_kwargs["instructions"] = instructions
+        if course_format:
+            request_kwargs["text"] = {"format": course_format}
 
         effort = (reasoning_effort or "").strip()
         if effort and effort.lower() not in {"none", "off", "false", "0"}:
@@ -1651,6 +1707,8 @@ class PremiumDirectAnswerService:
 
     @staticmethod
     def _append_project_context(payload: QueryRequest, model_input: str) -> str:
+        if payload.course_turn is not None:
+            return f"{model_input}\n\n{render_course_turn_prompt_section(payload.course_turn)}"
         project_context = "\n\n".join(filter(None, [
             render_project_context_prompt_section(payload.project_context),
             render_project_assistant_context_prompt_section(payload.project_assistant_context),

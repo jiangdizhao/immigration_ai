@@ -6,6 +6,10 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   serverExternalPackages: ["pdfjs-dist", "@napi-rs/canvas"],
   outputFileTracingIncludes: {
+    "/api/projects/\\[projectId\\]/course-catalogue": [
+      "./lib/course-catalogue/data/*",
+    ],
+    "/api/widget-chat*": ["./lib/course-catalogue/data/*"],
     "/api/matter-documents/\\[documentId\\]/processing": [
       "./lib/matter-documents/processing/worker-runtime/parser-worker.mjs",
       "./lib/matter-documents/processing/worker-runtime/**/*",

@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { projectPreparationOrder } from "@/lib/workspace/project-goal-presentation";
+import type { GuidanceDestination } from "@/lib/workspace/project-guidance";
 import type {
   ProjectJourney,
   ProjectJourneyNode,
@@ -26,7 +27,10 @@ import {
   toggleProjectMatterExpansion,
 } from "@/lib/workspace/project-navigation-state";
 import { getProjectWorkflowCopy } from "@/lib/workspace/project-workflow-copy";
-import { projectWorkflowTaskById } from "@/lib/workspace/project-workflows";
+import {
+  PROJECT_WORKFLOW_DEFINITIONS,
+  projectWorkflowTaskById,
+} from "@/lib/workspace/project-workflows";
 import type { WorkspaceCopy } from "@/lib/workspace-copy";
 
 type JourneyCopy = WorkspaceCopy["projectEntry"]["projectJourney"];
@@ -49,7 +53,17 @@ function taskStatus(
   locale: string
 ): string {
   const copy = getProjectWorkflowCopy(locale);
-  return `${copy.applicability[task.applicability]} · ${copy.progress[task.progress]}`;
+  if (task.applicability !== "applicable") {
+    return copy.applicability[task.applicability];
+  }
+  if (
+    task.reasonCodes.some(
+      (code) => code.endsWith("_stale") || code.includes("requires_review")
+    )
+  ) {
+    return locale.startsWith("zh") ? "需要核对" : "Review needed";
+  }
+  return copy.progress[task.progress];
 }
 
 function StatusIcon({
@@ -82,6 +96,7 @@ function progressColor(progress: ProjectJourneyNode["progress"]): string {
       return "bg-amber-50 text-amber-950";
     case "blocked":
       return "bg-rose-50 text-rose-950";
+    case "not_started":
     case "unknown":
     case null:
     case "archived":
@@ -97,8 +112,10 @@ function ProjectedTaskList({
   onSelectTask,
   selectedTaskId,
   tasks,
+  researchedTaskIds,
 }: {
   locale: string;
+  researchedTaskIds?: ReadonlySet<string>;
   onSelectTask: (taskId: string) => void;
   selectedTaskId: string | null;
   tasks: readonly ProjectJourney["workflowProjection"]["tasks"][number][];
@@ -127,7 +144,12 @@ function ProjectedTaskList({
                   {copy.stepTitles[task.stepKey]}
                 </span>
                 <span className="mt-1 block break-words text-[10px] leading-4 text-slate-600">
-                  {taskStatus(task, locale)}
+                  {task.progress === "not_started" &&
+                  researchedTaskIds?.has(task.taskId)
+                    ? locale.startsWith("zh")
+                      ? "已保存课程研究"
+                      : "Course research saved"
+                    : taskStatus(task, locale)}
                 </span>
               </span>
               {selected ? (
@@ -309,8 +331,10 @@ export function ProjectWorkflowNavigation({
   journeyLoad,
   locale,
   onRefresh,
+  onOpenPreparation,
   onSelectTarget,
   onSelectWorkflowTask,
+  researchedTaskIds,
   selectedNodeId,
   selectedWorkflowTaskId,
 }: {
@@ -318,8 +342,10 @@ export function ProjectWorkflowNavigation({
   journeyLoad: ProjectJourneyClientLoad;
   locale: string;
   onRefresh: () => void;
+  onOpenPreparation?: (destination: GuidanceDestination) => void;
   onSelectTarget: (nodeId: string) => void;
   onSelectWorkflowTask: (taskId: string) => void;
+  researchedTaskIds?: ReadonlySet<string>;
   selectedNodeId: string | null;
   selectedWorkflowTaskId: string | null;
 }) {
@@ -418,6 +444,7 @@ export function ProjectWorkflowNavigation({
           <ProjectedTaskList
             locale={locale}
             onSelectTask={onSelectWorkflowTask}
+            researchedTaskIds={researchedTaskIds}
             selectedTaskId={selectedWorkflowTaskId}
             tasks={tasks}
           />
@@ -477,6 +504,104 @@ export function ProjectWorkflowNavigation({
         toggle={toggleMatter}
       >
         {renderNodeTasks(node)}
+      </MatterDisclosure>
+    );
+  };
+
+  const renderFutureTasks = (
+    view: "applications" | "admissions" | "student500",
+    sourceKey: "schoolApplications" | "schoolAdmissions" | "student500"
+  ) => {
+    const purpose = journey.project.purpose;
+    const goal = purpose.state === "recorded" ? purpose.goal : "undecided";
+    if (
+      (view === "student500" && goal === "school") ||
+      (view !== "student500" && goal === "student_500")
+    ) {
+      return null;
+    }
+    const source = sourceByKey.get(sourceKey);
+    const available =
+      source?.state === "available" && journey.project.status === "active";
+    const kind =
+      view === "applications"
+        ? "school_application"
+        : view === "admissions"
+          ? "school_admissions"
+          : "student_500";
+    const control =
+      view === "applications"
+        ? "school-application-create-open"
+        : view === "admissions"
+          ? "admissions-create-open"
+          : "student500-create-open";
+    const zh = locale.startsWith("zh");
+    return (
+      <MatterDisclosure
+        collapseLabel={workflowCopy.navigation.collapseMatter}
+        currentTaskLabel={workflowCopy.navigation.currentTask}
+        defaultExpandedMatterId={null}
+        expandLabel={workflowCopy.navigation.expandMatter}
+        icon={preparationGroups[view].icon}
+        id={`roadmap:${view}`}
+        overrides={expansionOverrides}
+        status={{
+          progress: available ? "not_started" : "unknown",
+          text: available
+            ? workflowCopy.progress.not_started
+            : source && source.state !== "available"
+              ? journeyCopy.capability[source.state]
+              : journeyCopy.status.unknown,
+        }}
+        title={preparationGroups[view].label}
+        toggle={toggleMatter}
+      >
+        <div data-testid={`project-future-${view}`}>
+          <ul className="space-y-1 text-xs text-slate-700">
+            {PROJECT_WORKFLOW_DEFINITIONS.filter(
+              (definition) =>
+                definition.workflowKind === kind &&
+                ![
+                  "source_coverage",
+                  "workflow_scope",
+                  "school_discovery",
+                ].includes(definition.stepKey)
+            ).map((definition) => (
+              <li
+                className="flex justify-between gap-2"
+                key={definition.stepKey}
+              >
+                <span>{workflowCopy.stepTitles[definition.stepKey]}</span>
+                <span className="shrink-0 text-slate-500">
+                  {available
+                    ? workflowCopy.progress.not_started
+                    : source?.state === "available" || !source
+                      ? journeyCopy.status.unknown
+                      : journeyCopy.capability[source.state]}
+                </span>
+              </li>
+            ))}
+          </ul>
+          {available && onOpenPreparation ? (
+            <button
+              className="min-h-9 text-xs font-semibold text-blue-900 underline"
+              onClick={() => onOpenPreparation({ view, control })}
+              type="button"
+            >
+              {view === "applications"
+                ? zh
+                  ? "新建学校申请"
+                  : "Start a School Application"
+                : view === "admissions"
+                  ? zh
+                    ? "开始入学准备或记录已有 Offer / CoE"
+                    : "Start Admissions or record an existing Offer / CoE"
+                  : zh
+                    ? "开始 Student 500 准备"
+                    : "Start Student 500 preparation"}
+            </button>
+          ) : null}
+        </div>
       </MatterDisclosure>
     );
   };
@@ -594,6 +719,7 @@ export function ProjectWorkflowNavigation({
           <ProjectedTaskList
             locale={locale}
             onSelectTask={onSelectWorkflowTask}
+            researchedTaskIds={researchedTaskIds}
             selectedTaskId={selectedWorkflowTaskId}
             tasks={projectTasks}
           />
@@ -614,10 +740,18 @@ export function ProjectWorkflowNavigation({
         const group = preparationGroups[view];
         return (
           <section aria-label={group.label} className="space-y-2" key={view}>
-            <h4 className="px-1 text-[10px] font-semibold tracking-wide text-slate-500 uppercase">
-              {group.label}
-            </h4>
-            {renderSourceGroup(group.source, group.nodes, group.icon)}
+            {group.nodes.length ? (
+              <h4 className="px-1 text-[10px] font-semibold tracking-wide text-slate-500 uppercase">
+                {group.label}
+              </h4>
+            ) : null}
+            {group.nodes.length === 0
+              ? renderFutureTasks(view, group.source)
+              : null}
+            {group.nodes.length > 0 ||
+            sourceByKey.get(group.source)?.state !== "available"
+              ? renderSourceGroup(group.source, group.nodes, group.icon)
+              : null}
           </section>
         );
       })}

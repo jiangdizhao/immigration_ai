@@ -1,3 +1,9 @@
+## D-P15-017 — F01-C04 hybrid course discovery
+
+6 December 2026 (Australia/Sydney). The owner approved a deliberately smaller F01 scope: published CRICOS catalogue search is the primary deterministic path and optional AI research supplies small additional batches. Search, pagination, filtering and comparison remain available before Chat creation. The public snapshot is packaged with the chatbot, attributed and checksummed. Project-scoped browser preferences carry only the query descriptor and references. Accepted AI batches persist with their authorized assistant messages. The serving gateway resolves mixed selections and complete-query statistics before handing a bounded public packet to the existing mode.
+
+The CRICOS snapshot has its own provenance and whole-course cost basis. It confers no legal, admissions, documentary or independent field-verification authority. A selected catalogue course can be reviewed and explicitly saved as a customer-confirmed School draft. Fast, Legal Check and Premium retain their existing serving and entitlement boundaries. The optional research acceptance result is recorded separately from the core product. `PHASE15_CLOSED_WITH_LIMITATIONS` and `LIVE_PRODUCTION_NO_GO` remain in effect.
+
 <!-- BEGIN D_P15_016_2026_12_06 -->
 ## D-P15-016 — F01 unified Project experience and mode-independent product capability
 

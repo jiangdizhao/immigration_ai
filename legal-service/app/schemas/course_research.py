@@ -27,6 +27,8 @@ CourseResearchFieldKey = Literal[
     "tuition_fee_basis",
     "intake",
     "entry_requirements_summary",
+    "english_requirements",
+    "subject_relationship",
 ]
 
 

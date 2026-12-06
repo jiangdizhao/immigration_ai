@@ -252,7 +252,16 @@ const admissionSchema = z
     progress: progressSchema,
     nextStepCodes: stringList,
     requirements: z.array(
-      z.object({ code: nonEmptyString, status: nonEmptyString }).passthrough()
+      z
+        .object({
+          code: nonEmptyString,
+          status: nonEmptyString,
+          required: z.boolean().optional(),
+          appliesTo: z
+            .enum(["both", "self_service", "managed_service"])
+            .optional(),
+        })
+        .passthrough()
     ),
     outcomes: z.array(outcomeSchema),
     externalActions: z.array(

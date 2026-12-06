@@ -102,3 +102,47 @@ test("malformed or old-version ActiveStep hints are rejected and request constru
   });
   assert.equal("activeStepSelection" in noSelection, false);
 });
+
+test("all widget modes accept saved course identifiers and reject browser-supplied candidate records", () => {
+  const assistantMessageId = "123e4567-e89b-42d3-a456-426614174001";
+  const candidateId = "123e4567-e89b-42d3-a456-426614174003";
+  for (const [assistantMode, schema] of [
+    ["fast", fastWidgetRequestSchema],
+    ["default", legalCheckWidgetRequestSchema],
+    ["premium", premiumWidgetRequestSchema],
+  ] as const) {
+    const request = {
+      id: "123e4567-e89b-42d3-a456-426614174002",
+      assistantMode,
+      selectedChatModel: "model",
+      messages: [
+        {
+          id: "m1",
+          role: "user",
+          parts: [{ type: "text", text: "Compare my chosen courses" }],
+        },
+      ],
+      activeStepSelection: selection,
+    };
+    const courseTurn = {
+      operation: "analyze",
+      assistantMessageId,
+      candidateIds: [candidateId],
+    };
+    assert.equal(schema.safeParse({ ...request, courseTurn }).success, true);
+    assert.equal(
+      schema.safeParse({
+        ...request,
+        courseTurn: { ...courseTurn, candidates: [{ tuition: 1 }] },
+      }).success,
+      false
+    );
+    assert.equal(
+      schema.safeParse({
+        ...request,
+        courseTurn: { ...courseTurn, candidateIds: [candidateId, candidateId] },
+      }).success,
+      false
+    );
+  }
+});

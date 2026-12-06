@@ -52,6 +52,50 @@ export class ChatbotError extends Error {
     this.statusCode = getStatusCodeByType(this.type);
   }
 
+  static async fromHttpResponse(response: Response, surface: Surface = "api") {
+    const body: unknown = await response.json().catch(() => null);
+    if (
+      body &&
+      typeof body === "object" &&
+      "code" in body &&
+      typeof body.code === "string"
+    ) {
+      const [type, candidateSurface, extra] = body.code.split(":");
+      if (
+        extra === undefined &&
+        [
+          "bad_request",
+          "unauthorized",
+          "forbidden",
+          "not_found",
+          "rate_limit",
+          "offline",
+        ].includes(type) &&
+        Object.hasOwn(visibilityBySurface, candidateSurface)
+      ) {
+        return new ChatbotError(
+          body.code as ErrorCode,
+          "cause" in body && typeof body.cause === "string"
+            ? body.cause
+            : undefined
+        );
+      }
+    }
+    const type: ErrorType =
+      response.status === 401
+        ? "unauthorized"
+        : response.status === 403
+          ? "forbidden"
+          : response.status === 404
+            ? "not_found"
+            : response.status === 429
+              ? "rate_limit"
+              : response.status >= 500
+                ? "offline"
+                : "bad_request";
+    return new ChatbotError(`${type}:${surface}`);
+  }
+
   toResponse() {
     const code: ErrorCode = `${this.type}:${this.surface}`;
     const visibility = visibilityBySurface[this.surface];

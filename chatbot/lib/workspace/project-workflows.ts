@@ -989,10 +989,17 @@ function admissionTaskProgress(
       })
     );
   } else {
-    const missing = admission.requirements.some((entry) =>
+    const requirements = admission.requirements.filter(
+      (entry) =>
+        entry.required !== false &&
+        (!entry.appliesTo ||
+          entry.appliesTo === "both" ||
+          entry.appliesTo === admission.serviceMode)
+    );
+    const missing = requirements.some((entry) =>
       ["missing", "conflicting"].includes(entry.status)
     );
-    const unknown = admission.requirements.some((entry) =>
+    const unknown = requirements.some((entry) =>
       ["unknown", "unverified"].includes(entry.status)
     );
     tasks.push(
@@ -1575,17 +1582,19 @@ function progressForTasks(
   );
   const unknownProgress = known.filter((entry) => entry.progress === "unknown");
   const noCoverage = credited.length === 0;
+  const emptyKnown =
+    noCoverage && !tasks.some((entry) => entry.stepKey === "source_coverage");
   const completeCoverage =
-    !noCoverage &&
+    (!noCoverage || emptyKnown) &&
     unknownApplicability.length === 0 &&
     unavailable.length === 0 &&
     unknownProgress.length === 0;
   return {
     completedKnownApplicable: completed.length,
-    coverage: noCoverage
-      ? "unavailable"
-      : completeCoverage
-        ? "complete"
+    coverage: completeCoverage
+      ? "complete"
+      : noCoverage
+        ? "unavailable"
         : "partial",
     definitionVersion: PROJECT_WORKFLOW_DEFINITION_VERSION,
     knownApplicableTotal: known.length,

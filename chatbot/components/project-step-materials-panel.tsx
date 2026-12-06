@@ -1,7 +1,6 @@
 "use client";
 
-import { FileText, MessageSquare, ShieldAlert } from "lucide-react";
-import type { ProjectConversationStageKey } from "@/lib/projects/stage-keys";
+import { FileText, ShieldAlert } from "lucide-react";
 import type { ProjectOverview } from "@/lib/workspace/project-overview";
 import type {
   ProjectStage,
@@ -32,28 +31,20 @@ const STAGE_LABEL_KEYS = {
 export function ProjectStepMaterialsPanel({
   copy,
   navigationBusy,
-  onOpenStageChat,
   onSelectView,
   overview,
-  pendingStageChatKey,
-  stageChatError,
   stages,
   view,
 }: {
-  activeStageChatKey: ProjectConversationStageKey | null;
   copy: MaterialsCopy;
   navigationBusy: boolean;
-  onOpenStageChat: (stageKey: ProjectConversationStageKey) => void;
   onSelectView: (view: ProjectWorkspaceView) => void;
   overview: ProjectOverview | null;
-  pendingStageChatKey: ProjectConversationStageKey | null;
-  stageChatError: string | null;
   stages: readonly ProjectStage[];
   view: ProjectWorkspaceView;
 }) {
   const stage = stages.find((entry) => entry.view === view) ?? null;
   const documents = stages.find((entry) => entry.key === "documents");
-  const chatStageKey = stage?.conversation.stageKey ?? null;
   return (
     <section
       className="rounded-xl bg-white p-3"
@@ -69,37 +60,6 @@ export function ProjectStepMaterialsPanel({
         {stage ? copy[STAGE_LABEL_KEYS[stage.key]] : copy.overviewTitle}
         {stage && stage.count !== null ? ` · ${stage.count}` : null}
       </p>
-
-      {chatStageKey ? (
-        <div className="mt-2 space-y-1">
-          <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-            {copy.materialsConversation}
-          </p>
-          {stage?.conversation.available ? (
-            <button
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2 py-1 text-[11px] font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
-              data-testid="project-step-materials-chat"
-              disabled={navigationBusy || pendingStageChatKey === chatStageKey}
-              onClick={() => onOpenStageChat(chatStageKey)}
-              type="button"
-            >
-              <MessageSquare aria-hidden="true" className="size-3" />
-              {pendingStageChatKey === chatStageKey
-                ? copy.stepChatOpening
-                : stage?.conversation.bound
-                  ? copy.stepChatReopen
-                  : copy.stepChatOpen}
-            </button>
-          ) : (
-            <p
-              className="text-[10px] leading-4 text-amber-900"
-              data-testid="project-step-materials-chat-unavailable"
-            >
-              {copy.stepChatUnavailable}
-            </p>
-          )}
-        </div>
-      ) : null}
 
       <div className="mt-2 space-y-1">
         <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
@@ -154,15 +114,6 @@ export function ProjectStepMaterialsPanel({
                 : copy.nextNone}
           </p>
         </div>
-      ) : null}
-
-      {stageChatError ? (
-        <p
-          className="mt-2 rounded bg-amber-50 px-2 py-1 text-[10px] leading-4 text-amber-900"
-          data-testid="project-step-materials-chat-error"
-        >
-          {stageChatError}
-        </p>
       ) : null}
     </section>
   );

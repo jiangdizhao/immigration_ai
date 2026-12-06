@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "snapshotDate": "2026-12-01",
+  "dataset": "https://data.gov.au/data/dataset/e5ae7059-bfa8-4fa4-a5c0-c13cf3520193",
+  "archiveUrl": "https://data.gov.au/data/dataset/e5ae7059-bfa8-4fa4-a5c0-c13cf3520193/resource/f0597b1f-459b-4aa9-8d08-591d3bc1eeae/download/cricos-providers-courses-locations.zip",
+  "archiveSha256": "96583aa350d42f68a8dd3fc0a0db20fccddb1c7188faa15886b402deb8b624ae",
+  "registerUrl": "https://cricos.education.gov.au/course/coursesearch.aspx",
+  "licence": "https://creativecommons.org/licenses/by/2.5/au/",
+  "attribution": "Contains modified data from the Australian Government Department of Education, CRICOS public export (CC BY 2.5 Australia).",
+  "inputs": {
+    "CRICOS Institutions.csv": "13cfec4d7922d6cf533cb12051b4292f71eb9a2390a6a79e805de8387713f183",
+    "CRICOS Courses.csv": "abf00680d64ff3f634e53e5c0f043342be5a6027c825642feb45c3865c0948ef",
+    "CRICOS Locations.csv": "62ab2dae0fad0cfe3daff8cf259a4a25993e8bc8b50627743c06eac417241893",
+    "CRICOS Course Locations.csv": "b0d63c866de67ab1a40f79bccc6273926ede6831dd41ba86a5d8800b9c22d596"
+  },
+  "artifactSha256": "715474e1711d48bee431a64d0cf06ccecf23622011e4b7e72eefd5b1f2b79b1b",
+  "counts": {
+    "Institutions": 1543,
+    "Courses": 25360,
+    "Locations": 3842,
+    "Course Locations": 45438,
+    "includedCourses": 24917,
+    "expiredCourses": 443,
+    "unmatchedCourseLocationRows": 0,
+    "ambiguousLocationKeys": 1,
+    "includedCoursesWithoutLocations": 26
+  },
+  "limitations": [
+    "Blank input rows and registrations marked expired are excluded.",
+    "Delivery joins use provider and course codes plus exact normalized location name, city and state. Ambiguous locations keep the course link's locality without picking a delivery record.",
+    "Costs are publisher-reported AUD whole-course amounts. Zero or blank means a comparable positive amount is unavailable.",
+    "The snapshot does not establish specialisations absent from the source, current intakes, entry or English requirements, or admissions eligibility."
+  ]
+}

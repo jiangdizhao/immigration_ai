@@ -259,26 +259,34 @@ export function extractAssistantMetadata(
   };
 }
 
-/** Keep only the latest server-bound course envelope per exact chat task. */
-export function latestCourseResearchResults(
-  messages: readonly {
-    id: string;
-    role: string;
-    courseResearchResult?: unknown;
-  }[]
+type CourseMessage = {
+  id: string;
+  role: string;
+  courseResearchResult?: unknown;
+};
+
+export function allCourseResearchResults(
+  messages: readonly CourseMessage[]
 ): BoundCourseResearchResultV1[] {
-  const latestByTask = new Map<string, BoundCourseResearchResultV1>();
-  for (const message of messages) {
+  return messages.flatMap((message) => {
     if (message.role !== "assistant") {
-      continue;
+      return [];
     }
     const parsed = boundCourseResearchResultSchema.safeParse(
       message.courseResearchResult
     );
-    if (!parsed.success || parsed.data.assistantMessageId !== message.id) {
-      continue;
-    }
-    const result = parsed.data;
+    return parsed.success && parsed.data.assistantMessageId === message.id
+      ? [parsed.data]
+      : [];
+  });
+}
+
+/** Keep only the latest server-bound course envelope per exact chat task. */
+export function latestCourseResearchResults(
+  messages: readonly CourseMessage[]
+): BoundCourseResearchResultV1[] {
+  const latestByTask = new Map<string, BoundCourseResearchResultV1>();
+  for (const result of allCourseResearchResults(messages)) {
     const taskKey = JSON.stringify([
       result.projectId,
       result.chatId,

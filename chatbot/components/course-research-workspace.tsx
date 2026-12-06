@@ -1,7 +1,30 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { courseResearchWorkspaceContextKey } from "@/lib/workspace/action-proposal-context-key";
+import {
+  CalendarDays,
+  ChevronRight,
+  Clock3,
+  GraduationCap,
+  Languages,
+  MapPin,
+  Scale,
+  SlidersHorizontal,
+  Wallet,
+} from "lucide-react";
+
+import {
+  type FormEvent,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import type { CatalogueMatch } from "@/lib/course-catalogue/catalogue";
+import {
+  courseResearchWorkspaceContextKey,
+  projectActionProposalContextKey,
+} from "@/lib/workspace/action-proposal-context-key";
 import {
   type BoundCourseResearchResultV1,
   type CourseResearchCandidateV1,
@@ -14,11 +37,27 @@ import {
   courseResearchSourceV1Schema,
   isCourseResearchScope,
 } from "@/lib/workspace/course-research";
+import type {
+  CourseReference,
+  CourseSelection,
+} from "@/lib/workspace/course-turn";
+import { courseBatchEntries } from "@/lib/workspace/hybrid-course-collection";
 import {
   type CourseGuideState,
   courseGuidePhase,
 } from "@/lib/workspace/project-guidance";
+import { bringWorkspaceControlIntoView } from "@/lib/workspace/project-guidance-navigation";
 import type { WorkflowTaskProjectionV1 } from "@/lib/workspace/project-workflows";
+import {
+  CatalogueCourseCard,
+  CourseCatalogueSearch,
+  catalogueAmount,
+  courseCatalogueRequest,
+  queryFromCatalogueForm,
+  useCourseCatalogue,
+} from "./course-catalogue-search";
+import { CourseDiscoveryForm } from "./course-discovery-form";
+import { CourseResultRow, courseRowLinkClass } from "./course-result-row";
 
 type ProposalDisplay = {
   targetLabel: string;
@@ -50,14 +89,38 @@ const FIELD_LABELS: Record<string, { en: string; zh: string }> = {
   tuition_currency: { en: "Currency", zh: "币种" },
   tuition_fee_basis: { en: "Fee basis", zh: "费用周期" },
   intake: { en: "Intake", zh: "入学批次" },
+  english_requirements: { en: "English requirements", zh: "英语要求" },
+  subject_relationship: { en: "Subject relationship", zh: "专业方向" },
   entry_requirements_summary: {
     en: "Course entry requirements",
     zh: "课程入学要求",
   },
 };
 
-function field(candidate: CourseResearchCandidateV1, key: string) {
-  return candidate.fields.find((entry) => entry.key === key);
+const RELATIONSHIPS: Record<string, { en: string; zh: string }> = {
+  core_ai: { en: "Core AI", zh: "人工智能主修" },
+  ai_specialisation: { en: "AI specialisation", zh: "人工智能方向" },
+  related_programme: { en: "Related programme", zh: "相关交叉专业" },
+};
+
+type CatalogueCard = {
+  candidateId: string;
+  institutionName: string;
+  courseTitle: string;
+  catalogue: CatalogueMatch;
+};
+type DisplayCandidate = CourseResearchCandidateV1 | CatalogueCard;
+
+function isCatalogueCard(
+  candidate: DisplayCandidate
+): candidate is CatalogueCard {
+  return "catalogue" in candidate;
+}
+
+function field(candidate: DisplayCandidate, key: string) {
+  return isCatalogueCard(candidate)
+    ? undefined
+    : candidate.fields.find((entry) => entry.key === key);
 }
 
 function fieldVerificationSource(
@@ -81,10 +144,28 @@ function fieldVerificationSource(
   );
 }
 
-function fieldValue(
-  candidate: CourseResearchCandidateV1,
-  key: string
-): string | null {
+function fieldValue(candidate: DisplayCandidate, key: string): string | null {
+  if (isCatalogueCard(candidate)) {
+    const course = candidate.catalogue;
+    if (key === "qualification") {
+      return course.qualification;
+    }
+    if (key === "campus_location") {
+      return (
+        [
+          ...new Set(
+            course.locations.map(([, city, state]) =>
+              [city, state].filter(Boolean).join(", ")
+            )
+          ),
+        ].join(" · ") || null
+      );
+    }
+    if (key === "duration" && course.weeks) {
+      return String(course.weeks);
+    }
+    return null;
+  }
   const value = field(candidate, key)?.value;
   return typeof value === "string" && value.trim() ? value : null;
 }
@@ -111,7 +192,7 @@ function valueWithEvidence(
   return `${fieldValue.value} · ${label}`;
 }
 
-function comparisonFee(candidate: CourseResearchCandidateV1) {
+function comparisonFee(candidate: DisplayCandidate) {
   const amount = fieldValue(candidate, "tuition_amount");
   if (!amount) {
     return null;
@@ -139,7 +220,16 @@ export function CourseResearchWorkspace({
   locale,
   onApplied,
   onGuideChange,
+  onRefine,
+  onSelectionChange,
+  onAnalyze,
+  researchBusy = false,
   schools = [],
+  catalogueViewerId,
+  batches,
+  onResearch,
+  onAnalyzeQuery,
+  openedResultId,
 }: {
   result: BoundCourseResearchResultV1 | null;
   diagnostics: CourseResearchDiagnosticsV1 | null;
@@ -149,9 +239,60 @@ export function CourseResearchWorkspace({
   locale: string;
   onApplied: (targetId: string) => void;
   onGuideChange?: (state: CourseGuideState) => void;
+  onRefine?: () => void;
+  onSelectionChange?: (selection: CourseSelection | null) => void;
+  onAnalyze?: (selection: CourseSelection) => void;
+  researchBusy?: boolean;
   schools?: readonly { id: string; label: string }[];
+  catalogueViewerId?: string;
+  batches?: readonly BoundCourseResearchResultV1[];
+  onResearch?: (question: string, selection: CourseSelection | null) => void;
+  onAnalyzeQuery?: (selection: CourseSelection) => void;
+  openedResultId?: string | null;
 }) {
   const isChinese = locale.toLowerCase().startsWith("zh");
+  const catalogue = useCourseCatalogue(
+    projectId,
+    catalogueViewerId,
+    task.taskId
+  );
+  const [showAiSearch, setShowAiSearch] = useState(false);
+  const [history, setHistory] = useState<{
+    chatId: string;
+    batches: BoundCourseResearchResultV1[];
+    nextOffset: number | null;
+  } | null>(null);
+  const [historyError, setHistoryError] = useState(false);
+  useEffect(() => {
+    if (!catalogueViewerId || !chatId) {
+      return;
+    }
+    const controller = new AbortController();
+    setHistoryError(false);
+    courseCatalogueRequest<{
+      batches: BoundCourseResearchResultV1[];
+      nextOffset: number | null;
+    }>(projectId, { action: "batches", chatId, offset: 0 }, controller.signal)
+      .then((response) => {
+        if (!controller.signal.aborted) {
+          setHistory({ chatId, ...response });
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setHistoryError(true);
+        }
+      });
+    return () => controller.abort();
+  }, [catalogueViewerId, chatId, projectId]);
+
+  const [showEarlierScopes, setShowEarlierScopes] = useState(false);
+  const [cataloguePreview, setCataloguePreview] = useState<{
+    course: CatalogueMatch;
+    snapshotDate: string;
+    confirmationToken: string;
+  } | null>(null);
+  const cataloguePreviewRef = useRef<HTMLElement>(null);
   const current = Boolean(
     result &&
       chatId &&
@@ -171,6 +312,12 @@ export function CourseResearchWorkspace({
   const [intendedIntake, setIntendedIntake] = useState<string | undefined>();
   const exploratory = task.targetKind === "project";
   const [textFilter, setTextFilter] = useState("");
+  const [researchView, setResearchView] = useState<
+    "all" | "favourites" | "compare"
+  >("all");
+  const [subjectFilter, setSubjectFilter] = useState("");
+  const previewRef = useRef<HTMLElement>(null);
+  const formRef = useRef<HTMLFieldSetElement>(null);
   const [locationFilter, setLocationFilter] = useState("");
   const [qualificationFilter, setQualificationFilter] = useState("");
   const [includeUnknown, setIncludeUnknown] = useState(false);
@@ -192,12 +339,27 @@ export function CourseResearchWorkspace({
     null
   );
   const [confirming, setConfirming] = useState(false);
-  const scopeKey = courseResearchWorkspaceContextKey({
+  const legacyScopeKey = courseResearchWorkspaceContextKey({
     chatId,
     projectId,
     task,
     researchAssistantMessageId: result?.assistantMessageId ?? null,
   });
+  const scopeKey = catalogueViewerId
+    ? projectActionProposalContextKey({ chatId, projectId, task })
+    : legacyScopeKey;
+  useEffect(() => {
+    if (cataloguePreview && cataloguePreviewRef.current) {
+      bringWorkspaceControlIntoView(cataloguePreviewRef.current);
+      cataloguePreviewRef.current.focus({ preventScroll: true });
+    }
+  }, [cataloguePreview]);
+  useEffect(() => {
+    if (confirmationToken && previewRef.current) {
+      bringWorkspaceControlIntoView(previewRef.current);
+      previewRef.current.focus({ preventScroll: true });
+    }
+  }, [confirmationToken]);
   const scopeGeneration = useRef(0);
   const activeScopeKey = useRef(scopeKey);
 
@@ -205,11 +367,16 @@ export function CourseResearchWorkspace({
     if (activeScopeKey.current !== scopeKey) {
       activeScopeKey.current = scopeKey;
       scopeGeneration.current += 1;
+      setResearchView("all");
+      setSubjectFilter("");
       setCandidateId(null);
       setDestination("");
       setIntendedIntake(undefined);
-      setShortlist(new Set());
-      setCompareIds([]);
+      setCataloguePreview(null);
+      if (!catalogueViewerId) {
+        setShortlist(new Set());
+        setCompareIds([]);
+      }
       setVerificationOverrides({});
       setVerificationSources({});
       setVerificationAttestations({});
@@ -222,33 +389,169 @@ export function CourseResearchWorkspace({
     return () => {
       scopeGeneration.current += 1;
     };
-  }, [scopeKey]);
+  }, [scopeKey, catalogueViewerId]);
 
-  const candidates = useMemo(() => {
-    if (!result) {
-      return [];
+  const collectionBatches = useMemo(() => {
+    if (!catalogueViewerId) {
+      return result ? [result] : [];
     }
-    return result.candidates.map((candidate) => ({
-      ...candidate,
-      sources: [
-        ...candidate.sources,
-        ...(verificationSources[candidate.candidateId] ?? []),
-      ].filter(
-        (source, index, entries) =>
-          entries.findIndex((item) => item.sourceId === source.sourceId) ===
-          index
-      ),
-      fields: candidate.fields.map(
-        (entry) =>
-          verificationOverrides[`${candidate.candidateId}:${entry.key}`] ??
-          entry
-      ),
-    }));
-  }, [result, verificationOverrides, verificationSources]);
+    const all = new Map(
+      [
+        ...(history?.chatId === chatId ? (history?.batches ?? []) : []),
+        ...(batches ?? []),
+      ]
+        .filter(
+          (batch) =>
+            batch.chatId === chatId &&
+            batch.taskId === task.taskId &&
+            batch.projectId === projectId
+        )
+        .map((batch) => [batch.assistantMessageId, batch])
+    );
+    return Array.from(all.values())
+      .sort((a, b) => a.observedAt.localeCompare(b.observedAt))
+      .filter(
+        (batch) =>
+          showEarlierScopes ||
+          batch.assistantMessageId === openedResultId ||
+          batch.catalogueScopeKey === catalogue.result?.researchScope
+      );
+  }, [
+    batches,
+    catalogue.result?.researchScope,
+    catalogueViewerId,
+    chatId,
+    history,
+    openedResultId,
+    projectId,
+    result,
+    showEarlierScopes,
+    task.taskId,
+  ]);
+  const aiEntries = useMemo(
+    () => courseBatchEntries(collectionBatches),
+    [collectionBatches]
+  );
+  const batchByCandidate = useMemo(
+    () =>
+      new Map(aiEntries.map((entry) => [entry.candidate.candidateId, entry])),
+    [aiEntries]
+  );
+  const visibleCatalogueId = useMemo(
+    () => new Set(catalogue.result?.courses.map(({ id }) => id)),
+    [catalogue.result]
+  );
+  const candidates = useMemo<DisplayCandidate[]>(
+    () => [
+      ...new Map(
+        [
+          ...(catalogue.result?.courses ?? []),
+          ...(catalogue.result?.restored ?? []),
+        ].map(
+          (course) =>
+            [
+              course.id,
+              {
+                candidateId: `cricos:${course.id}`,
+                institutionName: course.institution,
+                courseTitle: course.title,
+                catalogue: course,
+              },
+            ] as const
+        )
+      ).values(),
+      ...aiEntries.map(({ candidate }) => ({
+        ...candidate,
+        sources: [
+          ...candidate.sources,
+          ...(verificationSources[candidate.candidateId] ?? []),
+        ].filter(
+          (source, index, entries) =>
+            entries.findIndex((item) => item.sourceId === source.sourceId) ===
+            index
+        ),
+        fields: candidate.fields.map(
+          (entry) =>
+            verificationOverrides[`${candidate.candidateId}:${entry.key}`] ??
+            entry
+        ),
+      })),
+    ],
+    [aiEntries, catalogue.result, verificationOverrides, verificationSources]
+  );
   const selectedCandidate = candidates.find(
     (candidate) => candidate.candidateId === candidateId
   );
+  const selectedResearch =
+    selectedCandidate && !isCatalogueCard(selectedCandidate)
+      ? selectedCandidate
+      : null;
   const resultId = result?.assistantMessageId;
+  const isCurrentBatch = (batch: BoundCourseResearchResultV1 | undefined) =>
+    Boolean(
+      batch &&
+        chatId &&
+        batch.projectId === projectId &&
+        batch.chatId === chatId &&
+        batch.taskId === task.taskId &&
+        batch.targetId === task.targetId &&
+        courseResearchResultIsCurrent({ result: batch, task })
+    );
+
+  const hasCoursePicks = compareIds.length > 0 || shortlist.size > 0;
+  const liveSelection = useMemo<CourseSelection | null>(() => {
+    const ids = compareIds.length ? compareIds : [...shortlist];
+    if (!catalogueViewerId) {
+      return current && resultId && ids.length
+        ? { assistantMessageId: resultId, candidateIds: ids.slice(0, 6) }
+        : null;
+    }
+    const references: CourseReference[] = [];
+    for (const id of ids.slice(0, 6)) {
+      const candidate = candidates.find((item) => item.candidateId === id);
+      if (!candidate) {
+        continue;
+      }
+      if (isCatalogueCard(candidate) && catalogue.result) {
+        references.push({ source: "catalogue", id: candidate.catalogue.id });
+        continue;
+      }
+      const batch = batchByCandidate.get(id)?.batch;
+      if (
+        batch &&
+        chatId === batch.chatId &&
+        courseResearchResultIsCurrent({ result: batch, task })
+      ) {
+        references.push({
+          source: "research",
+          assistantMessageId: batch.assistantMessageId,
+          candidateId: id,
+        });
+      }
+    }
+    if (ids.length > 6 || references.length !== ids.length) {
+      return null;
+    }
+    return references.length || catalogue.result
+      ? { collection: { catalogue: catalogue.result?.scope, references } }
+      : null;
+  }, [
+    batchByCandidate,
+    candidates,
+    catalogue.result,
+    catalogueViewerId,
+    chatId,
+    compareIds,
+    current,
+    resultId,
+    shortlist,
+    task,
+  ]);
+
+  useEffect(() => {
+    onSelectionChange?.(liveSelection);
+    return () => onSelectionChange?.(null);
+  }, [liveSelection, onSelectionChange]);
   const candidateLabel = selectedCandidate
     ? [selectedCandidate.institutionName, selectedCandidate.courseTitle].join(
         " · "
@@ -268,9 +571,14 @@ export function CourseResearchWorkspace({
   });
   useEffect(() => {
     if (resultId) {
-      onGuideChange?.({ resultId, scopeKey, phase, candidateLabel });
+      onGuideChange?.({
+        resultId,
+        scopeKey: legacyScopeKey,
+        phase,
+        candidateLabel,
+      });
     }
-  }, [candidateLabel, onGuideChange, phase, resultId, scopeKey]);
+  }, [candidateLabel, legacyScopeKey, onGuideChange, phase, resultId]);
   const locations = [
     ...new Set(
       candidates
@@ -286,10 +594,17 @@ export function CourseResearchWorkspace({
     ),
   ];
   const visible = candidates.filter((candidate) => {
+    if (
+      isCatalogueCard(candidate) &&
+      researchView === "all" &&
+      !visibleCatalogueId.has(candidate.catalogue.id)
+    ) {
+      return false;
+    }
     const query = textFilter.trim().toLocaleLowerCase();
     const matchesText =
       !query ||
-      `${candidate.institutionName} ${candidate.courseTitle} ${candidate.fields.map((item) => item.value ?? "").join(" ")}`
+      `${candidate.institutionName} ${candidate.courseTitle} ${isCatalogueCard(candidate) ? candidate.catalogue.courseCode : candidate.fields.map((item) => item.value ?? "").join(" ")}`
         .toLocaleLowerCase()
         .includes(query);
     const location = fieldValue(candidate, "campus_location");
@@ -302,12 +617,26 @@ export function CourseResearchWorkspace({
       !qualificationFilter ||
       qualification === qualificationFilter ||
       (!qualification && includeUnknown);
-    return matchesText && matchesLocation && matchesQualification;
+    const subject = fieldValue(candidate, "subject_relationship");
+    const matchesSubject =
+      !subjectFilter ||
+      subject === subjectFilter ||
+      (!subject && includeUnknown);
+    return (
+      matchesText &&
+      matchesLocation &&
+      matchesQualification &&
+      matchesSubject &&
+      (researchView !== "favourites" || shortlist.has(candidate.candidateId))
+    );
   });
 
   function toggleShortlist(candidateId: string) {
     setShortlist((existing) => {
       const next = new Set(existing);
+      if (next.size >= 24 && !next.has(candidateId)) {
+        return existing;
+      }
       if (next.has(candidateId)) {
         next.delete(candidateId);
       } else {
@@ -341,7 +670,14 @@ export function CourseResearchWorkspace({
     candidate: CourseResearchCandidateV1,
     item: CourseResearchFieldV1
   ) {
-    if (!result || !chatId || !item.value || item.sourceIds.length === 0) {
+    const sourceResult = batchByCandidate.get(candidate.candidateId)?.batch;
+    if (
+      !sourceResult ||
+      !isCurrentBatch(sourceResult) ||
+      !chatId ||
+      !item.value ||
+      item.sourceIds.length === 0
+    ) {
       return;
     }
     const requestGeneration = scopeGeneration.current;
@@ -366,7 +702,7 @@ export function CourseResearchWorkspace({
               targetId: task.targetId,
               sourceRevisions: task.sourceRevisions,
             },
-            assistantMessageId: result.assistantMessageId,
+            assistantMessageId: sourceResult.assistantMessageId,
             candidateId: candidate.candidateId,
             fieldKey: item.key,
           }),
@@ -439,7 +775,13 @@ export function CourseResearchWorkspace({
   }
 
   async function createSelectionPreview(candidate: CourseResearchCandidateV1) {
-    if (!result || !chatId || !current || (exploratory && !destination)) {
+    const sourceResult = batchByCandidate.get(candidate.candidateId)?.batch;
+    if (
+      !sourceResult ||
+      !isCurrentBatch(sourceResult) ||
+      !chatId ||
+      (exploratory && !destination)
+    ) {
       return;
     }
     const requestGeneration = scopeGeneration.current;
@@ -454,7 +796,11 @@ export function CourseResearchWorkspace({
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            ...courseResearchSelection({ result, task, candidate }),
+            ...courseResearchSelection({
+              result: sourceResult,
+              task,
+              candidate,
+            }),
             ...(exploratory
               ? {
                   destination:
@@ -561,6 +907,126 @@ export function CourseResearchWorkspace({
     }
   }
 
+  async function submitCatalogueSearch(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const query = queryFromCatalogueForm(event.currentTarget);
+    if (await catalogue.load({ query }, 0)) {
+      setResearchView("all");
+      setTextFilter("");
+      setSubjectFilter("");
+      setLocationFilter("");
+      setQualificationFilter("");
+      setShowEarlierScopes(false);
+      setShortlist(new Set());
+      setCompareIds([]);
+      setCandidateId(null);
+      setProposal(null);
+      setConfirmationToken(null);
+      setCataloguePreview(null);
+    }
+  }
+
+  function cataloguePage(page: number) {
+    if (!catalogue.result) {
+      return;
+    }
+    const pins = [...new Set([...shortlist, ...compareIds])]
+      .filter((key) => key.startsWith("cricos:"))
+      .map((key) => key.slice("cricos:".length))
+      .slice(0, 24);
+    catalogue.load(catalogue.result.scope, page, pins).catch(() => undefined);
+  }
+
+  async function loadEarlierResearch() {
+    if (!chatId || history?.chatId !== chatId || history.nextOffset === null) {
+      return;
+    }
+    const offset = history.nextOffset;
+    try {
+      const earlier = await courseCatalogueRequest<{
+        batches: BoundCourseResearchResultV1[];
+        nextOffset: number | null;
+      }>(projectId, { action: "batches", chatId, offset });
+      setHistory((initial) =>
+        initial?.chatId === chatId && initial.nextOffset === offset
+          ? {
+              chatId,
+              batches: [...initial.batches, ...earlier.batches],
+              nextOffset: earlier.nextOffset,
+            }
+          : initial
+      );
+    } catch {
+      setHistoryError(true);
+    }
+  }
+
+  async function cataloguePrepare(course: CatalogueMatch) {
+    if (!catalogue.result || !exploratory) {
+      return;
+    }
+    const generation = scopeGeneration.current;
+    setBusyCandidate(course.id);
+    setStatusMessage(null);
+    try {
+      const preview = await courseCatalogueRequest<
+        NonNullable<typeof cataloguePreview>
+      >(projectId, {
+        action: "preview",
+        id: course.id,
+        snapshot: catalogue.result.scope.snapshot,
+      });
+      if (generation === scopeGeneration.current) {
+        setCataloguePreview(preview);
+      }
+    } catch {
+      if (generation === scopeGeneration.current) {
+        setStatusMessage(
+          isChinese
+            ? "学校申请预览暂不可用。"
+            : "School preparation preview is unavailable."
+        );
+      }
+    } finally {
+      if (generation === scopeGeneration.current) {
+        setBusyCandidate(null);
+      }
+    }
+  }
+
+  async function confirmCataloguePreparation() {
+    if (!cataloguePreview) {
+      return;
+    }
+    const generation = scopeGeneration.current;
+    setConfirming(true);
+    try {
+      const { targetId } = await courseCatalogueRequest<{ targetId: string }>(
+        projectId,
+        {
+          action: "confirm",
+          confirmationToken: cataloguePreview.confirmationToken,
+        }
+      );
+      if (generation === scopeGeneration.current) {
+        setCataloguePreview(null);
+        onApplied(targetId);
+      }
+    } catch {
+      if (generation === scopeGeneration.current) {
+        setStatusMessage(
+          isChinese
+            ? "请刷新学校申请并检查保存状态。"
+            : "Refresh the School Applications to check whether the draft was saved."
+        );
+      }
+    } finally {
+      if (generation === scopeGeneration.current) {
+        setConfirming(false);
+      }
+    }
+  }
+
   if (!isCourseResearchScope(task)) {
     return null;
   }
@@ -568,49 +1034,648 @@ export function CourseResearchWorkspace({
   const comparison = compareIds.flatMap((id) =>
     candidates.filter((candidate) => candidate.candidateId === id)
   );
+  const displayed = researchView === "compare" ? [] : visible;
+  const hasFilters = Boolean(
+    textFilter || locationFilter || qualificationFilter || subjectFilter
+  );
   return (
     <section
-      className="space-y-3 border-t border-slate-200 pt-3"
+      className="min-w-0 space-y-2.5"
       data-guidance-result={resultId}
       data-testid="course-research-workspace"
     >
-      <div className="flex items-start justify-between gap-2">
-        <div>
-          <h3 className="text-sm font-semibold text-slate-950">
-            {isChinese ? "课程研究" : "Course research"}
-          </h3>
-          <p className="mt-1 text-xs leading-5 text-slate-600">
-            {isChinese
-              ? "候选来自本次 AI 研究；引用来源不代表字段已独立核验。"
-              : "Candidates come from this AI research turn. A source citation does not mean the field was independently verified."}
-          </p>
-          <p className="mt-1 text-xs leading-5 text-slate-600">
-            {isChinese
-              ? "收藏和比较仅保留在当前研究视图中。"
-              : "Shortlist and comparison choices are temporary for this research view."}
-          </p>
-        </div>
-        {result ? (
-          <time
-            className="shrink-0 text-[10px] text-slate-500"
-            dateTime={result.observedAt}
-          >
-            {new Date(result.observedAt).toLocaleString(locale)}
-          </time>
-        ) : null}
-      </div>
-
-      {result?.candidates.length ? null : (
-        <p className="text-xs text-slate-600">
-          {isChinese
-            ? "在项目对话中使用 Legal Check 核对模式，并发送您想研究的课程、地区或预算。"
-            : "Use Legal Check in a Project Chat and send the courses, locations or budget you want to research."}
-        </p>
-      )}
-      {result && result.candidates.length > 0 ? (
+      <h3 className="flex items-center gap-2 text-lg font-semibold leading-tight text-slate-950">
+        <GraduationCap
+          aria-hidden="true"
+          className="size-5 shrink-0 text-blue-700"
+        />
+        {isChinese ? "学校与专业探索" : "School and course discovery"}
+      </h3>
+      {catalogueViewerId ? (
         <>
-          {current ? (
-            <fieldset className="grid gap-2 rounded-lg border border-slate-200 p-3">
+          <CourseCatalogueSearch
+            catalogue={catalogue}
+            locale={locale}
+            onSearch={submitCatalogueSearch}
+          />
+          {cataloguePreview ? (
+            <section
+              className="rounded-lg border border-blue-300 p-3 text-sm"
+              data-testid="catalogue-preparation-preview"
+              ref={cataloguePreviewRef}
+              tabIndex={-1}
+            >
+              <h4 className="font-semibold">
+                {isChinese
+                  ? "审核新学校申请草稿"
+                  : "Review new School Application draft"}
+              </h4>
+              <p>
+                {cataloguePreview.course.institution} ·{" "}
+                {cataloguePreview.course.title}
+              </p>
+              <p className="text-xs">
+                CRICOS {cataloguePreview.course.courseCode} ·{" "}
+                {cataloguePreview.snapshotDate}
+              </p>
+              <p className="text-xs">
+                {isChinese
+                  ? "将作为客户确认的草稿保存。"
+                  : "This saves a customer-confirmed draft for preparation."}
+              </p>
+              <div className="mt-2 flex gap-2">
+                <button
+                  className="rounded border px-2.5 py-1.5"
+                  disabled={confirming}
+                  onClick={() => setCataloguePreview(null)}
+                  type="button"
+                >
+                  {isChinese ? "取消" : "Cancel"}
+                </button>
+                <button
+                  className="rounded bg-blue-800 px-2.5 py-1.5 text-white disabled:opacity-50"
+                  disabled={confirming}
+                  onClick={confirmCataloguePreparation}
+                  type="button"
+                >
+                  {isChinese ? "确认并保存" : "Confirm and save"}
+                </button>
+              </div>
+            </section>
+          ) : null}
+        </>
+      ) : null}
+      {candidates.length > 0 ? (
+        <>
+          <fieldset
+            aria-label={isChinese ? "课程研究视图" : "Course research views"}
+            className="sticky top-0 z-10 flex min-w-0 flex-wrap gap-x-1 border-b border-slate-200 bg-white"
+          >
+            {(["all", "favourites", "compare"] as const).map((view) => (
+              <button
+                aria-pressed={researchView === view}
+                className={`min-h-9 border-b-2 px-2.5 text-xs font-semibold ${researchView === view ? "border-blue-700 text-blue-800" : "border-transparent text-slate-700 hover:bg-slate-50"}`}
+                key={view}
+                onClick={() => setResearchView(view)}
+                type="button"
+              >
+                {view === "all"
+                  ? (isChinese ? "全部结果" : "All results") +
+                    ` (${(catalogue.result?.total ?? 0) + aiEntries.length})`
+                  : view === "favourites"
+                    ? (isChinese ? "我的收藏" : "My favourites") +
+                      ` (${shortlist.size})`
+                    : (isChinese ? "课程对比" : "Course comparison") +
+                      ` (${compareIds.length})`}
+              </button>
+            ))}
+          </fieldset>
+          {aiEntries.some(({ batch }) => !isCurrentBatch(batch)) ? (
+            <output className="block rounded-lg bg-amber-50 p-2 text-xs leading-5 text-amber-950">
+              {isChinese
+                ? "部分 AI 研究来自较早的目标版本。仍可查看和比较。"
+                : "Some AI research comes from an earlier application version. You can still view and compare it."}
+            </output>
+          ) : null}
+          {researchView !== "compare" ? (
+            <details className="text-xs">
+              <summary className="mb-1 inline-flex cursor-pointer items-center gap-1 rounded-md border border-slate-200 px-2 py-1 font-medium text-slate-700">
+                <SlidersHorizontal aria-hidden="true" className="size-3.5" />
+                {isChinese ? "筛选当前结果" : "Filter current results"}
+                {hasFilters ? (
+                  <span className="rounded-full bg-blue-50 px-1 text-blue-800">
+                    {isChinese ? "已应用" : "Active"}
+                  </span>
+                ) : null}
+              </summary>
+              <fieldset
+                className="relative grid gap-2 sm:grid-cols-2"
+                data-testid="course-candidates"
+              >
+                <legend className="sr-only">
+                  {isChinese ? "课程筛选" : "Course filters"}
+                </legend>
+                <label className="text-xs font-semibold text-slate-700 sm:col-span-2">
+                  {isChinese
+                    ? "筛选本次研究结果"
+                    : "Filter these research results"}
+                  <input
+                    className="mt-1 min-h-9 w-full rounded-md border border-slate-300 px-2"
+                    onChange={(event) => setTextFilter(event.target.value)}
+                    value={textFilter}
+                  />
+                </label>
+                <label className="text-xs text-slate-700">
+                  {isChinese ? "地点" : "Location"}
+                  <select
+                    className="mt-1 min-h-9 w-full rounded-md border border-slate-300 px-2"
+                    onChange={(event) => setLocationFilter(event.target.value)}
+                    value={locationFilter}
+                  >
+                    <option value="">
+                      {isChinese ? "所有地点" : "All locations"}
+                    </option>
+                    {locations.map((value) => (
+                      <option key={value} value={value}>
+                        {value}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="text-xs text-slate-700">
+                  {isChinese ? "学历" : "Qualification"}
+                  <select
+                    className="mt-1 min-h-9 w-full rounded-md border border-slate-300 px-2"
+                    onChange={(event) =>
+                      setQualificationFilter(event.target.value)
+                    }
+                    value={qualificationFilter}
+                  >
+                    <option value="">
+                      {isChinese ? "所有学历" : "All qualifications"}
+                    </option>
+                    {qualifications.map((value) => (
+                      <option key={value} value={value}>
+                        {value}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="text-xs text-slate-700">
+                  {isChinese ? "专业方向" : "Subject"}
+                  <select
+                    className="mt-1 min-h-9 w-full rounded-md border border-slate-300 px-2"
+                    onChange={(event) => setSubjectFilter(event.target.value)}
+                    value={subjectFilter}
+                  >
+                    <option value="">
+                      {isChinese ? "所有方向" : "All subjects"}
+                    </option>
+                    {Object.entries(RELATIONSHIPS)
+                      .filter(([key]) =>
+                        candidates.some(
+                          (candidate) =>
+                            fieldValue(candidate, "subject_relationship") ===
+                            key
+                        )
+                      )
+                      .map(([key, label]) => (
+                        <option key={key} value={key}>
+                          {isChinese ? label.zh : label.en}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                <label className="flex items-end gap-2 pb-2 text-xs text-slate-700">
+                  <input
+                    checked={includeUnknown}
+                    onChange={(event) =>
+                      setIncludeUnknown(event.target.checked)
+                    }
+                    type="checkbox"
+                  />
+                  {isChinese
+                    ? "筛选时包含未知值"
+                    : "Include unknown values in filters"}
+                </label>
+              </fieldset>
+            </details>
+          ) : null}
+          {researchView !== "compare" ? (
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-xs text-slate-600">
+              <div className="font-semibold text-slate-800">
+                {isChinese ? "发现的课程" : "Course results"}
+                {catalogue.result ? (
+                  <span className="ml-2 font-normal text-slate-500">
+                    CRICOS · {catalogue.result.snapshotDate}
+                  </span>
+                ) : null}
+              </div>
+              <output
+                data-testid={
+                  catalogue.result ? "course-catalogue-count" : undefined
+                }
+              >
+                {catalogue.result && researchView === "all" && !hasFilters
+                  ? (isChinese
+                      ? `目录结果 ${catalogue.result.total} 项`
+                      : `${catalogue.result.total} catalogue matches`) +
+                    (aiEntries.length
+                      ? isChinese
+                        ? ` · AI ${aiEntries.length} 项`
+                        : ` · ${aiEntries.length} AI results`
+                      : "")
+                  : isChinese
+                    ? `显示 ${displayed.length} 项`
+                    : `Showing ${displayed.length} results`}
+              </output>
+            </div>
+          ) : null}
+
+          {researchView !== "compare" && displayed.length === 0 ? (
+            <p className="text-xs text-slate-600">
+              {isChinese
+                ? "没有符合筛选条件的候选。"
+                : "No candidates match these filters."}
+            </p>
+          ) : null}
+          {statusMessage && catalogueViewerId ? (
+            <output className="text-xs text-slate-700">{statusMessage}</output>
+          ) : null}
+          <div className="space-y-3">
+            {displayed.map((candidate) => {
+              const isShortlisted = shortlist.has(candidate.candidateId);
+              const isCompared = compareIds.includes(candidate.candidateId);
+              if (isCatalogueCard(candidate) && catalogue.result) {
+                return (
+                  <CatalogueCourseCard
+                    compared={isCompared}
+                    course={candidate.catalogue}
+                    key={candidate.candidateId}
+                    locale={locale}
+                    onCompare={() => toggleCompare(candidate.candidateId)}
+                    onPrepare={
+                      exploratory
+                        ? () => cataloguePrepare(candidate.catalogue)
+                        : null
+                    }
+                    onShortlist={() => toggleShortlist(candidate.candidateId)}
+                    prepareBusy={busyCandidate !== null || confirming}
+                    searchLocation={catalogue.result.scope.query.location}
+                    shortlisted={isShortlisted}
+                    source={catalogue.result}
+                  />
+                );
+              }
+              if (isCatalogueCard(candidate)) {
+                return null;
+              }
+              const entry = batchByCandidate.get(candidate.candidateId);
+              const candidateCurrent = isCurrentBatch(entry?.batch);
+              const linkedSource =
+                candidate.sources.find(
+                  (source) =>
+                    source.association === "cited" &&
+                    source.authority === "approved_institution_source" &&
+                    candidate.identitySourceIds.includes(source.sourceId)
+                ) ??
+                candidate.sources.find(
+                  (source) =>
+                    source.association === "cited" &&
+                    candidate.identitySourceIds.includes(source.sourceId)
+                );
+              const relationship =
+                RELATIONSHIPS[
+                  fieldValue(candidate, "subject_relationship") ?? ""
+                ];
+              const unknown = isChinese ? "待核实" : "Unverified";
+              const evidenceLabel =
+                candidate.identityEvidenceLevel === "official_source_referenced"
+                  ? isChinese
+                    ? "已引用官网"
+                    : "Official source cited"
+                  : isChinese
+                    ? "AI 研究线索"
+                    : "AI research lead";
+              return (
+                <CourseResultRow
+                  badge={evidenceLabel}
+                  compared={isCompared}
+                  course={candidate.courseTitle}
+                  facts={[
+                    {
+                      icon: Clock3,
+                      label: isChinese ? "学制" : "Duration",
+                      value: fieldValue(candidate, "duration") ?? unknown,
+                    },
+                    {
+                      icon: MapPin,
+                      label: isChinese ? "地点" : "Location",
+                      value:
+                        fieldValue(candidate, "campus_location") ?? unknown,
+                    },
+                    {
+                      icon: Wallet,
+                      label: isChinese ? "学费" : "Tuition",
+                      value: comparisonFee(candidate)?.display ?? unknown,
+                    },
+                    {
+                      icon: CalendarDays,
+                      label: isChinese ? "入学" : "Intake",
+                      value: fieldValue(candidate, "intake") ?? unknown,
+                    },
+                    {
+                      icon: Languages,
+                      label: isChinese ? "英语" : "English",
+                      value:
+                        fieldValue(candidate, "english_requirements") ??
+                        unknown,
+                    },
+                  ]}
+                  key={candidate.candidateId}
+                  locale={locale}
+                  onCompare={() => toggleCompare(candidate.candidateId)}
+                  onShortlist={() => toggleShortlist(candidate.candidateId)}
+                  preparation={
+                    <button
+                      aria-pressed={candidateId === candidate.candidateId}
+                      className={courseRowLinkClass}
+                      disabled={
+                        !candidateCurrent ||
+                        busyCandidate !== null ||
+                        confirming ||
+                        !chatId
+                      }
+                      onClick={() => {
+                        setCandidateId(candidate.candidateId);
+                        setProposal(null);
+                        setConfirmationToken(null);
+                        setStatusMessage(null);
+                        if (formRef.current) {
+                          bringWorkspaceControlIntoView(formRef.current);
+                        }
+                      }}
+                      type="button"
+                    >
+                      {candidateId === candidate.candidateId
+                        ? isChinese
+                          ? "已选择课程"
+                          : "Course selected"
+                        : isChinese
+                          ? "选择此课程"
+                          : "Choose this course"}
+                    </button>
+                  }
+                  provider={candidate.institutionName}
+                  shortlisted={isShortlisted}
+                  subtitle={
+                    relationship
+                      ? isChinese
+                        ? relationship.zh
+                        : relationship.en
+                      : fieldValue(candidate, "qualification")
+                  }
+                  testId="course-candidate-card"
+                >
+                  <p className="text-xs text-slate-600">
+                    {candidate.identityEvidenceLevel ===
+                    "official_source_referenced"
+                      ? isChinese
+                        ? "引用官方来源；课程身份未经独立核验"
+                        : "Official source cited; course identity not independently verified"
+                      : isChinese
+                        ? "AI 研究线索；未经核验"
+                        : "AI research lead; unverified"}
+                  </p>
+                  {linkedSource ? (
+                    <a
+                      className="mt-2 inline-flex min-h-8 items-center rounded-md bg-blue-50 px-2 text-xs font-semibold text-blue-950 underline"
+                      href={linkedSource.url}
+                      rel="noreferrer"
+                      target="_blank"
+                    >
+                      {linkedSource.authority === "approved_institution_source"
+                        ? isChinese
+                          ? "学校官方课程详情"
+                          : "Official course details"
+                        : isChinese
+                          ? "查看引用的课程来源"
+                          : "Open cited course source"}
+                    </a>
+                  ) : null}
+                  <dl className="mt-2 grid grid-cols-[minmax(7rem,0.8fr)_minmax(0,1.2fr)] gap-x-2 gap-y-1.5 text-xs">
+                    {candidate.fields
+                      .filter((item) => item.key !== "subject_relationship")
+                      .map((item) => (
+                        <div className="contents" key={item.key}>
+                          <dt className="break-words text-slate-500">
+                            {FIELD_LABELS[item.key]?.[
+                              isChinese ? "zh" : "en"
+                            ] ?? item.key}
+                          </dt>
+                          <dd className="min-w-0 break-words text-slate-800">
+                            {valueWithEvidence(item, isChinese)}
+                            {item.applicabilityNote ? (
+                              <span className="block text-[10px] text-slate-500">
+                                {item.applicabilityNote}
+                              </span>
+                            ) : null}
+                            {item.value &&
+                            fieldVerificationSource(candidate, item) &&
+                            item.evidenceLevel !==
+                              "independently_verified_field" ? (
+                              <button
+                                className="mt-1 block text-[10px] font-semibold text-blue-800 underline disabled:opacity-50"
+                                disabled={Boolean(busyCandidate)}
+                                onClick={async () => {
+                                  await verifyField(candidate, item);
+                                }}
+                                type="button"
+                              >
+                                {isChinese
+                                  ? "尝试独立核验此字段"
+                                  : "Try independent field verification"}
+                              </button>
+                            ) : null}
+                          </dd>
+                        </div>
+                      ))}
+                  </dl>
+                  <details className="mt-3 rounded-lg bg-slate-50 px-2.5 py-2">
+                    <summary className="cursor-pointer text-xs font-semibold text-slate-700">
+                      {isChinese ? "来源与限制" : "Sources and limitations"}
+                    </summary>
+                    <ul className="mt-2 space-y-2 text-xs">
+                      {candidate.sources.map((source) => (
+                        <li className="break-all" key={source.sourceId}>
+                          <a
+                            className="font-medium text-blue-800 underline"
+                            href={source.url}
+                            rel="noreferrer"
+                            target="_blank"
+                          >
+                            {source.title}
+                          </a>
+                          <span className="block text-[10px] text-slate-600">
+                            {source.authority === "unverified_source"
+                              ? isChinese
+                                ? "来源身份未确认"
+                                : "Source identity not established"
+                              : source.association === "cited"
+                                ? isChinese
+                                  ? "本次回答中实际引用"
+                                  : "Cited in this response"
+                                : isChinese
+                                  ? "本次响应观察到，未形成字段引用"
+                                  : "Observed in this response; not tied to a field citation"}
+                            {" · "}
+                            {isChinese ? "当前性未知" : "Currentness unknown"}
+                          </span>
+                          {source.authority !== "approved_institution_source" ||
+                          !source.manifestId ? (
+                            <span className="block text-[10px] text-slate-500">
+                              {isChinese
+                                ? "该来源目前没有已审核的独立核验清单。"
+                                : "No reviewed independent-verification manifest is available for this source."}
+                            </span>
+                          ) : null}
+                        </li>
+                      ))}
+                      {candidate.sources.length === 0 ? (
+                        <li className="text-slate-600">
+                          {isChinese
+                            ? "没有已绑定的来源链接。"
+                            : "No source link was bound to this candidate."}
+                        </li>
+                      ) : null}
+                      {candidate.limitations.map((limitation) => (
+                        <li className="text-slate-600" key={limitation}>
+                          {limitation}
+                        </li>
+                      ))}
+                      {entry?.dates.map((date) => (
+                        <li className="text-slate-600" key={date}>
+                          {isChinese ? "研究日期" : "Research date"} ·{" "}
+                          {new Date(date).toLocaleString(locale)}
+                        </li>
+                      ))}
+                      {(entry?.batch.limitations ?? []).map((limitation) => (
+                        <li className="text-slate-600" key={limitation}>
+                          {limitation}
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                </CourseResultRow>
+              );
+            })}
+          </div>
+
+          {catalogue.result &&
+          researchView === "all" &&
+          catalogue.result.total > catalogue.result.pageSize ? (
+            <nav
+              aria-label={isChinese ? "目录分页" : "Catalogue pages"}
+              className="flex gap-2 text-xs"
+            >
+              <button
+                className="rounded border px-2 py-1.5 disabled:opacity-40"
+                disabled={catalogue.busy || catalogue.page === 0}
+                onClick={() => cataloguePage(catalogue.page - 1)}
+                type="button"
+              >
+                {isChinese ? "上一页" : "Previous page"}
+              </button>
+              <button
+                className="rounded border px-2 py-1.5 disabled:opacity-40"
+                disabled={
+                  catalogue.busy ||
+                  (catalogue.page + 1) * catalogue.result.pageSize >=
+                    catalogue.result.total
+                }
+                onClick={() => cataloguePage(catalogue.page + 1)}
+                type="button"
+              >
+                {isChinese ? "下一页" : "Next page"}
+              </button>
+            </nav>
+          ) : null}
+
+          {researchView === "compare" && comparison.length < 2 ? (
+            <p className="text-xs text-slate-600">
+              {isChinese
+                ? "请在结果中选至少两门课程。"
+                : "Select at least two courses from the results to compare them."}
+            </p>
+          ) : null}
+          {researchView === "compare" && comparison.length >= 2 ? (
+            <section
+              className="min-w-0 overflow-x-auto rounded-lg border border-slate-200 p-2"
+              data-testid="course-comparison"
+            >
+              <h4 className="mb-2 text-xs font-semibold text-slate-900">
+                {isChinese ? "课程对比" : "Course comparison"}
+              </h4>
+              <table className="w-full min-w-[34rem] border-collapse text-left text-xs">
+                <thead>
+                  <tr>
+                    <th className="p-2">{isChinese ? "字段" : "Field"}</th>
+                    {comparison.map((candidate) => (
+                      <th className="p-2 align-top" key={candidate.candidateId}>
+                        {candidate.courseTitle}
+                        <span className="block font-normal">
+                          {candidate.institutionName}
+                        </span>
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {(
+                    [
+                      "qualification",
+                      "campus_location",
+                      "duration",
+                      "intake",
+                      "tuition_amount",
+                      "entry_requirements_summary",
+                    ] as const
+                  ).map((key) => (
+                    <tr className="border-t border-slate-200" key={key}>
+                      <th className="p-2 font-medium">
+                        {FIELD_LABELS[key]?.[isChinese ? "zh" : "en"]}
+                      </th>
+                      {comparison.map((candidate) => {
+                        if (isCatalogueCard(candidate)) {
+                          const course = candidate.catalogue;
+                          const display =
+                            key === "tuition_amount"
+                              ? `${catalogueAmount(course.tuition, locale)} · ${isChinese ? "全课程学费" : "whole-course tuition"}`
+                              : key === "duration" && course.weeks
+                                ? `${course.weeks} ${isChinese ? "周" : "weeks"}`
+                                : (fieldValue(candidate, key) ??
+                                  (isChinese ? "未知" : "Unknown"));
+                          return (
+                            <td
+                              className="max-w-48 p-2 align-top break-words"
+                              key={candidate.candidateId}
+                            >
+                              {display}
+                            </td>
+                          );
+                        }
+                        const item = field(candidate, key);
+                        const fee =
+                          key === "tuition_amount"
+                            ? comparisonFee(candidate)
+                            : null;
+                        return (
+                          <td
+                            className="max-w-48 p-2 align-top break-words"
+                            key={candidate.candidateId}
+                          >
+                            {fee
+                              ? `${fee.display || "Unknown"} · ${fee.evidence === "independently_verified_field" ? (isChinese ? "独立核验" : "independently verified") : fee.evidence === "official_source_referenced" ? (isChinese ? "引用官方来源，未独立核验" : "official source cited; not independently verified") : (isChinese ? "AI 线索" : "AI lead")}`
+                              : valueWithEvidence(item, isChinese)}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <p className="mt-2 text-[10px] leading-4 text-slate-500">
+                {isChinese
+                  ? "不同币种、费用周期或课程期间的费用不可直接等同；此表不折算或排序。"
+                  : "Fees with different currencies, fee bases or program periods are not equivalent. Values are not converted or ranked."}
+              </p>
+            </section>
+          ) : null}
+          {current || selectedResearch ? (
+            <fieldset
+              className="grid gap-2 rounded-lg border border-slate-200 p-3"
+              ref={formRef}
+            >
               <legend className="text-xs font-semibold">
                 {isChinese ? "保存课程前" : "Before saving a course"}
               </legend>
@@ -678,14 +1743,14 @@ export function CourseResearchWorkspace({
                 className="min-h-9 justify-self-start rounded-md bg-blue-900 px-3 text-sm font-semibold text-white disabled:opacity-50"
                 data-testid="course-preview-action"
                 disabled={
-                  !selectedCandidate ||
+                  !selectedResearch ||
                   !validDestination ||
                   busyCandidate !== null ||
                   confirming
                 }
                 onClick={() => {
-                  if (selectedCandidate) {
-                    createSelectionPreview(selectedCandidate).catch(
+                  if (selectedResearch) {
+                    createSelectionPreview(selectedResearch).catch(
                       () => undefined
                     );
                   }
@@ -701,332 +1766,7 @@ export function CourseResearchWorkspace({
               </p>
             </fieldset>
           ) : null}
-          {current ? null : (
-            <output className="block rounded-lg bg-amber-50 p-2 text-xs leading-5 text-amber-950">
-              {isChinese
-                ? "这些结果对应较早的目标版本。可查看和比较，但不能用于课程修改预览。"
-                : "The application information has changed since this research. You can inspect and compare these results, but cannot use them to preview a course change."}
-            </output>
-          )}
-          <fieldset
-            className="grid gap-2 sm:grid-cols-2"
-            data-testid="course-candidates"
-          >
-            <legend className="sr-only">
-              {isChinese ? "课程筛选" : "Course filters"}
-            </legend>
-            <label className="text-xs text-slate-700">
-              {isChinese ? "关键词" : "Keywords"}
-              <input
-                className="mt-1 min-h-9 w-full rounded-md border border-slate-300 px-2"
-                onChange={(event) => setTextFilter(event.target.value)}
-                value={textFilter}
-              />
-            </label>
-            <label className="text-xs text-slate-700">
-              {isChinese ? "地点" : "Location"}
-              <select
-                className="mt-1 min-h-9 w-full rounded-md border border-slate-300 px-2"
-                onChange={(event) => setLocationFilter(event.target.value)}
-                value={locationFilter}
-              >
-                <option value="">
-                  {isChinese ? "所有地点" : "All locations"}
-                </option>
-                {locations.map((value) => (
-                  <option key={value} value={value}>
-                    {value}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="text-xs text-slate-700">
-              {isChinese ? "学历" : "Qualification"}
-              <select
-                className="mt-1 min-h-9 w-full rounded-md border border-slate-300 px-2"
-                onChange={(event) => setQualificationFilter(event.target.value)}
-                value={qualificationFilter}
-              >
-                <option value="">
-                  {isChinese ? "所有学历" : "All qualifications"}
-                </option>
-                {qualifications.map((value) => (
-                  <option key={value} value={value}>
-                    {value}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="flex items-end gap-2 pb-2 text-xs text-slate-700">
-              <input
-                checked={includeUnknown}
-                onChange={(event) => setIncludeUnknown(event.target.checked)}
-                type="checkbox"
-              />
-              {isChinese
-                ? "筛选时包含未知值"
-                : "Include unknown values in filters"}
-            </label>
-          </fieldset>
-
-          {visible.length === 0 ? (
-            <p className="text-xs text-slate-600">
-              {isChinese
-                ? "没有符合筛选条件的候选。"
-                : "No candidates match these filters."}
-            </p>
-          ) : null}
-          <div className="space-y-3">
-            {visible.map((candidate) => {
-              const isShortlisted = shortlist.has(candidate.candidateId);
-              const isCompared = compareIds.includes(candidate.candidateId);
-              return (
-                <article
-                  className="min-w-0 rounded-xl border border-slate-200 bg-white p-3 shadow-sm"
-                  data-testid="course-candidate-card"
-                  key={candidate.candidateId}
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <h4 className="break-words text-sm font-semibold text-slate-950">
-                        {candidate.courseTitle}
-                      </h4>
-                      <p className="mt-0.5 break-words text-xs text-slate-700">
-                        {candidate.institutionName}
-                      </p>
-                      <span
-                        className={`mt-2 inline-flex rounded-full px-2 py-1 text-[10px] font-semibold ${candidate.identityEvidenceLevel === "official_source_referenced" ? "bg-blue-50 text-blue-900" : "bg-amber-50 text-amber-950"}`}
-                      >
-                        {candidate.identityEvidenceLevel ===
-                        "official_source_referenced"
-                          ? isChinese
-                            ? "引用官方来源；课程身份未经独立核验"
-                            : "Official source cited; course identity not independently verified"
-                          : isChinese
-                            ? "AI 研究线索；未经核验"
-                            : "AI research lead; unverified"}
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      <button
-                        className="min-h-8 rounded-md border border-slate-300 px-2 text-xs font-medium"
-                        onClick={() => toggleShortlist(candidate.candidateId)}
-                        type="button"
-                      >
-                        {isShortlisted
-                          ? isChinese
-                            ? "已收藏"
-                            : "Shortlisted"
-                          : isChinese
-                            ? "收藏"
-                            : "Shortlist"}
-                      </button>
-                      <button
-                        aria-pressed={isCompared}
-                        className="min-h-8 rounded-md border border-slate-300 px-2 text-xs font-medium"
-                        onClick={() => toggleCompare(candidate.candidateId)}
-                        type="button"
-                      >
-                        {isCompared
-                          ? isChinese
-                            ? "已比较"
-                            : "Comparing"
-                          : isChinese
-                            ? "比较"
-                            : "Compare"}
-                      </button>
-                      <button
-                        aria-pressed={candidateId === candidate.candidateId}
-                        className="min-h-8 rounded-md border border-blue-700 px-2 text-xs font-semibold text-blue-900 disabled:opacity-50"
-                        disabled={
-                          !current ||
-                          busyCandidate !== null ||
-                          confirming ||
-                          !chatId
-                        }
-                        onClick={() => {
-                          setCandidateId(candidate.candidateId);
-                          setProposal(null);
-                          setConfirmationToken(null);
-                          setStatusMessage(null);
-                        }}
-                        type="button"
-                      >
-                        {candidateId === candidate.candidateId
-                          ? isChinese
-                            ? "已选择课程"
-                            : "Course selected"
-                          : isChinese
-                            ? "选择此课程"
-                            : "Choose this course"}
-                      </button>
-                    </div>
-                  </div>
-                  <dl className="mt-3 grid grid-cols-[minmax(7rem,0.8fr)_minmax(0,1.2fr)] gap-x-2 gap-y-1.5 text-xs">
-                    {candidate.fields.map((item) => (
-                      <div className="contents" key={item.key}>
-                        <dt className="break-words text-slate-500">
-                          {FIELD_LABELS[item.key]?.[isChinese ? "zh" : "en"] ??
-                            item.key}
-                        </dt>
-                        <dd className="min-w-0 break-words text-slate-800">
-                          {valueWithEvidence(item, isChinese)}
-                          {item.applicabilityNote ? (
-                            <span className="block text-[10px] text-slate-500">
-                              {item.applicabilityNote}
-                            </span>
-                          ) : null}
-                          {item.value &&
-                          fieldVerificationSource(candidate, item) &&
-                          item.evidenceLevel !==
-                            "independently_verified_field" ? (
-                            <button
-                              className="mt-1 block text-[10px] font-semibold text-blue-800 underline disabled:opacity-50"
-                              disabled={Boolean(busyCandidate)}
-                              onClick={async () => {
-                                await verifyField(candidate, item);
-                              }}
-                              type="button"
-                            >
-                              {isChinese
-                                ? "尝试独立核验此字段"
-                                : "Try independent field verification"}
-                            </button>
-                          ) : null}
-                        </dd>
-                      </div>
-                    ))}
-                  </dl>
-                  <details className="mt-3 rounded-lg bg-slate-50 px-2.5 py-2">
-                    <summary className="cursor-pointer text-xs font-semibold text-slate-700">
-                      {isChinese ? "来源与限制" : "Sources and limitations"}
-                    </summary>
-                    <ul className="mt-2 space-y-2 text-xs">
-                      {candidate.sources.map((source) => (
-                        <li className="break-all" key={source.sourceId}>
-                          <a
-                            className="font-medium text-blue-800 underline"
-                            href={source.url}
-                            rel="noreferrer"
-                            target="_blank"
-                          >
-                            {source.title}
-                          </a>
-                          <span className="block text-[10px] text-slate-600">
-                            {source.authority === "unverified_source"
-                              ? isChinese
-                                ? "来源身份未确认"
-                                : "Source identity not established"
-                              : source.association === "cited"
-                                ? isChinese
-                                  ? "本次回答中实际引用"
-                                  : "Cited in this response"
-                                : isChinese
-                                  ? "本次响应观察到，未形成字段引用"
-                                  : "Observed in this response; not tied to a field citation"}
-                            {" · "}
-                            {isChinese ? "当前性未知" : "Currentness unknown"}
-                          </span>
-                          {source.authority !== "approved_institution_source" ||
-                          !source.manifestId ? (
-                            <span className="block text-[10px] text-slate-500">
-                              {isChinese
-                                ? "该来源目前没有已审核的独立核验清单。"
-                                : "No reviewed independent-verification manifest is available for this source."}
-                            </span>
-                          ) : null}
-                        </li>
-                      ))}
-                      {candidate.sources.length === 0 ? (
-                        <li className="text-slate-600">
-                          {isChinese
-                            ? "没有已绑定的来源链接。"
-                            : "No source link was bound to this candidate."}
-                        </li>
-                      ) : null}
-                      {candidate.limitations.map((limitation) => (
-                        <li className="text-slate-600" key={limitation}>
-                          {limitation}
-                        </li>
-                      ))}
-                      {result.limitations.map((limitation) => (
-                        <li className="text-slate-600" key={limitation}>
-                          {limitation}
-                        </li>
-                      ))}
-                    </ul>
-                  </details>
-                </article>
-              );
-            })}
-          </div>
-
-          {comparison.length >= 2 ? (
-            <section
-              className="min-w-0 overflow-x-auto rounded-lg border border-slate-200 p-2"
-              data-testid="course-comparison"
-            >
-              <h4 className="mb-2 text-xs font-semibold text-slate-900">
-                {isChinese ? "课程对比" : "Course comparison"}
-              </h4>
-              <table className="w-full min-w-[34rem] border-collapse text-left text-xs">
-                <thead>
-                  <tr>
-                    <th className="p-2">{isChinese ? "字段" : "Field"}</th>
-                    {comparison.map((candidate) => (
-                      <th className="p-2 align-top" key={candidate.candidateId}>
-                        {candidate.courseTitle}
-                        <span className="block font-normal">
-                          {candidate.institutionName}
-                        </span>
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {(
-                    [
-                      "qualification",
-                      "campus_location",
-                      "duration",
-                      "intake",
-                      "tuition_amount",
-                      "entry_requirements_summary",
-                    ] as const
-                  ).map((key) => (
-                    <tr className="border-t border-slate-200" key={key}>
-                      <th className="p-2 font-medium">
-                        {FIELD_LABELS[key]?.[isChinese ? "zh" : "en"]}
-                      </th>
-                      {comparison.map((candidate) => {
-                        const item = field(candidate, key);
-                        const fee =
-                          key === "tuition_amount"
-                            ? comparisonFee(candidate)
-                            : null;
-                        return (
-                          <td
-                            className="max-w-48 p-2 align-top break-words"
-                            key={candidate.candidateId}
-                          >
-                            {fee
-                              ? `${fee.display || "Unknown"} · ${fee.evidence === "independently_verified_field" ? (isChinese ? "独立核验" : "independently verified") : fee.evidence === "official_source_referenced" ? (isChinese ? "引用官方来源，未独立核验" : "official source cited; not independently verified") : (isChinese ? "AI 线索" : "AI lead")}`
-                              : valueWithEvidence(item, isChinese)}
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              <p className="mt-2 text-[10px] leading-4 text-slate-500">
-                {isChinese
-                  ? "不同币种、费用周期或课程期间的费用不可直接等同；此表不折算或排序。"
-                  : "Fees with different currencies, fee bases or program periods are not equivalent. Values are not converted or ranked."}
-              </p>
-            </section>
-          ) : null}
-          {statusMessage ? (
+          {statusMessage && !catalogueViewerId ? (
             <output className="block rounded-lg bg-slate-50 p-2 text-xs leading-5 text-slate-700">
               {statusMessage}
             </output>
@@ -1035,6 +1775,8 @@ export function CourseResearchWorkspace({
             <section
               className="space-y-2 rounded-xl border-2 border-blue-700 bg-blue-50 p-3"
               data-testid="course-selection-preview"
+              ref={previewRef}
+              tabIndex={-1}
             >
               <h4 className="text-sm font-semibold text-slate-950">
                 {isChinese ? "审核课程修改" : "Review course change"}
@@ -1110,37 +1852,175 @@ export function CourseResearchWorkspace({
           ) : null}
         </>
       ) : (
-        <p
+        <div
           className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-3 text-xs leading-5 text-slate-600"
           data-testid="course-research-empty"
         >
-          {isChinese
-            ? {
-                not_started:
-                  "尚无结构化课程候选。你可以在聊天中要求研究具体课程。",
-                not_performed:
-                  "本轮没有进行课程研究。你可以在聊天中要求研究具体课程。",
-                completed_without_candidates:
-                  "课程研究已完成，但没有找到适合的具体课程候选。需要时可调整条件后再次研究。",
-                structured_result_unavailable:
-                  "答复已保留，但本轮结构化课程结果不可用。请重试课程研究。",
-                historical_results_stale:
-                  "这些候选基于较早的任务版本。请重新研究后再使用。",
-              }[emptyState]
-            : {
-                not_started:
-                  "No structured course candidates yet. Ask in Chat to research concrete courses.",
-                not_performed:
-                  "Course research was not performed in this turn. Ask in Chat to research concrete courses.",
-                completed_without_candidates:
-                  "Research completed, but no suitable concrete course candidates were returned. Refine the criteria if needed.",
-                structured_result_unavailable:
-                  "The answer was preserved, but structured course results are unavailable for this turn. Retry the research request.",
-                historical_results_stale:
-                  "The application information has changed since these candidates were generated. Run the research again before relying on them.",
-              }[emptyState]}
-        </p>
+          {catalogue.result && catalogue.result.total === 0
+            ? isChinese
+              ? "没有符合条件的课程。请调整搜索条件。"
+              : "No catalogue courses match. Adjust your search filters."
+            : isChinese
+              ? {
+                  not_started: "尚无可比较的课程。可以从上方开始研究。",
+                  not_performed:
+                    "本轮没有进行课程研究。可以在上方填写公开课程条件。",
+                  completed_without_candidates:
+                    "课程研究已完成，但没有找到适合的具体课程候选。需要时可调整条件后再次研究。",
+                  structured_result_unavailable:
+                    "答复已保留，但本轮无法生成可比较的课程卡片。您可查阅对话中的来源，或手动创建已选课程的学校申请。",
+                  historical_results_stale:
+                    "这些候选基于较早的任务版本。请重新研究后再使用。",
+                }[emptyState]
+              : {
+                  not_started:
+                    "No courses to compare yet. Start a search above.",
+                  not_performed:
+                    "This turn did not include course research. Enter public course criteria above to search.",
+                  completed_without_candidates:
+                    "Research completed, but no suitable concrete course candidates were returned. Refine the criteria if needed.",
+                  structured_result_unavailable:
+                    "The answer was saved, but course cards could not be prepared. Review its sources in the conversation, or manually start a School Application for a course you choose.",
+                  historical_results_stale:
+                    "The application information has changed since these candidates were generated. Run the research again before relying on them.",
+                }[emptyState]}
+          {(onRefine || (catalogueViewerId && onResearch)) &&
+          emptyState !== "not_started" &&
+          emptyState !== "not_performed" ? (
+            <button
+              className="mt-2 block rounded-md border border-blue-200 bg-white px-2.5 py-1.5 font-semibold text-blue-800"
+              onClick={onRefine ?? (() => setShowAiSearch(true))}
+              type="button"
+            >
+              {isChinese ? "调整条件，重新研究" : "Refine the research"}
+            </button>
+          ) : null}
+        </div>
       )}
+      {catalogue.result && candidates.length === 0 ? (
+        <output
+          className="block text-xs text-slate-600"
+          data-testid="course-catalogue-count"
+        >
+          {isChinese ? "目录结果 0 项" : "0 catalogue matches"}
+        </output>
+      ) : null}
+      {catalogueViewerId ? (
+        <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+          <div className="flex flex-wrap gap-1.5 text-xs">
+            {onResearch ? (
+              <button
+                aria-expanded={showAiSearch}
+                className="rounded-md border border-blue-200 px-2.5 py-2 font-semibold text-blue-950"
+                onClick={() => setShowAiSearch((open) => !open)}
+                type="button"
+              >
+                {aiEntries.length
+                  ? isChinese
+                    ? "用 AI 继续研究"
+                    : "Find more with AI"
+                  : isChinese
+                    ? "用 AI 研究"
+                    : "Research with AI"}
+              </button>
+            ) : null}
+            {catalogue.result && onAnalyzeQuery ? (
+              <button
+                className="rounded-md border px-2.5 py-2"
+                disabled={researchBusy}
+                onClick={() =>
+                  onAnalyzeQuery({
+                    collection: {
+                      catalogue: catalogue.result?.scope,
+                      references: [],
+                    },
+                  })
+                }
+                type="button"
+              >
+                {isChinese
+                  ? "用 AI 分析全部目录匹配项"
+                  : "Ask AI about all catalogue matches"}
+              </button>
+            ) : null}
+            {batches?.some(
+              (batch) =>
+                batch.catalogueScopeKey !== catalogue.result?.researchScope
+            ) ? (
+              <button
+                aria-pressed={showEarlierScopes}
+                className="rounded-md border px-2.5 py-2"
+                onClick={() => setShowEarlierScopes((open) => !open)}
+                type="button"
+              >
+                {isChinese ? "其他范围的研究" : "Research from other searches"}
+              </button>
+            ) : null}
+            {history?.chatId === chatId && history?.nextOffset != null ? (
+              <button
+                className="rounded-md border px-2.5 py-2"
+                onClick={loadEarlierResearch}
+                type="button"
+              >
+                {isChinese ? "读取更早研究" : "Load earlier research"}
+              </button>
+            ) : null}
+          </div>
+          {historyError ? (
+            <p className="text-xs text-amber-900">
+              {isChinese
+                ? "部分历史研究暂不可用。"
+                : "Some saved research is temporarily unavailable."}
+            </p>
+          ) : null}
+          {hasCoursePicks && !liveSelection ? (
+            <p className="text-xs text-amber-900">
+              {isChinese
+                ? "请选择当前结果中的最多六门课程，或分析完整目录。"
+                : "Choose up to six current courses for AI comparison, or ask about all catalogue matches."}
+            </p>
+          ) : null}
+          {showAiSearch && onResearch ? (
+            <CourseDiscoveryForm
+              busy={researchBusy}
+              locale={locale}
+              onSearch={(question) => onResearch(question, liveSelection)}
+            />
+          ) : null}
+        </div>
+      ) : null}
+      {compareIds.length || (liveSelection && onAnalyze && shortlist.size) ? (
+        <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs text-blue-900 shadow-sm">
+          {compareIds.length ? (
+            <button
+              className="inline-flex min-h-7 items-center gap-1 font-semibold hover:underline"
+              onClick={() => setResearchView("compare")}
+              type="button"
+            >
+              <Scale aria-hidden="true" className="size-4" />
+              {isChinese
+                ? `已加入对比 ${compareIds.length} 门课程`
+                : `Compare ${compareIds.length} courses`}
+              <ChevronRight aria-hidden="true" className="size-3.5" />
+            </button>
+          ) : null}
+          {liveSelection &&
+          onAnalyze &&
+          (compareIds.length || shortlist.size) ? (
+            <button
+              className="min-h-7 rounded-md border border-blue-300 bg-white px-2 text-xs font-semibold text-blue-900 disabled:opacity-50"
+              data-testid="course-analyze-selection"
+              disabled={researchBusy}
+              onClick={() => onAnalyze(liveSelection)}
+              type="button"
+            >
+              {isChinese
+                ? "让 AI 分析所选课程"
+                : "Ask AI to compare selected courses"}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
     </section>
   );
 }

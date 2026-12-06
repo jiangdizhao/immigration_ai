@@ -118,7 +118,7 @@ function admission(input: {
   superseded?: boolean;
   serviceMode?: "self_service" | "managed_service";
   readiness?: "READY" | "NOT_READY" | "UNKNOWN" | "NOT_EVALUATED";
-  requirements?: readonly { code: string; status: string }[];
+  requirements?: ProjectStateAdmissionInput["requirements"];
   preparationState?: string;
   nextSteps?: readonly string[];
 }): ProjectStateAdmissionInput {
@@ -1755,16 +1755,77 @@ test("confirmed Admissions preparation prioritizes outstanding requirements and 
   assert.ok(schoolNode && linked && independent);
   const preparation = projectGuidance(journey, linked, null);
   assert.equal(preparation?.category, "resolve");
-  assert.equal(preparation?.destination?.control, "admissions-requirements");
-  assert.equal(preparation?.alternative?.destination.nodeId, schoolNode.id);
   assert.equal(
-    preparation?.alternative?.destination.control,
+    preparation?.destination?.control,
     "school-supporting-materials"
   );
+  assert.equal(preparation?.destination?.nodeId, schoolNode.id);
+  assert.equal(preparation?.alternative?.destination.control, undefined);
   assert.equal(
     projectGuidance(journey, independent, null)?.destination?.control,
     "admissions-record-coe"
   );
+});
+
+test("unavailable document processing offers preparation without looping to the checklist", () => {
+  const journey = buildProjectJourney(
+    state({
+      schools: [
+        school({ id: "school-a", packageUsable: true }),
+        school({ id: "school-b" }),
+      ],
+      admissions: [
+        admission({
+          id: "case-a",
+          applicationId: "school-a",
+          preparationState: "customer_confirmed",
+          requirements: [
+            { code: "education_source_resolved", status: "not_applicable" },
+            {
+              code: "evidence_document_available",
+              status: "missing",
+              required: true,
+            },
+            {
+              code: "managed_authority_verified",
+              status: "not_applicable",
+              appliesTo: "managed_service",
+            },
+            {
+              code: "evidence_fact_available",
+              status: "missing",
+              required: false,
+            },
+          ],
+        }),
+      ],
+      capabilities: {
+        ...baseCapabilities,
+        projectDocuments: {
+          state: "disabled",
+          reasonCode: "project_documents_disabled",
+        },
+      },
+    })
+  );
+  const node = journey.nodes.find((entry) => entry.targetId === "case-a");
+  assert.ok(node);
+  const task = journey.workflowProjection.tasks.find(
+    (entry) =>
+      entry.stepKey === "admissions_requirements" && entry.targetId === "case-a"
+  );
+  assert.ok(task);
+  const guidance = projectGuidance(journey, node, task);
+  assert.equal(guidance?.category, "unavailable");
+  assert.equal(guidance?.destination, undefined);
+  assert.equal(guidance?.upload, undefined);
+  assert.match(
+    guidance?.reason[0] ?? "",
+    /No further action for this requirement/
+  );
+  assert.equal(guidance?.alternative, undefined);
+  assert.equal(guidance?.assistance?.destination.nodeId, node.id);
+  assert.equal(guidance?.assistance?.destination.control, "admissions-draft");
 });
 
 test("Student 500 creation has workflow-level guidance and linked study evidence uses authorized records", () => {

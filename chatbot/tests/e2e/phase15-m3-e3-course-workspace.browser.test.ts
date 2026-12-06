@@ -392,17 +392,22 @@ test("course research filtering, comparison, L3 field display, proposal and resp
     .nth(1)
     .getByRole("button", { name: "Compare", exact: true })
     .click();
+  await page.getByRole("button", { name: "Course comparison (2)" }).click();
   await expect(page.getByTestId("course-comparison")).toBeVisible();
   if (process.env.PHASE15_FINAL_SCREENSHOTS) {
     await page.getByTestId("course-comparison").screenshot({
       path: testInfo.outputPath("fixture-course-comparison-en.png"),
     });
   }
+  await page.getByRole("button", { name: "All results (2)" }).click();
   await page
     .getByRole("button", { name: "Shortlist", exact: true })
     .first()
     .click();
   await expect(page.getByTestId("course-shortlist-count")).toContainText("1");
+  await page.getByRole("button", { name: "My favourites (1)" }).click();
+  await expect(cards).toHaveCount(1);
+  await page.getByRole("button", { name: "All results (2)" }).click();
   expect(proposalRequests).toHaveLength(0);
   expect(confirmationRequests).toHaveLength(0);
 
@@ -436,7 +441,7 @@ test("course research filtering, comparison, L3 field display, proposal and resp
   await expect(guide).toContainText("Preview the School Application");
   await page.getByTestId("course-preview-action").click();
   await expect(guide).toContainText("Review and confirm the changes");
-  await expect(page.getByTestId("course-selection-preview")).toBeVisible();
+  await expect(page.getByTestId("course-selection-preview")).toBeFocused();
   if (process.env.PHASE15_FINAL_SCREENSHOTS) {
     await page.getByTestId("course-selection-preview").screenshot({
       path: testInfo.outputPath("fixture-course-selection-en.png"),
@@ -468,6 +473,7 @@ test("course research filtering, comparison, L3 field display, proposal and resp
     "unsent study preferences"
   );
 
+  await page.getByRole("button", { name: "Course comparison (2)" }).click();
   for (const viewport of [
     { width: 1920, height: 900 },
     { width: 390, height: 844 },
@@ -604,6 +610,7 @@ test("mounted course workspace invalidates scoped state but retains it for ordin
     .getByRole("button", { name: "Shortlist", exact: true })
     .first()
     .click();
+  await page.getByRole("button", { name: "Course comparison (2)" }).click();
   await expect(page.getByTestId("course-comparison")).toBeVisible();
   await expect(page.getByTestId("course-shortlist-count")).toContainText("1");
   await page.setViewportSize({ width: 390, height: 844 });
@@ -697,4 +704,185 @@ test("mounted course workspace invalidates scoped state but retains it for ordin
   await expect(page.getByTestId("composer-draft")).toHaveValue(
     "unsent study preferences"
   );
+});
+
+test("saved course research survives the standalone history failure and retry path", async ({
+  browser,
+}) => {
+  const origin = process.env.F01_CONTROLLED_ORIGIN;
+  const chat = process.env.F01_CONTROLLED_PROJECT_CHAT;
+  const authState = process.env.F01_CONTROLLED_STORAGE_STATE;
+  test.skip(
+    !origin || !chat || !authState,
+    "Requires the authenticated F01 controlled lab."
+  );
+  if (!(origin && chat && authState)) {
+    return;
+  }
+  expect(origin).toBe("https://localhost:13064");
+  expect(chat).toMatch(/^[0-9a-f-]{36}$/u);
+  test.setTimeout(90_000);
+  const context = await browser.newContext({
+    ignoreHTTPSErrors: true,
+    storageState: authState,
+    viewport: { width: 1560, height: 1020 },
+  });
+  try {
+    await context.addCookies([
+      { name: "site-locale", url: origin, value: "en" },
+    ]);
+    const page = await context.newPage();
+    const runtimeErrors: string[] = [];
+    page.on("pageerror", (error) => runtimeErrors.push(error.name));
+    let failOneListRead = false;
+    await page.route("**/*", async (route) => {
+      const url = new URL(route.request().url());
+      if (url.origin !== origin) {
+        await route.abort();
+        return;
+      }
+      if (
+        failOneListRead &&
+        url.pathname === "/api/immigration-conversations" &&
+        route.request().method() === "GET"
+      ) {
+        failOneListRead = false;
+        await route.fulfill({ json: { error: "Unauthorized" }, status: 401 });
+        return;
+      }
+      await route.continue();
+    });
+
+    await page.goto(`${origin}/ai-workspace?chatId=${chat}`);
+    const openResult = page
+      .getByRole("button", { name: "Open these course results" })
+      .first();
+    await expect(openResult).toBeVisible({ timeout: 20_000 });
+    await openResult.click();
+    await expect(
+      page.getByTestId("course-candidate-card").first()
+    ).toBeVisible();
+    await page.getByTestId("back-to-all-conversations").click();
+    expect(new URL(page.url()).searchParams.get("chatId")).not.toBe(chat);
+
+    failOneListRead = true;
+    await page.goto(`${origin}/ai-workspace`);
+    await expect(
+      page.getByText("Something went wrong. Please try again later.").first()
+    ).toBeVisible();
+    expect(failOneListRead).toBe(false);
+    await page.getByTestId("new-standalone-conversation").click();
+    await page.getByTestId("assistant-mode-select").selectOption("fast");
+    await page
+      .getByTestId("workspace-input")
+      .fill("Describe the chat workspace in one sentence.");
+    await page.getByTestId("workspace-send").click();
+    const controlledAnswer = page
+      .getByText("This is a controlled standalone answer.")
+      .first();
+    await expect(controlledAnswer).toBeVisible({ timeout: 20_000 });
+    const standalone = new URL(page.url()).searchParams.get("chatId");
+    expect(standalone).toBeTruthy();
+    expect(standalone).not.toBe(chat);
+    await page.reload();
+    await expect(controlledAnswer).toBeVisible({ timeout: 20_000 });
+    await page.goto(`${origin}/ai-workspace?chatId=${chat}`);
+    await expect(openResult).toBeVisible({ timeout: 20_000 });
+    await openResult.click();
+    await expect(
+      page.getByTestId("course-candidate-card").first()
+    ).toBeVisible();
+    await expect(page.locator("body")).not.toContainText(/undefined.*split/u);
+    expect(runtimeErrors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});
+
+test("saved course panes keep the desktop shell fixed when scrolled", async ({
+  browser,
+}) => {
+  const origin = process.env.F01_CONTROLLED_ORIGIN;
+  const chat = process.env.F01_CONTROLLED_PROJECT_CHAT;
+  const authState = process.env.F01_CONTROLLED_STORAGE_STATE;
+  test.skip(
+    !origin || !chat || !authState,
+    "Requires the authenticated F01 synthetic Project."
+  );
+  if (!(origin && chat && authState)) {
+    return;
+  }
+  expect(origin).toBe("https://localhost:13064");
+  expect(chat).toMatch(/^[0-9a-f-]{36}$/u);
+  const context = await browser.newContext({
+    ignoreHTTPSErrors: true,
+    storageState: authState,
+    viewport: { width: 1920, height: 850 },
+  });
+  try {
+    await context.addCookies([
+      { name: "site-locale", url: origin, value: "en" },
+    ]);
+    const page = await context.newPage();
+    await page.route("**/*", (route) => {
+      const url = new URL(route.request().url());
+      return url.origin === origin &&
+        !url.pathname.startsWith("/api/widget-chat")
+        ? route.continue()
+        : route.abort();
+    });
+    await page.goto(`${origin}/ai-workspace?chatId=${chat}`);
+    await expect(
+      page.getByTestId("project-workflow-progress-summary")
+    ).toBeVisible();
+    await page
+      .getByRole("button", { name: "Open these course results" })
+      .first()
+      .click();
+    await expect(
+      page.getByTestId("course-candidate-card").first()
+    ).toBeVisible();
+    const filters = page.getByTestId("course-candidates");
+    expect(
+      await filters.evaluate(
+        (fieldset) =>
+          fieldset.querySelector("legend")?.offsetParent === fieldset
+      )
+    ).toBe(true);
+    for (const viewport of [
+      { width: 1920, height: 850 },
+      { width: 1440, height: 800 },
+    ]) {
+      await page.setViewportSize(viewport);
+      const pane = page.locator(
+        '[data-testid="project-task-workspace"] > .overflow-y-auto'
+      );
+      const bounds = await pane.boundingBox();
+      expect(bounds).not.toBeNull();
+      if (bounds) {
+        await page.mouse.move(
+          bounds.x + bounds.width / 2,
+          bounds.y + bounds.height / 2
+        );
+        await page.mouse.wheel(0, 5000);
+        await page.mouse.wheel(0, 5000);
+      }
+      await expect
+        .poll(() =>
+          page.evaluate(() => {
+            const frame = document.querySelector(
+              '[data-testid="workspace-viewport-frame"]'
+            );
+            return {
+              pageTop: document.body.scrollTop,
+              frameTop: frame?.getBoundingClientRect().top,
+              overflow: document.body.scrollHeight - innerHeight,
+            };
+          })
+        )
+        .toEqual({ pageTop: 0, frameTop: 0, overflow: 0 });
+    }
+  } finally {
+    await context.close();
+  }
 });

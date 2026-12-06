@@ -396,6 +396,8 @@ class AgentRuntimeService:
                 else True
             ),
         )
+        if request.saved_course_analysis:
+            policy.tools = [tool for tool in policy.tools if tool.get("name") == "submit_answer"]
         budget = request.execution_budget
 
         tool_context = ToolExecutorContext(

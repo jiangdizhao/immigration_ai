@@ -143,6 +143,9 @@ export default async function AIWorkspacePage({
           </div>
         ) : null}
         <PremiumAnswerModeWorkspace
+          catalogueViewerId={
+            schoolPreparation.applicationsEnabled ? session.user.id : undefined
+          }
           initialChatId={validChatId}
           policyLaunch={policyLaunchRequested}
           policyLaunchState={policyLaunchState}

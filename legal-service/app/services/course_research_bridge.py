@@ -427,7 +427,7 @@ def _candidate_payload(raw: Any) -> tuple[list[Any], str, str | None]:
         len(encoded) > _MAX_SUGGESTION_BYTES
         or not isinstance(candidates, list)
         or len(candidates) > 6
-        or research_status not in {"not_performed", "completed"}
+        or research_status not in ("not_performed", "completed")
         or (research_status == "not_performed" and candidates)
     ):
         return [], "invalid", None

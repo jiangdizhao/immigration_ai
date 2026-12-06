@@ -85,10 +85,10 @@ test("the step rail remains navigation-only and keeps step-conversation entry", 
     markup,
     /data-testid="project-nav-stage-chat-student500"[\s\S]*?Return to this step/u
   );
-  // An unbound step offers to open its conversation instead.
-  assert.match(
+  // Unbound steps share the current Project conversation.
+  assert.doesNotMatch(
     markup,
-    /data-testid="project-nav-stage-chat-applications"[\s\S]*?Open this step/u
+    /data-testid="project-nav-stage-chat-applications"/u
   );
   // The document centre is not a workflow step, so it has no step conversation.
   assert.doesNotMatch(
@@ -119,9 +119,9 @@ test("an unapplied step-chat schema is reported, not hidden", () => {
     })
   );
   assert.match(markup, /data-testid="project-nav-stage-chat-error"/u);
-  assert.match(
+  assert.doesNotMatch(
     markup,
-    /data-testid="project-nav-stage-chat-applications"[^>]*disabled=""/u
+    /data-testid="project-nav-stage-chat-applications"/u
   );
 });
 
@@ -161,25 +161,21 @@ test("the materials rail is step-scoped and blocks a closed document capability"
   const stages = stagesFor(summary);
   const markup = renderToStaticMarkup(
     React.createElement(ProjectStepMaterialsPanel, {
-      activeStageChatKey: null,
       copy: copy.projectEntry.projectWorkspace,
       navigationBusy: false,
-      onOpenStageChat: () => undefined,
       onSelectView: () => undefined,
       overview: deriveProjectOverview({
         stages,
         submissionCapabilityEnabled: false,
         summary,
       }),
-      pendingStageChatKey: null,
-      stageChatError: null,
       stages,
       view: "student500",
     })
   );
   assert.match(markup, /data-testid="project-step-materials"/u);
   assert.match(markup, /Student 500 preparation/u);
-  assert.match(markup, /data-testid="project-step-materials-chat"/u);
+  assert.doesNotMatch(markup, /data-testid="project-step-materials-chat"/u);
   // Project documents are blocked in this environment; the rail says so.
   assert.match(
     markup,

@@ -27,7 +27,7 @@ from app.services.customer_document_context import (
 )
 from app.services.evidence_salvage_finalizer import EvidenceSalvageFinalizer
 from app.services.policy_topic_context import extract_policy_topic_context
-from app.services.project_context import render_project_assistant_context_prompt_section, render_project_context_prompt_section
+from app.services.project_context import render_course_turn_prompt_section, render_project_assistant_context_prompt_section, render_project_context_prompt_section
 from app.services.project_action_suggestion_service import (
     project_action_suggestion_field_path,
     validate_project_action_suggestion,
@@ -126,6 +126,8 @@ class DefaultAgentServingService:
                 payload.project_assistant_context,
                 payload.frontend_chat_id,
             )
+            saved_course_analysis = payload.course_turn is not None and payload.course_turn.operation == "analyze"
+            course_research_enabled = course_research_enabled and not saved_course_analysis
             course_research_diagnostics = initial_course_research_diagnostics(
                 context=payload.project_assistant_context,
                 frontend_chat_id=payload.frontend_chat_id,
@@ -147,7 +149,12 @@ class DefaultAgentServingService:
                 customer_document_evidence_present=customer_document_evidence_present,
                 policy_topic_context=policy_topic_context,
                 project_context=render_project_context_prompt_section(payload.project_context),
-                project_assistant_context=render_project_assistant_context_prompt_section(payload.project_assistant_context),
+                project_assistant_context=(
+                    render_course_turn_prompt_section(payload.course_turn)
+                    if payload.course_turn is not None
+                    else render_project_assistant_context_prompt_section(payload.project_assistant_context)
+                ),
+                saved_course_analysis=saved_course_analysis,
                 project_action_suggestion_field_path=suggestion_field_path,
                 course_research_enabled=course_research_enabled,
             )

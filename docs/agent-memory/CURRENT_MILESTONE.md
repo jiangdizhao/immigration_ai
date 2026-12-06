@@ -1,3 +1,15 @@
+## F01 M2 — consolidated correction review (2026-12-06)
+
+`F01_M2_CORRECTION_REVIEW_REQUIRED`. F01 has reached its consolidated correction review boundary. See the [M2 correction record](./tasks/PHASE15_F01_M2_CORRECTION_RECORD.md) for the correction scope and owner evidence. Any further live validation or Git integration requires owner authorization. `PHASE15_CLOSED_WITH_LIMITATIONS` and `LIVE_PRODUCTION_NO_GO` remain in effect.
+
+---
+
+## F01 M1 — review boundary (2026-12-06)
+
+`F01_M1_REVIEW_REQUIRED`. A–E were implemented together in the owner’s existing `/home/rico/immigration_ai` checkout on `phase15-guided-project-workflows`. The owner approved this checkout in place of the earlier separate-worktree suggestion. The cumulative F01 patch and scoped validation are in `/home/rico/phase15_f01_m1_review.patch` and `/home/rico/phase15_f01_m1_report.md`. M2 remains unstarted. `PHASE15_CLOSED_WITH_LIMITATIONS` and `LIVE_PRODUCTION_NO_GO` continue to apply.
+
+---
+
 ## F01 — Unified AI-driven Project Workspace (2026-12-06)
 
 F01_CONTRACT_FROZEN / M1_READY_FOR_OWNER_DISPATCH / M2_NOT_STARTED. Pre-M1 audit completed, read-only, not an additional milestone. [Formal implementation contract](./tasks/PHASE15_F01_UNIFIED_PROJECT_WORKSPACE_CONTRACT.md) is the scope authority. M1: one consolidated implementation of unified Chat/focus, complete roadmap, mode-independent course research and Project interactions, GS editor/history and specific blocker resolution, with one concentrated integrated validation. M2: one independent review and product acceptance, at most one planned consolidated correction, then separately authorized release. Fast must not require Legal Check entitlement to use shared authorized business features; Premium must also support them. Retain existing engines and mode-selection entitlements, evidence and authorization boundaries. No new migration expected. PHASE15_CLOSED_WITH_LIMITATIONS / LIVE_PRODUCTION_NO_GO; no R3 or Phase 16.

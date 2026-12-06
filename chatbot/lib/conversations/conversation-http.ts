@@ -49,7 +49,9 @@ function storedCourseResearchDiagnostics(message: StoredMessageRecord) {
     (debug.defaultAgentRuntime as Record<string, unknown> | undefined) ??
     (debug.default_agent_runtime as Record<string, unknown> | undefined);
   const parsed = courseResearchDiagnosticsSchema.safeParse(
-    runtime?.course_research ?? runtime?.courseResearch
+    (debug.courseResearch as unknown) ??
+      runtime?.course_research ??
+      runtime?.courseResearch
   );
   return {
     diagnostics: parsed.success ? parsed.data : null,

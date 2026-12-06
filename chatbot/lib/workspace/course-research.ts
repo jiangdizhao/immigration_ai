@@ -57,6 +57,8 @@ const fieldKey = z.enum([
   "tuition_fee_basis",
   "intake",
   "entry_requirements_summary",
+  "english_requirements",
+  "subject_relationship",
 ]);
 const revisionSchema = z
   .object({
@@ -598,6 +600,9 @@ export const courseResearchDiagnosticsSchema = z
     research_tool_exposed: z.boolean(),
     research_prompt_enabled: z.boolean(),
     provider_schema_status: z.enum(["not_exposed", "required", "optional"]),
+    direct_output_status: z
+      .enum(["decoded", "missing", "malformed", "oversized", "unavailable"])
+      .optional(),
     suggestion_present: z.boolean(),
     suggestion_container_status: z.enum([
       "not_checked",
@@ -681,6 +686,10 @@ export const boundCourseResearchResultSchema = z
   .object({
     ...wireResultBase.shape,
     assistantMessageId: z.string().uuid(),
+    catalogueScopeKey: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/u)
+      .optional(),
   })
   .strict()
   .superRefine((result, context) => {
@@ -862,7 +871,7 @@ export function courseResearchEmptyState(input: {
   return "not_started";
 }
 
-function exactRevisions(
+export function exactRevisions(
   left: BoundCourseResearchResultV1["sourceRevisions"],
   right: WorkflowTaskProjectionV1["sourceRevisions"]
 ): boolean {

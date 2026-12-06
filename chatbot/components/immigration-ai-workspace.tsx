@@ -18,13 +18,17 @@ import {
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 import { toast } from "sonner";
 import {
   type AssistantMode,
   widgetRouteForAssistantMode,
 } from "@/lib/assistant-mode";
 import { consultationCreateHref } from "@/lib/consultations/customer-ui";
-import { latestCourseResearchResults } from "@/lib/conversations/message-parts";
+import {
+  allCourseResearchResults,
+  latestCourseResearchResults,
+} from "@/lib/conversations/message-parts";
 import { resolveWorkspacePersistence } from "@/lib/conversations/persistence-notice";
 import {
   buildWidgetTurnRequestBody,
@@ -50,7 +54,7 @@ import {
   sanitizePoliticalHistory,
 } from "@/lib/political-gate";
 import type { ProjectConversationStageKey } from "@/lib/projects/stage-keys";
-import { cn, fetchWithErrorHandlers, generateUUID } from "@/lib/utils";
+import { cn, generateUUID } from "@/lib/utils";
 import {
   ActiveStepContextError,
   type ActiveStepSelectionV1,
@@ -66,6 +70,7 @@ import {
   shouldApplyConversationDetail,
   shouldApplyOlderMessages,
 } from "@/lib/workspace/conversation-origin";
+import type { CourseSelection, CourseTurn } from "@/lib/workspace/course-turn";
 import { createMobileSheetActionCloser } from "@/lib/workspace/mobile-sheet-actions";
 import {
   clearPolicyLaunchId,
@@ -75,7 +80,9 @@ import {
 } from "@/lib/workspace/policy-launch";
 import {
   buildStandaloneConversationRequest,
+  createOrdinaryProjectChat,
   isProjectNavigationBusy,
+  loadRecentOrdinaryProjectChat,
   type ProjectEntryAvailability,
   type ProjectEntryProject,
   runProjectNavigationAction,
@@ -103,7 +110,10 @@ import {
   PROJECT_SPLITTER_MIN_RIGHT,
   projectWorkspaceSplitColumns,
 } from "@/lib/workspace/project-splitter";
-import { openProjectStageChat } from "@/lib/workspace/project-stage-chats";
+import {
+  loadProjectStageChats,
+  openProjectStageChat,
+} from "@/lib/workspace/project-stage-chats";
 import {
   deriveProjectStages,
   stageSignalsFromSummary,
@@ -129,6 +139,7 @@ import { getProjectWorkflowCopy } from "@/lib/workspace/project-workflow-copy";
 import {
   projectGoalTask,
   projectWorkflowTaskById,
+  type WorkflowTaskProjectionV1,
 } from "@/lib/workspace/project-workflows";
 import {
   EMPTY_PROJECT_WORKSPACE_DATA,
@@ -510,6 +521,7 @@ type ConversationListPage = {
 };
 
 type PendingTurnSubmission = {
+  courseTurn?: CourseTurn;
   clientTurnId: string;
   conversationId: string;
   messages: WidgetMessage[];
@@ -682,6 +694,14 @@ function WorkspaceProcessingCard({
   );
 }
 
+async function fetchConversationHistory(url: string) {
+  const response = await fetch(url);
+  if (!response.ok) {
+    throw await ChatbotError.fromHttpResponse(response, "history");
+  }
+  return response.json();
+}
+
 export function ImmigrationAIWorkspace({
   assistantMode = "default",
   policyReference = null,
@@ -694,6 +714,7 @@ export function ImmigrationAIWorkspace({
   temporaryGuestProject = false,
   schoolPreparationRestricted = false,
   schoolApplicationsEnabled = false,
+  catalogueViewerId,
   schoolAdmissionsEnabled = false,
   projectFactsEnabled = false,
   projectReviewEnabled = false,
@@ -724,6 +745,7 @@ export function ImmigrationAIWorkspace({
   schoolPreparationRestricted?: boolean;
   /** Phase 13 M5.1 school applications: enabled by capability + eligibility. */
   schoolApplicationsEnabled?: boolean;
+  catalogueViewerId?: string;
   /** Phase 13 M5.2 school admissions: enabled by capability + eligibility. */
   schoolAdmissionsEnabled?: boolean;
   /** Phase 13 M9-B exact-version review surface (server keeps the real gate). */
@@ -747,6 +769,7 @@ export function ImmigrationAIWorkspace({
   const [conversationProjectId, setConversationProjectId] = useState<
     string | null
   >(null);
+  const [projectEntryEpoch, setProjectEntryEpoch] = useState(0);
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(
     null
   );
@@ -804,6 +827,9 @@ export function ImmigrationAIWorkspace({
    */
   const projectNavigationBusyRef = useRef(false);
   const businessDraftDirtyRef = useRef(false);
+  const handleBusinessDraftDirtyChange = useCallback((dirty: boolean) => {
+    businessDraftDirtyRef.current = dirty;
+  }, []);
   const [businessViewTarget, setBusinessViewTarget] = useState<
     string | null | undefined
   >(undefined);
@@ -877,6 +903,24 @@ export function ImmigrationAIWorkspace({
   const [retryingPersistence, setRetryingPersistence] = useState(false);
   const conversationLoadSeqRef = useRef(0);
   const pendingSubmissionRef = useRef<PendingTurnSubmission | null>(null);
+  const courseSelection = useRef<CourseSelection | null>(null);
+  const courseMode = useRef(assistantMode);
+  courseMode.current = assistantMode;
+  const [courseFeedback, setCourseFeedback] = useState<{
+    chatId: string | null;
+    projectId: string;
+    taskId: string;
+    text: string;
+  } | null>(null);
+  const courseSubmitting = useRef(false);
+  const [courseBusy, setCourseBusy] = useState(false);
+  const recordCourseSelection = useCallback(
+    (selection: CourseSelection | null) => {
+      courseSelection.current = selection;
+    },
+    []
+  );
+
   const [conversationLoading, setConversationLoading] = useState(false);
   const [conversationReady, setConversationReady] = useState(false);
   const [matterId, setMatterId] = useState<string | null>(null);
@@ -918,6 +962,7 @@ export function ImmigrationAIWorkspace({
   const shouldAutoScrollRef = useRef(true);
 
   const clearProjectSelection = useCallback(() => {
+    setError(null);
     selectedProjectIdRef.current = null;
     setSelectedProjectId(null);
     setSelectedProject(null);
@@ -969,13 +1014,17 @@ export function ImmigrationAIWorkspace({
    * Project Chat that belonged to the previous Project.
    */
   const handleSelectedProjectChange = useCallback(
-    (projectId: string | null, project: ProjectEntryProject | null = null) => {
+    (
+      projectId: string | null,
+      project: ProjectEntryProject | null = null,
+      keepConversation = false
+    ) => {
       const previousProjectId = selectedProjectIdRef.current;
       if (previousProjectId !== projectId && businessDraftDirtyRef.current) {
         toast.error(
           "Save or cancel the current form before changing Projects."
         );
-        return;
+        return false;
       }
       setProjectView((current) =>
         nextProjectWorkspaceView({
@@ -1004,6 +1053,7 @@ export function ImmigrationAIWorkspace({
         setMobileProjectSurface("chat");
       }
       if (
+        !keepConversation &&
         projectSwitchClearsConversation({
           previousProjectId,
           nextProjectId: projectId,
@@ -1012,8 +1062,10 @@ export function ImmigrationAIWorkspace({
       ) {
         // Project B must not inherit Project A's Chat identity or its `chatId`.
         resetProjectConversation();
+        setConversationReady(true);
         setInput("");
       }
+      return true;
     },
     [resetProjectConversation]
   );
@@ -1777,6 +1829,48 @@ export function ImmigrationAIWorkspace({
           effectiveWorkflowTask.task.stepKey
         )
       : [];
+  function openCourseResearch() {
+    const load = projectJourneyResource.load;
+    if (
+      load.status !== "ready" ||
+      load.journey.project.id !== selectedProjectIdRef.current ||
+      businessDraftDirtyRef.current ||
+      projectNavigationBusyRef.current
+    ) {
+      toast.error(copy.projectEntry.projectWorkbench.targetUnavailable);
+      return;
+    }
+    const selected =
+      effectiveWorkflowTask?.status === "available"
+        ? effectiveWorkflowTask.task
+        : null;
+    const discovery =
+      selected?.stepKey === "school_discovery" && projectView === "home"
+        ? selected
+        : load.journey.workflowProjection.tasks.find(
+            (task) =>
+              task.targetKind === "project" &&
+              task.stepKey === "school_discovery" &&
+              task.applicability === "applicable"
+          );
+    if (!discovery) {
+      toast.error(copy.projectEntry.projectWorkbench.targetUnavailable);
+      return;
+    }
+    handleSelectProjectWorkflowTask(discovery.taskId);
+    toast.info(
+      locale === "zh-CN"
+        ? "已打开课程研究。可继续查看已保存的结果，或在当前对话中输入新的公开课程条件。"
+        : "Course research is open. Review saved results or enter new public course criteria in this conversation."
+    );
+    setMobileProjectSurface("chat");
+    requestAnimationFrame(() => {
+      document
+        .querySelector<HTMLTextAreaElement>('[data-testid="workspace-input"]')
+        ?.focus({ preventScroll: true });
+    });
+  }
+
   const openAssistantNavigation = async (binding: BoundProjectNavigation) => {
     const version = projectTurnSelectionVersion.current;
     if (
@@ -1810,7 +1904,11 @@ export function ImmigrationAIWorkspace({
       );
       return;
     }
-    navigateToGuidance(action.guidance.destination);
+    if (action.guidance.destination.openCourseChat) {
+      openCourseResearch();
+    } else {
+      navigateToGuidance(action.guidance.destination);
+    }
   };
   const activeStepSelectionForCurrentTurn = ():
     | { ok: true; selection: ActiveStepSelectionV1 | null }
@@ -2016,13 +2114,9 @@ export function ImmigrationAIWorkspace({
 
   const refreshConversationList = useCallback(async () => {
     try {
-      const response = await fetchWithErrorHandlers(
-        "/api/immigration-conversations?limit=50",
-        {
-          method: "GET",
-        }
-      );
-      const data = (await response.json()) as ConversationListPage;
+      const data = (await fetchConversationHistory(
+        "/api/immigration-conversations?limit=50"
+      )) as ConversationListPage;
       const conversationsFromPage = normalizeConversationListPage(data);
       setConversations(conversationsFromPage);
       setConversationCursor(data.nextCursor ?? null);
@@ -2049,13 +2143,11 @@ export function ImmigrationAIWorkspace({
     }
     setLoadingOlderConversations(true);
     try {
-      const response = await fetchWithErrorHandlers(
+      const data = (await fetchConversationHistory(
         `/api/immigration-conversations?limit=50&cursor=${encodeURIComponent(
           conversationCursor
-        )}`,
-        { method: "GET" }
-      );
-      const data = (await response.json()) as ConversationListPage;
+        )}`
+      )) as ConversationListPage;
       const page = normalizeConversationListPage(data);
       setConversations((current) => {
         const seen = new Set(current.map((item) => item.chatId));
@@ -2083,11 +2175,9 @@ export function ImmigrationAIWorkspace({
       conversationLoadSeqRef.current = requestSeq;
       setConversationLoading(true);
       try {
-        const response = await fetchWithErrorHandlers(
-          `/api/immigration-conversations/${chatIdToLoad}?messageLimit=200`,
-          { method: "GET" }
-        );
-        const data = (await response.json()) as ImmigrationConversationDetail;
+        const data = (await fetchConversationHistory(
+          `/api/immigration-conversations/${chatIdToLoad}?messageLimit=200`
+        )) as ImmigrationConversationDetail;
         // A late response for conversation A must never replace conversation B.
         if (
           !shouldApplyConversationDetail({
@@ -2118,6 +2208,16 @@ export function ImmigrationAIWorkspace({
         // The read-only mode is applied atomically with the conversation: this
         // origin belongs to the chat id that was just applied.
         const nextOrigin = normalizeConversationOrigin(data.origin);
+        if (
+          nextOrigin === "project" &&
+          data.projectId &&
+          !data.readOnly &&
+          selectedProjectIdRef.current !== data.projectId &&
+          !businessDraftDirtyRef.current
+        ) {
+          handleSelectedProjectChange(data.projectId, null, true);
+          setProjectEntryEpoch((current) => current + 1);
+        }
         setConversationProjectId(
           nextOrigin === "project" ? (data.projectId ?? null) : null
         );
@@ -2167,7 +2267,7 @@ export function ImmigrationAIWorkspace({
         }
       }
     },
-    [refreshConversationList]
+    [handleSelectedProjectChange, refreshConversationList]
   );
 
   /**
@@ -2184,6 +2284,134 @@ export function ImmigrationAIWorkspace({
     },
     [refreshProjectJourney]
   );
+
+  const [startingProjectConversation, setStartingProjectConversation] =
+    useState(false);
+  const projectChatStartAttempt = useRef<{
+    projectId: string;
+    operationId: string;
+  } | null>(null);
+  const primaryChatStartBusy = useRef(false);
+  const primaryChatSelection = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!selectedProjectId) {
+      primaryChatSelection.current = null;
+      return;
+    }
+    if (
+      !conversationReady ||
+      isActiveSelectedProjectConversation ||
+      conversationLoading ||
+      primaryChatSelection.current === selectedProjectId
+    ) {
+      return;
+    }
+    const projectId = selectedProjectId;
+    const sequence = conversationLoadSeqRef.current;
+    const abort = new AbortController();
+    async function reopen() {
+      try {
+        const stage = await loadProjectStageChats({ projectId });
+        if (!stage.ok || abort.signal.aborted) {
+          return;
+        }
+        const chatId = await loadRecentOrdinaryProjectChat({
+          projectId,
+          stageChatIds: stage.stageChats.map((entry) => entry.chatId),
+          signal: abort.signal,
+        });
+        if (
+          abort.signal.aborted ||
+          selectedProjectIdRef.current !== projectId ||
+          conversationLoadSeqRef.current !== sequence ||
+          projectNavigationBusyRef.current ||
+          businessDraftDirtyRef.current ||
+          primaryChatStartBusy.current
+        ) {
+          return;
+        }
+        primaryChatSelection.current = projectId;
+        if (chatId) {
+          await loadConversation(chatId);
+        }
+      } catch {
+        // The explicit start control and existing history remain available.
+      }
+    }
+    reopen().catch(() => undefined);
+    return () => abort.abort();
+  }, [
+    conversationLoading,
+    conversationReady,
+    isActiveSelectedProjectConversation,
+    loadConversation,
+    selectedProjectId,
+  ]);
+
+  async function startProjectConversation(reuseRecent = false) {
+    const projectId = selectedProjectIdRef.current;
+    if (
+      !projectId ||
+      primaryChatStartBusy.current ||
+      projectNavigationBusyRef.current ||
+      businessDraftDirtyRef.current
+    ) {
+      return;
+    }
+    primaryChatStartBusy.current = true;
+    setStartingProjectConversation(true);
+    const sequence = conversationLoadSeqRef.current;
+    const operationId =
+      projectChatStartAttempt.current?.projectId === projectId
+        ? projectChatStartAttempt.current.operationId
+        : crypto.randomUUID();
+    projectChatStartAttempt.current = { projectId, operationId };
+    try {
+      if (reuseRecent) {
+        const stageChats = await loadProjectStageChats({ projectId });
+        if (!stageChats.ok) {
+          return null;
+        }
+        const recent = await loadRecentOrdinaryProjectChat({
+          projectId,
+          stageChatIds: stageChats.stageChats.map((entry) => entry.chatId),
+          signal: new AbortController().signal,
+        });
+        if (
+          selectedProjectIdRef.current !== projectId ||
+          conversationLoadSeqRef.current !== sequence
+        ) {
+          return null;
+        }
+        if (recent) {
+          await loadConversation(recent);
+          return conversationIdRef.current === recent &&
+            conversationOriginRef.current === "project"
+            ? recent
+            : null;
+        }
+      }
+      const chat = await createOrdinaryProjectChat({ projectId, operationId });
+      refreshProjectAfterMutation(projectId);
+      if (
+        selectedProjectIdRef.current === projectId &&
+        conversationLoadSeqRef.current === sequence
+      ) {
+        await loadConversation(chat.chatId);
+        projectChatStartAttempt.current = null;
+        return conversationIdRef.current === chat.chatId &&
+          conversationOriginRef.current === "project"
+          ? chat.chatId
+          : null;
+      }
+    } catch {
+      toast.error(copy.projectEntry.requestFailed);
+    } finally {
+      primaryChatStartBusy.current = false;
+      setStartingProjectConversation(false);
+    }
+  }
 
   const handleOpenStageConversation = useCallback(
     async (stageKey: ProjectConversationStageKey) => {
@@ -2297,13 +2525,11 @@ export function ImmigrationAIWorkspace({
     }
     setLoadingOlderMessages(true);
     try {
-      const response = await fetchWithErrorHandlers(
+      const data = (await fetchConversationHistory(
         `/api/immigration-conversations/${chatId}?messageLimit=200&olderCursor=${encodeURIComponent(
           olderMessagesCursor
-        )}`,
-        { method: "GET" }
-      );
-      const data = (await response.json()) as ImmigrationConversationDetail;
+        )}`
+      )) as ImmigrationConversationDetail;
       if (
         !shouldApplyOlderMessages({
           loadedChatId: data.chatId ?? null,
@@ -2598,6 +2824,11 @@ export function ImmigrationAIWorkspace({
           return;
         }
 
+        if (selectedProjectIdRef.current && !targetChatId) {
+          setConversationReady(true);
+          return;
+        }
+
         const target =
           targetChatId ||
           conversationsFromApi[0]?.chatId ||
@@ -2764,7 +2995,8 @@ export function ImmigrationAIWorkspace({
     answerPreference: AnswerPreference = "answer_first",
     activeConversationId: string | null = conversationId,
     clientTurnId?: string,
-    activeStepSelection: ActiveStepSelectionV1 | null = null
+    activeStepSelection: ActiveStepSelectionV1 | null = null,
+    courseTurn?: CourseTurn
   ) => {
     const stableConversationId =
       activeConversationId ?? conversationId ?? generateUUID();
@@ -2784,13 +3016,14 @@ export function ImmigrationAIWorkspace({
       buildWidgetTurnRequestBody({
         conversationId: stableConversationId,
         clientTurnId,
-        matterId: matterId ?? null,
-        intakeFacts: facts,
-        currentIntakeFacts: currentFacts,
+        matterId: courseTurn ? null : (matterId ?? null),
+        intakeFacts: courseTurn ? {} : facts,
+        currentIntakeFacts: courseTurn ? {} : currentFacts,
         answerPreference,
         assistantMode,
         policySlug: requestPolicySlug,
         activeStepSelection,
+        courseTurn,
         messages: nextMessages.map((message) => ({
           id: message.id,
           role: message.role,
@@ -2805,7 +3038,7 @@ export function ImmigrationAIWorkspace({
      * generating. Retrying the same client turn is bounded and ends with the
      * server replaying the single saved answer instead of a second generation.
      */
-    const maxAttempts = 3;
+    const maxAttempts = courseTurn ? 1 : 3;
     let attempt = 0;
     while (true) {
       attempt += 1;
@@ -2883,13 +3116,15 @@ export function ImmigrationAIWorkspace({
      * relies on this signal to reveal the chat at the right moment. Guard
      * rejections (empty, busy, read-only) and request failures never call it.
      */
-    onAccepted?: () => void
+    onAccepted?: () => void,
+    explicitCourse?: { turn: CourseTurn; task: WorkflowTaskProjectionV1 }
   ) => {
     const trimmed = messageText.trim();
     if (
       !trimmed ||
       status !== "ready" ||
       preparingProjectTurn.current ||
+      (!explicitCourse && courseSubmitting.current) ||
       openingStageChat.current ||
       retryingPersistence
     ) {
@@ -2909,7 +3144,10 @@ export function ImmigrationAIWorkspace({
       return;
     }
     // Never send into a conversation that is still being switched away from.
-    if (conversationLoading) {
+    if (
+      conversationLoading ||
+      (explicitCourse && businessDraftDirtyRef.current)
+    ) {
       return;
     }
 
@@ -2919,16 +3157,31 @@ export function ImmigrationAIWorkspace({
       text: trimmed,
     };
 
-    const nextMessages = [
-      ...(sanitizePoliticalHistory(messages) as WidgetMessage[]),
-      nextUserMessage,
-    ];
+    const selectedCourses =
+      selectedProjectWorkflowTaskSelection?.stepKey === "school_discovery" &&
+      !projectOnlyDiscussion &&
+      isActiveSelectedProjectConversation
+        ? courseSelection.current
+        : null;
+    const courseTurn: CourseTurn | undefined =
+      explicitCourse?.turn ??
+      (selectedCourses
+        ? { operation: "context", ...selectedCourses }
+        : undefined);
+    const nextMessages = courseTurn
+      ? [nextUserMessage]
+      : [
+          ...(sanitizePoliticalHistory(messages) as WidgetMessage[]),
+          nextUserMessage,
+        ];
     const submissionDecision = evaluateWidgetSubmission({
       messages: nextMessages,
       currentIntakeFacts: {},
     });
     if (submissionDecision.decision === "block") {
-      await appendBlockedResponse(submissionDecision);
+      if (!explicitCourse) {
+        await appendBlockedResponse(submissionDecision);
+      }
       setStatus("ready");
       // The refusal is rendered as a real response, so the view can be revealed
       // (and a second tap cannot append a duplicate block card behind the Sheet).
@@ -2936,36 +3189,66 @@ export function ImmigrationAIWorkspace({
       return;
     }
 
+    let projectConversationId = conversationId;
     let submittedActiveStepSelection: ActiveStepSelectionV1 | null = null;
-    if (conversationOriginRef.current === "project") {
+    if (explicitCourse || conversationOriginRef.current === "project") {
       const projectId = selectedProjectId;
       if (
         !projectId ||
-        !conversationId ||
-        !isActiveSelectedProjectConversation
+        (!explicitCourse &&
+          (!conversationId || !isActiveSelectedProjectConversation))
       ) {
         toast.error(copy.projectEntry.projectWorkbench.targetUnavailable);
         return;
       }
       if (
-        pendingBusinessFocus ||
-        (["applications", "admissions", "student500"].includes(projectView) &&
-          businessViewTarget != null &&
-          businessViewTarget !== selectedProjectWorkflowTaskSelection?.targetId)
+        !explicitCourse &&
+        (pendingBusinessFocus ||
+          (["applications", "admissions", "student500"].includes(projectView) &&
+            businessViewTarget != null &&
+            businessViewTarget !==
+              selectedProjectWorkflowTaskSelection?.targetId))
       ) {
         toast.error(copy.projectEntry.projectWorkbench.targetUnavailable);
         return;
       }
-      const displayed = activeStepSelectionForCurrentTurn();
-      const selection = projectOnlyDiscussion
-        ? null
-        : (selectedProjectWorkflowTaskSelection ??
-          (displayed.ok ? displayed.selection : null));
-      const loadSequence = conversationLoadSeqRef.current;
       const selectionVersion = projectTurnSelectionVersion.current;
+      if (explicitCourse && !isActiveSelectedProjectConversation) {
+        if (
+          explicitCourse.turn.operation !== "discover" &&
+          (!("collection" in explicitCourse.turn) ||
+            !explicitCourse.turn.collection?.catalogue ||
+            explicitCourse.turn.collection.references.some(
+              ({ source }) => source === "research"
+            ))
+        ) {
+          return;
+        }
+        projectConversationId = (await startProjectConversation(true)) ?? null;
+        if (input) {
+          setInput((current) => current || input);
+        }
+      }
+      if (
+        !projectConversationId ||
+        selectedProjectIdRef.current !== projectId ||
+        projectTurnSelectionVersion.current !== selectionVersion ||
+        courseMode.current !== assistantMode
+      ) {
+        return;
+      }
+      const displayed = activeStepSelectionForCurrentTurn();
+      const selection = explicitCourse
+        ? activeStepSelectionForTask(explicitCourse.task)
+        : projectOnlyDiscussion
+          ? null
+          : (selectedProjectWorkflowTaskSelection ??
+            (displayed.ok ? displayed.selection : null));
+      const loadSequence = conversationLoadSeqRef.current;
       const isCurrent = () =>
         selectedProjectIdRef.current === projectId &&
-        conversationIdRef.current === conversationId &&
+        conversationIdRef.current === projectConversationId &&
+        courseMode.current === assistantMode &&
         conversationOriginRef.current === "project" &&
         !projectChatReadOnlyRef.current &&
         !openingStageChat.current &&
@@ -2975,13 +3258,19 @@ export function ImmigrationAIWorkspace({
       try {
         const result = await readActiveStepForProjectTurn({
           projectId,
-          projectOnly: projectOnlyDiscussion,
-          selectedNodeId: projectOnlyDiscussion
-            ? null
-            : selectedProjectTargetId,
-          selectedTaskId: projectOnlyDiscussion
-            ? null
-            : (selectedProjectWorkflowTaskId ?? selection?.taskId ?? null),
+          projectOnly: !explicitCourse && projectOnlyDiscussion,
+          selectedNodeId: explicitCourse
+            ? explicitCourse.task.targetKind === "project"
+              ? null
+              : selectedProjectTargetId
+            : projectOnlyDiscussion
+              ? null
+              : selectedProjectTargetId,
+          selectedTaskId:
+            explicitCourse?.task.taskId ??
+            (projectOnlyDiscussion
+              ? null
+              : (selectedProjectWorkflowTaskId ?? selection?.taskId ?? null)),
           selection,
           readJourney: projectJourneyResource.readForTurn,
           isCurrent,
@@ -2999,16 +3288,26 @@ export function ImmigrationAIWorkspace({
       }
     }
 
-    const activeConversationId = conversationId ?? (await createConversation());
+    const activeConversationId =
+      projectConversationId ?? (await createConversation());
     if (!activeConversationId) {
       toast.error("Unable to create a new conversation.");
       return;
     }
 
     shouldAutoScrollRef.current = true;
-    setMessages(nextMessages);
+    if (courseTurn) {
+      setMessages((current) => [...current, nextUserMessage]);
+      if (explicitCourse?.turn.operation === "discover") {
+        setOpenedCourseResultId(null);
+      }
+    } else {
+      setMessages(nextMessages);
+    }
     scrollToBottom(true);
-    setInput("");
+    if (!explicitCourse) {
+      setInput("");
+    }
     const requestStartedAt = Date.now();
     setStatus("submitted");
     setSubmittedAt(requestStartedAt);
@@ -3024,6 +3323,7 @@ export function ImmigrationAIWorkspace({
         conversationId: activeConversationId,
         messages: nextMessages,
         activeStepSelection: submittedActiveStepSelection,
+        courseTurn,
       };
       // Phase 14-A R1-02: the turn is recorded and about to be dispatched, which
       // is the point at which the chat has genuinely become the active view.
@@ -3035,9 +3335,14 @@ export function ImmigrationAIWorkspace({
         answerPreference,
         activeConversationId,
         nextUserMessage.id,
-        submittedActiveStepSelection
+        submittedActiveStepSelection,
+        courseTurn
       );
-      await appendAssistantMessage(data, nextUserMessage.id);
+      await appendAssistantMessage(
+        courseTurn ? { ...data, matterId } : data,
+        nextUserMessage.id
+      );
+      return data;
     } catch (requestError) {
       if (requestError instanceof ActiveStepContextError) {
         pendingSubmissionRef.current = null;
@@ -3045,7 +3350,9 @@ export function ImmigrationAIWorkspace({
         setMessages((current) =>
           current.filter((message) => message.id !== nextUserMessage.id)
         );
-        setInput((current) => current || messageText);
+        if (!explicitCourse) {
+          setInput((current) => current || messageText);
+        }
         if (requestError.code === "active_step_selection_stale") {
           refreshProjectJourney();
         }
@@ -3082,6 +3389,83 @@ export function ImmigrationAIWorkspace({
       setSubmittedAt(null);
     }
   };
+
+  async function submitCourseTurn(
+    question: string,
+    task: WorkflowTaskProjectionV1,
+    turn: CourseTurn
+  ) {
+    if (
+      courseSubmitting.current ||
+      projectNavigationBusyRef.current ||
+      task.projectId !== selectedProjectIdRef.current ||
+      businessDraftDirtyRef.current
+    ) {
+      return;
+    }
+    const load = projectJourneyResource.load;
+    if (load.status !== "ready" || load.journey.project.id !== task.projectId) {
+      return;
+    }
+    if (
+      selectedProjectWorkflowTaskId !== task.taskId ||
+      projectView !== "home"
+    ) {
+      // Commit the search's own task selection before its request snapshots
+      // the navigation version. Later user navigation still invalidates it.
+      flushSync(() => handleSelectProjectWorkflowTask(task.taskId));
+    }
+    const selectionVersion = projectTurnSelectionVersion.current;
+    courseSubmitting.current = true;
+    setCourseBusy(true);
+    setCourseFeedback(null);
+    const zh = locale.startsWith("zh");
+    try {
+      const data = await submitMessage(question, "answer_first", undefined, {
+        task,
+        turn,
+      });
+      if (
+        selectedProjectIdRef.current === task.projectId &&
+        projectTurnSelectionVersion.current === selectionVersion
+      ) {
+        const count = data?.courseResearchResult?.candidates.length ?? 0;
+        const text =
+          turn.operation === "analyze" && data?.persistence?.saved
+            ? zh
+              ? "课程分析已加入项目对话。"
+              : "Course analysis was added to the Project conversation."
+            : count && data?.researchStatus === "incomplete"
+              ? zh
+                ? `研究尚未全部完成，已有 ${count} 个可比较的课程。`
+                : `Research was incomplete. You can compare the ${count} courses returned.`
+              : count
+                ? zh
+                  ? `本轮返回 ${count} 个课程选项。`
+                  : `This search returned ${count} course options.`
+                : data?.researchStatus === "incomplete"
+                  ? zh
+                    ? "研究未能完成。您可缩小范围后重新研究，或查看已保存的课程。"
+                    : "Research did not finish. Narrow the criteria and start a new search, or open your saved courses."
+                  : data?.courseResearchResult?.researchStatus === "completed"
+                    ? zh
+                      ? "本轮没有可比较的课程。您可调整公开条件。"
+                      : "This search found no comparable courses. You can refine the public criteria."
+                    : zh
+                      ? "本轮未生成可用课程结果。已保存的研究仍可查看。"
+                      : "This search produced no usable course cards. Saved results are still available.";
+        setCourseFeedback({
+          chatId: conversationIdRef.current,
+          projectId: task.projectId,
+          taskId: task.taskId,
+          text,
+        });
+      }
+    } finally {
+      courseSubmitting.current = false;
+      setCourseBusy(false);
+    }
+  }
 
   /**
    * Phase 14-A R1-02: the two rail actions that live inside the shared mobile
@@ -3153,7 +3537,8 @@ export function ImmigrationAIWorkspace({
         "answer_first",
         pending.conversationId,
         pending.clientTurnId,
-        pending.activeStepSelection
+        pending.activeStepSelection,
+        pending.courseTurn
       );
       const persistence = data.persistence ?? null;
       const persistenceState = resolveWorkspacePersistence(persistence);
@@ -3314,6 +3699,17 @@ export function ImmigrationAIWorkspace({
    * asides at `xl`, or inside the single shared mobile Sheet below it — so there
    * is never a second Project controller or a duplicated panel instance.
    */
+  const researchedTaskIds = new Set(
+    isActiveSelectedProjectConversation
+      ? latestCourseResearchResults(
+          messages.filter(
+            (message) =>
+              message.role === "assistant" &&
+              message.courseResearchResult?.researchStatus === "completed"
+          )
+        ).map((result) => result.taskId)
+      : []
+  );
   const sidebarRailContent = (
     <ProjectEntryPanel
       activeConversationId={conversationId}
@@ -3344,6 +3740,7 @@ export function ImmigrationAIWorkspace({
           </button>
         </div>
       }
+      key={projectEntryEpoch}
       locale={locale}
       navigationBusy={projectNavigationBusy}
       onOpenProjectChat={handleSheetAwareOpenConversation}
@@ -3529,9 +3926,11 @@ export function ImmigrationAIWorkspace({
           journeyLoad={projectJourneyResource.load}
           key={selectedProjectId ?? "no-project"}
           locale={locale}
+          onOpenPreparation={navigateToGuidance}
           onRefresh={projectJourneyResource.refresh}
           onSelectTarget={handleSelectProjectTarget}
           onSelectWorkflowTask={handleSelectProjectWorkflowTask}
+          researchedTaskIds={researchedTaskIds}
           selectedNodeId={
             projectOnlyDiscussion ? null : selectedProjectTargetId
           }
@@ -3551,15 +3950,11 @@ export function ImmigrationAIWorkspace({
         by Project + section for exactly that reason.
       */}
       <ProjectStepMaterialsPanel
-        activeStageChatKey={activeStageChatKey}
         copy={copy.projectEntry.projectWorkspace}
         key={`project-step-materials:${selectedProjectId ?? "none"}:${projectView}`}
         navigationBusy={projectNavigationBusy}
-        onOpenStageChat={handleSheetAwareOpenStageChat}
         onSelectView={handleSheetAwareSelectProjectView}
         overview={projectOverview}
-        pendingStageChatKey={pendingStageChatKey}
-        stageChatError={stageChatError}
         stages={projectStages}
         view={projectView}
       />
@@ -3818,7 +4213,7 @@ export function ImmigrationAIWorkspace({
         className={cn(
           "grid min-w-0 grid-cols-1 gap-3 xl:min-h-0 xl:flex-1 xl:gap-0 xl:overflow-hidden xl:rounded-2xl xl:bg-white xl:shadow-[0_24px_48px_-12px_rgba(0,23,54,0.12)]",
           selectedProjectId
-            ? "min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)] xl:grid-cols-[288px_24px_minmax(0,1fr)] xl:grid-rows-[auto_minmax(0,1fr)]"
+            ? "min-h-0 flex-1 overflow-hidden grid-rows-[auto_minmax(0,1fr)] xl:grid-cols-[288px_24px_minmax(0,1fr)] xl:grid-rows-[auto_minmax(0,1fr)]"
             : "xl:grid-cols-[288px_24px_minmax(0,1fr)_220px]"
         )}
         data-testid="workspace-layout-grid"
@@ -3841,7 +4236,7 @@ export function ImmigrationAIWorkspace({
           <aside
             className={cn(
               "order-2 min-w-0 rounded-2xl bg-[#f3f4f5] p-3 xl:order-1 xl:col-start-1 xl:row-start-1 xl:min-h-0 xl:overflow-y-auto xl:rounded-none xl:p-3",
-              selectedProjectId ? "xl:row-span-2" : ""
+              selectedProjectId ? "xl:row-span-2 xl:overscroll-y-contain" : ""
             )}
             data-testid="workspace-history-panel"
             id="workspace-history-panel"
@@ -3913,7 +4308,7 @@ export function ImmigrationAIWorkspace({
         <div
           className={cn(
             selectedProjectId
-              ? "order-2 grid h-full min-h-0 min-w-0 grid-cols-1 grid-rows-[minmax(0,1fr)] gap-0 xl:order-4 xl:col-start-3 xl:row-start-2 xl:h-full xl:min-h-0 xl:grid-rows-1 xl:grid-cols-[minmax(460px,1fr)_24px_minmax(300px,0.72fr)]"
+              ? "order-2 grid h-full min-h-0 min-w-0 grid-cols-1 grid-rows-[minmax(0,1fr)] gap-0 xl:order-4 xl:col-start-3 xl:row-start-2 xl:min-h-0 xl:grid-rows-1 xl:grid-cols-[minmax(460px,1fr)_24px_minmax(300px,0.72fr)]"
               : "contents"
           )}
           data-testid={
@@ -4058,24 +4453,21 @@ export function ImmigrationAIWorkspace({
                   ) : (
                     <button
                       className="mt-4 inline-flex min-h-10 items-center justify-center rounded-lg bg-[#001736] px-4 py-2 text-sm font-semibold text-white hover:bg-[#002b5b] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-800"
-                      data-testid="open-project-conversations"
-                      onClick={() => {
-                        if (!isWideViewport) {
-                          openMobileSheet("navigation");
-                          return;
-                        }
-                        document
-                          .querySelector<HTMLElement>(
-                            '[data-testid="project-entry-panel"]'
-                          )
-                          ?.scrollIntoView({
-                            behavior: "smooth",
-                            block: "nearest",
-                          });
-                      }}
+                      data-testid="start-project-conversation"
+                      disabled={
+                        startingProjectConversation ||
+                        (projectJourneyResource.load.status === "ready" &&
+                          projectJourneyResource.load.journey.project.status ===
+                            "closed")
+                      }
+                      onClick={() => startProjectConversation()}
                       type="button"
                     >
-                      {copy.projectEntry.projectWorkbench.openProjectChats}
+                      {startingProjectConversation
+                        ? copy.history.loading
+                        : locale.startsWith("zh")
+                          ? "开始项目对话"
+                          : "Start Project conversation"}
                     </button>
                   )}
                 </div>
@@ -4750,20 +5142,6 @@ export function ImmigrationAIWorkspace({
                               )
                             : null;
                         const zh = locale === "zh-CN";
-                        const stageKey =
-                          selection?.workflowKind === "school_application"
-                            ? "applications"
-                            : selection?.workflowKind === "school_admissions"
-                              ? "admissions"
-                              : selection?.workflowKind === "student_500"
-                                ? "student500"
-                                : null;
-                        const stage = projectStages.find(
-                          (entry) =>
-                            entry.key === stageKey &&
-                            entry.capability === "available" &&
-                            entry.conversation.available
-                        );
                         const label = context.ok
                           ? selection
                             ? `${node?.title?.trim() || getProjectWorkflowCopy(locale).profileLabels[selection.workflowKind]} — ${getProjectWorkflowCopy(locale).stepTitles[selection.stepKey]}`
@@ -4795,24 +5173,37 @@ export function ImmigrationAIWorkspace({
                               {zh ? "当前讨论：" : "Current discussion: "}
                               {label}
                             </p>
-                            {stage?.conversation.stageKey ? (
+                            {selection?.stepKey === "school_discovery" ? (
+                              <p
+                                className="text-xs text-blue-900"
+                                data-testid="course-research-composer-scope"
+                              >
+                                {zh ? "课程研究" : "Course research"} ·{" "}
+                                {assistantMode === "default"
+                                  ? "Legal Check"
+                                  : assistantMode === "fast"
+                                    ? "Fast"
+                                    : "Premium"}{" "}
+                                ·{" "}
+                                {zh
+                                  ? "请输入公开课程、地区和筛选条件。请勿包含个人资料。"
+                                  : "Enter public course, location and search criteria. Keep personal details out of the request."}
+                              </p>
+                            ) : projectJourneyResource.load.status ===
+                                "ready" &&
+                              projectJourneyResource.load.journey.workflowProjection.tasks.some(
+                                (task) =>
+                                  task.targetKind === "project" &&
+                                  task.stepKey === "school_discovery" &&
+                                  task.applicability === "applicable"
+                              ) ? (
                               <button
                                 className="text-xs font-semibold text-blue-900 underline disabled:opacity-50"
-                                disabled={
-                                  projectNavigationBusy ||
-                                  pendingStageChatKey !== null
-                                }
-                                onClick={() =>
-                                  handleSheetAwareOpenStageChat(
-                                    stage.conversation
-                                      .stageKey as ProjectConversationStageKey
-                                  )
-                                }
+                                disabled={projectNavigationBusy}
+                                onClick={openCourseResearch}
                                 type="button"
                               >
-                                {zh
-                                  ? "打开此阶段对话"
-                                  : "Open this stage conversation"}
+                                {zh ? "研究课程" : "Research courses"}
                               </button>
                             ) : null}
                             {selection && interaction.canSubmitMessage ? (
@@ -4873,7 +5264,9 @@ export function ImmigrationAIWorkspace({
                       inputLabel={copy.consultation.inputLabel}
                       onBlur={() => setComposerFocused(false)}
                       onFocus={() => setComposerFocused(true)}
-                      onSubmit={(value) => submitMessage(value)}
+                      onSubmit={async (value) => {
+                        await submitMessage(value);
+                      }}
                       onValueChange={setInput}
                       placeholder={copy.consultation.placeholder}
                       sendLabel={copy.consultation.send}
@@ -4923,6 +5316,7 @@ export function ImmigrationAIWorkspace({
                   }
                   businessSave={guidanceSave}
                   businessTargetId={businessViewTarget}
+                  catalogueViewerId={catalogueViewerId}
                   chatId={
                     isActiveSelectedProjectConversation ? conversationId : null
                   }
@@ -4930,24 +5324,39 @@ export function ImmigrationAIWorkspace({
                   controlFocus={guidanceDestination}
                   courseResearchDiagnostics={
                     isActiveSelectedProjectConversation
-                      ? ([...messages]
-                          .reverse()
-                          .find(
-                            (message): message is WidgetAssistantMessage =>
-                              message.role === "assistant"
-                          )?.retrievalDebug?.defaultAgentRuntime
-                          ?.course_research ?? null)
+                      ? (() => {
+                          const debug = [...messages]
+                            .reverse()
+                            .find(
+                              (message): message is WidgetAssistantMessage =>
+                                message.role === "assistant"
+                            )?.retrievalDebug;
+                          return (
+                            debug?.courseResearch ??
+                            debug?.defaultAgentRuntime?.course_research ??
+                            null
+                          );
+                        })()
                       : null
                   }
                   courseResearchResults={
                     isActiveSelectedProjectConversation
-                      ? latestCourseResearchResults(
-                          openedCourseResultId
-                            ? messages.filter(
-                                (message) => message.id === openedCourseResultId
-                              )
-                            : messages
-                        )
+                      ? catalogueViewerId
+                        ? allCourseResearchResults(messages)
+                        : latestCourseResearchResults(
+                            openedCourseResultId
+                              ? messages.filter(
+                                  (message) =>
+                                    message.id === openedCourseResultId
+                                )
+                              : messages.filter(
+                                  (message) =>
+                                    message.role !== "assistant" ||
+                                    !message.courseResearchResult ||
+                                    message.courseResearchResult.candidates
+                                      .length > 0
+                                )
+                          )
                       : []
                   }
                   journeyCopy={copy.projectEntry.projectJourney}
@@ -4960,12 +5369,38 @@ export function ImmigrationAIWorkspace({
                   }
                   navigationBusy={projectNavigationBusy}
                   onBusinessSaved={recordBusinessSave}
+                  onCourseAnalyze={(selection, task) =>
+                    submitCourseTurn(
+                      locale.startsWith("zh")
+                        ? "比较我选中的课程，包括国际学生学费、学费周期、学制和入学要求。"
+                        : "Compare the selected courses, including international fees, fee basis, duration and entry requirements.",
+                      task,
+                      { ...selection, operation: "analyze" }
+                    )
+                  }
+                  onCourseAnalyzeQuery={(selection, task) =>
+                    submitCourseTurn(
+                      locale.startsWith("zh")
+                        ? "请总结完整目录匹配范围、地点分布和全课程最低总费用，说明未知值和费用口径。"
+                        : "Summarise the full catalogue match count, location distribution and lowest comparable whole-course costs. Explain missing values and the fee basis.",
+                      task,
+                      { ...selection, operation: "analyze" }
+                    )
+                  }
+                  onCourseSearch={(question, task, selection) =>
+                    submitCourseTurn(question, task, {
+                      operation: "discover",
+                      collection:
+                        selection && "collection" in selection
+                          ? selection.collection
+                          : undefined,
+                    })
+                  }
+                  onCourseSelection={recordCourseSelection}
                   onGoalSaved={refreshProjectAfterMutation}
                   onGuidanceNavigate={navigateToGuidance}
                   onMutation={projectJourneyResource.refresh}
-                  onOpenCourseChat={() =>
-                    handleSheetAwareOpenStageChat("school_applications")
-                  }
+                  onOpenCourseChat={openCourseResearch}
                   onOpenWorkspace={handleSheetAwareSelectProjectView}
                   onRefresh={projectJourneyResource.refresh}
                   onReturnToTarget={() => {
@@ -4990,6 +5425,14 @@ export function ImmigrationAIWorkspace({
                   openedCourseResultId={openedCourseResultId}
                   projectId={selectedProjectId}
                   projectView={projectView}
+                  researchBusy={courseBusy || status !== "ready"}
+                  researchFeedback={
+                    courseFeedback?.projectId === selectedProjectId &&
+                    courseFeedback.chatId === conversationId &&
+                    courseFeedback.taskId === selectedProjectWorkflowTaskId
+                      ? courseFeedback.text
+                      : null
+                  }
                   returnToMaterialOrigin={returnToMaterialOrigin}
                   selectedNodeId={selectedProjectTargetId}
                   selectedWorkflowTaskId={selectedProjectWorkflowTaskId}
@@ -5042,9 +5485,7 @@ export function ImmigrationAIWorkspace({
                           projectJourneyResource.refresh();
                         }
                       }}
-                      onBusinessDirtyChange={(dirty) => {
-                        businessDraftDirtyRef.current = dirty;
-                      }}
+                      onBusinessDirtyChange={handleBusinessDraftDirtyChange}
                       onBusinessSaved={recordBusinessSave}
                       onBusinessTargetChange={handleBusinessFocus}
                       onMaterialNavigate={navigateToGuidance}
@@ -5176,6 +5617,7 @@ export function ImmigrationAIWorkspace({
                         journeyLoad={projectJourneyResource.load}
                         key={selectedProjectId}
                         locale={locale}
+                        onOpenPreparation={navigateToGuidance}
                         onRefresh={projectJourneyResource.refresh}
                         onSelectTarget={handleSelectProjectTarget}
                         onSelectWorkflowTask={handleSelectProjectWorkflowTask}

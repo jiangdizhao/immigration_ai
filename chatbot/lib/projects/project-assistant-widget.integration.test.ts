@@ -9,12 +9,18 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
+import { deterministicMessageId } from "@/lib/conversations/message-identity";
+import {
+  buildAssistantMessageParts,
+  extractAssistantMetadata,
+} from "@/lib/conversations/message-parts";
 import { buildWidgetTurnRequestBody } from "@/lib/conversations/widget-turn-request";
 import {
   type ActiveStepSelectionV1,
   activeStepSelectionForTask,
   resolveActiveStepContext,
 } from "@/lib/workspace/active-step-context";
+import { bindCourseResearchResultWithDiagnostics } from "@/lib/workspace/course-research";
 import { createProjectEntryController } from "@/lib/workspace/project-entry";
 import { saveProjectGoal } from "@/lib/workspace/project-goal-client";
 import { readProjectJourney } from "@/lib/workspace/project-journey-client";
@@ -54,7 +60,7 @@ const modules: Record<string, string> = {
     export const resolveClientTurnId = () => 'test-turn';
     export const beginWidgetTurn = async () => ({status:'proceed',turnId:'turn',executionOwnerId:'owner',executionAttempt:1,persistence:{userTurnPersisted:true,attempts:1}});
     export const startWidgetTurnHeartbeat = () => ({stop(){globalThis.__m2Route.heartbeatsStopped++;}});
-    export const completeWidgetTurn = async (input) => {globalThis.__m2Route.completed.push(input); return {assistantMessageId:null};};
+    export const completeWidgetTurn = async (input) => {globalThis.__m2Route.completed.push(input); return {assistantMessageId:globalThis.__m2Route.messageId ?? null};};
     export const completeWidgetTurnFromParts = async () => ({});
     export const failWidgetTurn = async (input) => {globalThis.__m2Route.failures.push(input);};
     export const widgetFieldsFromAssistantParts = () => ({});
@@ -68,7 +74,7 @@ const modules: Record<string, string> = {
     "export const createImmigrationAnswerTraceLink = async () => {};",
   "@/lib/lawyer-requests/trace-link":
     "export const buildImmigrationAnswerTraceLinkValues = () => null;",
-  "@/lib/legal-service-transport": `export const requestLegalService = async ({payload}) => { globalThis.__m2Route.payloads.push(payload); return {ok:true,data:{answer:globalThis.__m2Route.modelAnswer ?? 'Synthetic answer',citations:[],compact_sources:[]}}; };`,
+  "@/lib/legal-service-transport": `export const requestLegalService = async ({payload}) => { globalThis.__m2Route.payloads.push(payload); return {ok:true,data:{answer:globalThis.__m2Route.modelAnswer ?? 'Synthetic answer',...globalThis.__m2Route.modelOutput,citations:[],compact_sources:[]}}; };`,
   "@/lib/matter-documents/ai-evidence":
     "export const customerDocumentSources = () => [];",
   "@/lib/matter-documents/customer-document-provenance": `export const acknowledgedCustomerDocumentProvenance = () => ({used:false,manifest:[]}); export const customerDocumentUsageState = () => 'not_used'; export const persistedCustomerDocumentUsedIds = () => [];`,
@@ -585,4 +591,124 @@ test("only authorized navigation selections survive the three actual widget resp
     f.__m2Route.modelAnswer = undefined;
     globalThis.fetch = originalFetch;
   }
+});
+
+test("all three actual widget handlers persist and restore the same exact course result contract", async () => {
+  const state = projectState(8, "school_and_student_500");
+  const task = buildProjectWorkflowProjection(state).tasks.find(
+    (entry) =>
+      entry.targetKind === "project" && entry.stepKey === "school_discovery"
+  );
+  assert.ok(task);
+  const selection = activeStepSelectionForTask(task);
+  const activeStep = resolveActiveStepContext({
+    chatId,
+    projectId,
+    state,
+    selection,
+  });
+  assert.ok(activeStep);
+  f.__m2Route.revoked = false;
+  f.__m2Route.standalone = false;
+  f.__m2Route.packet = {
+    projectId,
+    schemaVersion: "phase13.project-context.v1",
+    contextOrigin: "project_chat",
+    confirmedProjectFacts: [],
+    documentEvidence: [],
+    assistantContext: {
+      project: { id: projectId, revision: 8, status: "active" },
+      contextOrigin: "project_chat",
+      availability: "available",
+      consistency: "live_per_source_revision",
+      activeStep,
+    },
+  };
+  const candidate = {
+    candidateId: "77777777-7777-4777-8777-777777777777",
+    courseTitle: "Master of Synthetic Computing",
+    institutionName: "Synthetic University",
+    identityEvidenceLevel: "model_research_lead",
+    identitySourceIds: [],
+    fields: [],
+    sources: [],
+    limitations: [],
+    verificationState: "not_requested",
+  };
+  const course = {
+    schemaVersion: "phase15.course-research-result.v1",
+    projectId,
+    chatId,
+    taskId: task.taskId,
+    definitionVersion: task.definitionVersion,
+    targetKind: task.targetKind,
+    targetId: projectId,
+    workflowKind: task.workflowKind,
+    stepKey: task.stepKey,
+    sourceRevisions: task.sourceRevisions,
+    observedAt: "2026-12-03T00:00:00.000000Z",
+    researchStatus: "completed",
+    candidates: [candidate],
+    limitations: [],
+    diagnostics: { invalidCandidateCount: 0 },
+  };
+  const providerBefore = f.__m2Route.payloads.length;
+  f.__m2Route.messageId = deterministicMessageId("assistant:turn");
+  const binding = bindCourseResearchResultWithDiagnostics({
+    value: course,
+    context: f.__m2Route.packet.assistantContext,
+    projectId,
+    chatId,
+    assistantMessageId: f.__m2Route.messageId,
+  });
+  assert.equal(binding.status, "bound", binding.reason);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (_url, init) => {
+    if (typeof init?.body === "string") {
+      f.__m2Route.payloads.push(JSON.parse(init.body));
+    }
+    return Response.json({
+      answer: "Synthetic answer",
+      ...f.__m2Route.modelOutput,
+      citations: [],
+      compact_sources: [],
+    });
+  };
+  try {
+    for (const [index, handler] of (await routes()).entries()) {
+      const mode = modes[index];
+      assert.ok(mode);
+      f.__m2Route.modelOutput = {
+        architecture_version:
+          mode === "default" ? "phase2.default_agent_runtime" : "direct",
+        course_research_result: course,
+      };
+      const reply = await handler(widgetRequest(chatId, selection, mode));
+      assert.equal(reply.status, 200);
+      const data = await reply.json();
+      assert.equal(
+        data.courseResearchResult?.assistantMessageId,
+        f.__m2Route.messageId,
+        mode
+      );
+      assert.equal(
+        data.courseResearchResult?.candidates[0]?.candidateId,
+        candidate.candidateId
+      );
+      const turn = f.__m2Route.completed.at(-1);
+      const restored = extractAssistantMetadata(
+        buildAssistantMessageParts(turn)
+      );
+      assert.deepEqual(
+        restored.courseResearchResult,
+        data.courseResearchResult
+      );
+      assert.equal(f.__m2Route.payloads.at(-1).assistant_mode, mode);
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    f.__m2Route.modelOutput = undefined;
+    f.__m2Route.messageId = undefined;
+  }
+  assert.equal(f.__m2Route.payloads.length, providerBefore + 3);
 });

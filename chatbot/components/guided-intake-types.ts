@@ -116,6 +116,7 @@ export interface RetrievalDebug {
   need_live_fetch?: boolean | null;
   live_fetch_used?: boolean | null;
   top_titles?: string[] | null;
+  courseResearch?: CourseResearchDiagnosticsV1;
   defaultAgentRuntime?: {
     course_research?: CourseResearchDiagnosticsV1 | null;
   } | null;

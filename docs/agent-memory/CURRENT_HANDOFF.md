@@ -1,3 +1,44 @@
+## F01 course results layout (2026-12-06)
+
+The right-hand course workspace now uses one result row for CRICOS entries and saved AI research. Providers and courses appear on the left, key facts in the middle, and details, shortlisting and comparison on the right. Narrow panes stack the facts. The catalogue search remains independent of AI. Source dates, tuition basis and missing fields remain visible.
+
+The production build, 19 focused tests, changed-file Biome and diff checks passed. Authenticated Chromium verified the aligned rows at 1920 px and 1440 px, the narrow layout at 360 px, Chinese and English labels, keyboard details, shortlisting, comparison, School preview/cancel and the shared layout for saved AI research. The browser issued no model requests. `F01_C04_CORE_READY_WITH_AI_RESEARCH_LIMITATIONS`, `PHASE15_CLOSED_WITH_LIMITATIONS` and `LIVE_PRODUCTION_NO_GO` remain in effect.
+
+---
+
+## F01-C04 hybrid course discovery (2026-12-06)
+
+`F01_C04_CORE_READY_WITH_AI_RESEARCH_LIMITATIONS`. The right pane searches the packaged 1 December 2026 CRICOS snapshot independently of model calls. It combines search results with authorized saved research batches and mixed selections. The controlled browser confirmed pagination, whole-query aggregates, exact selected context, one explicitly confirmed School draft, duplicate handling, preservation after a failed batch, reload and representative desktop/mobile use. The designated account had reached its active-Project cap, so mounted checks used an existing combined synthetic Project and verified that catalogue interactions created zero Chats.
+
+Each of the three bounded live research turns saved one new-field lead. The programme URL was observed without field-binding citation evidence, so the optional richer evidence gate remains open. The separate Free Fast analysis correctly compared the two catalogue courses and reported unavailable requirements. The post-run prompt clarification explains overlapping state counts. The normal access endpoint confirmed the designated account was restored to Free. See `/home/rico/phase15_f01_c04_hybrid_completion_report.md` and `/home/rico/phase15_f01_c04_cumulative_review.patch`. `PHASE15_CLOSED_WITH_LIMITATIONS` and `LIVE_PRODUCTION_NO_GO` remain in effect.
+
+---
+
+## F01 final product review (2026-12-06)
+
+`F01_FINAL_LIVE_ACCEPTANCE_BLOCKED`. The right-hand course workspace can initiate public course research and compare exact saved selections in the same Project Chat. Controlled Chromium exercised research, comparison, central follow-up and saved-result restoration. The historical Fast turn remains readable and its empty course workspace offers editable research criteria.
+
+The approved live Fast, Legal Check and Premium turns each persisted in the synthetic Project with zero comparable candidates. Fast reached its local research deadline. Legal Check submitted a valid empty candidate list. Premium exhausted research and its configured terminal synthesis did not complete. The designated synthetic account was restored to Free and the normal access endpoint confirmed Fast enabled and both paid modes denied. See `/home/rico/phase15_f01_final_product_report.md` and `/home/rico/phase15_f01_final_cumulative_review.patch`. `PHASE15_CLOSED_WITH_LIMITATIONS` and `LIVE_PRODUCTION_NO_GO` remain in effect.
+
+---
+
+## F01 M2 — consolidated correction review (2026-12-06)
+
+`F01_M2_CORRECTION_REVIEW_REQUIRED`. The consolidated correction is available for owner review. See the [M2 correction record](./tasks/PHASE15_F01_M2_CORRECTION_RECORD.md), the scoped validation at `/home/rico/phase15_f01_m2_correction_report.md`, and the cumulative M1+M2 patch at `/home/rico/phase15_f01_m2_cumulative_review.patch`. Live provider verification remains pending separate approval. Preserve the original worktree and review evidence. `PHASE15_CLOSED_WITH_LIMITATIONS` and `LIVE_PRODUCTION_NO_GO` remain in effect.
+
+
+The final closeout amended F01-UX-02 after reproducing body overflow on the owner-named synthetic Project. The scoped fix passed desktop wheel, resize, preview/cancel and mobile checks. The designated synthetic VIP window expired, and the guarded restore receipt and a verified Free synthetic account were unavailable. No real-provider turns were sent. See the [closeout amendment](./tasks/PHASE15_F01_M2_CORRECTION_RECORD.md#final-closeout-amendment--f01-ux-02) and `/home/rico/phase15_f01_m2_final_acceptance_report.md`.
+
+---
+
+## F01 M1 — implementation ready for independent review (2026-12-06)
+
+`F01_M1_REVIEW_REQUIRED`. The owner authorized implementation directly in `/home/rico/immigration_ai` on `phase15-guided-project-workflows` at base `83dc29862731873d2ee1e3a69b96fb64491b2e38`. This superseded the separate-worktree recommendation. The unrelated dirty work and detached deployment checkout were preserved.
+
+One authorized Project Chat now follows independent workflow focus. Fast, Legal Check and Premium share the bound course result and explicit School confirmation contract. The integrated change also exposes future stages, authorized GS history and conflict recovery, and exact Admissions actions with capability-aware alternatives. Local synthetic validation evidence and remaining limits are recorded in `/home/rico/phase15_f01_m1_report.md`. Live provider quality and release acceptance remain pending. `PHASE15_CLOSED_WITH_LIMITATIONS` and `LIVE_PRODUCTION_NO_GO` continue to apply.
+
+---
+
 ## F01 pre-implementation audit accepted; unified workspace and mode parity contract (2026-12-06)
 
 F01_CONTRACT_FROZEN / M1_READY_FOR_OWNER_DISPATCH / M2_NOT_STARTED. The five-feedback audit at b6fb1536e0d82530a9ee07df1ec392b6dd1f838a was read-only; uploaded report SHA-256 d391b76db65d2b7389c1c664e563bfbc7a7e5c2bee10d211f6ba4a1c77fe114b verified. Owner requires Fast, Legal Check and Premium to have the same authorized Project product capabilities, including structured course research in Fast for eligible Free accounts and Premium, without a silent switch of engine. See [F01 contract](./tasks/PHASE15_F01_UNIFIED_PROJECT_WORKSPACE_CONTRACT.md) and D-P15-016. Reuse same-Chat focus, existing course-result persistence/preview, future-stage presentation, current GS editor plus authorized history, and capability-aware actionable guidance. Audit confirmed Default-only structured output, absent future stages, history read gap and Admissions missing-document loop; actual AWS GS failure and equivalent live search quality remain unverified. M1 not implemented. Preserve dirty original worktree and clean deployment checkout. Next: owner prepares a separate clean implementation worktree at this docs checkpoint and dispatches one M1 task. No source, DB, flags or AWS changes authorized by this docs commit alone.

@@ -2,6 +2,28 @@ import type { GuidanceDestination } from "./project-guidance";
 
 const highlight = ["outline-2", "outline-offset-4", "outline-blue-700"];
 
+/** Scroll the Workbench pane without moving the surrounding page. */
+export function bringWorkspaceControlIntoView(element: HTMLElement) {
+  for (
+    let parent = element.parentElement;
+    parent;
+    parent = parent.parentElement
+  ) {
+    if (
+      !/^(auto|scroll)$/u.test(getComputedStyle(parent).overflowY) ||
+      parent.scrollHeight <= parent.clientHeight
+    ) {
+      continue;
+    }
+    const pane = parent.getBoundingClientRect();
+    const target = element.getBoundingClientRect();
+    if (target.top < pane.top || target.bottom > pane.bottom) {
+      parent.scrollTop += target.top - pane.top - 16;
+    }
+    return;
+  }
+}
+
 /** Focus the rendered control only within the requested result and workspace. */
 export function locateGuidanceControl(
   region: HTMLElement,
@@ -39,7 +61,7 @@ export function locateGuidanceControl(
     element.click();
   }
   element.classList.add(...highlight);
-  element.scrollIntoView?.({ block: "center", inline: "nearest" });
+  bringWorkspaceControlIntoView(element);
   const focusTarget =
     element instanceof HTMLLabelElement
       ? (element.control ?? element)

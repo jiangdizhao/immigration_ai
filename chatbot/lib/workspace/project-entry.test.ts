@@ -7,6 +7,7 @@ import {
   BackToConversationsButton,
   ProjectEntryPanel,
 } from "@/components/project-entry-panel";
+import { ChatbotError } from "@/lib/errors";
 import { getWorkspaceCopy } from "@/lib/workspace-copy";
 import { shouldApplyConversationDetail } from "./conversation-origin";
 import {
@@ -135,7 +136,7 @@ test("General Workspace navigation has discoverable Project and Conversation con
   }
 });
 
-test("Project navigation provides an accessible return path, selector and two presentation-only tabs", () => {
+test("Project navigation provides an accessible return path, selector and a conversation history disclosure", () => {
   const copy = getWorkspaceCopy("en");
   const markup = renderToStaticMarkup(
     React.createElement(ProjectEntryPanel, {
@@ -154,20 +155,11 @@ test("Project navigation provides an accessible return path, selector and two pr
   );
   assert.match(markup, /data-testid="back-to-all-conversations"/u);
   assert.match(markup, /data-testid="project-selector"/u);
-  assert.match(markup, /role="tablist"/u);
-  assert.match(markup, /data-testid="project-navigation-tab-workflows"/u);
-  assert.match(markup, /data-testid="project-navigation-tab-chats"/u);
+  assert.match(
+    markup,
+    /<details[^>]*data-testid="project-navigation-panel-chats"/u
+  );
   assert.match(markup, /data-testid="project-navigation-panel-workflows"/u);
-  assert.match(markup, /data-testid="project-navigation-panel-chats"/u);
-  assert.match(projectPanelSource, /setProjectNavigationTab\(tab\)/u);
-  assert.match(
-    projectPanelSource,
-    /hidden=\{projectNavigationTab !== "workflows"\}/u
-  );
-  assert.match(
-    projectPanelSource,
-    /hidden=\{projectNavigationTab !== "chats"\}/u
-  );
   assert.match(projectPanelSource, /data-testid="project-tools-disclosure"/u);
   assert.match(
     workspaceSource,
@@ -987,7 +979,7 @@ const railNavSource = projectPanelSource.slice(
   projectPanelSource.indexOf("</details>")
 );
 
-test("Project Tools retain the guarded business routes while navigation tabs only change presentation", () => {
+test("Project Tools retain the guarded business routes alongside an independent history disclosure", () => {
   assert.ok(projectNavSource.length > 0);
   const guards =
     projectNavSource.match(
@@ -1000,19 +992,13 @@ test("Project Tools retain the guarded business routes while navigation tabs onl
     /projectNavigationBusyRef\.current = projectNavigationBusy;/u
   );
   assert.match(railNavSource, /\{projectToolsNavigation\}/u);
-  assert.match(projectPanelSource, /data-testid="project-navigation-tabs"/u);
   assert.match(
     projectPanelSource,
-    /onClick=\{\(\) => setProjectNavigationTab\(tab\)\}/u
+    /data-testid="project-navigation-panel-workflows"/u
   );
-  assert.doesNotMatch(
-    projectPanelSource.slice(
-      projectPanelSource.indexOf('data-testid="project-navigation-tabs"'),
-      projectPanelSource.indexOf(
-        'data-testid="project-navigation-panel-workflows"'
-      )
-    ),
-    /fetch\(|createProjectChat\(|onSelectedProjectChange\(/u
+  assert.match(
+    projectPanelSource,
+    /<details[\s\S]*?data-testid="project-navigation-panel-chats"/u
   );
   // Target selection shares the same guard and does not dispatch a Chat message.
   const targetSource = workspaceSource.slice(
@@ -1773,4 +1759,23 @@ test("creation retries reuse the operation id only for the same requested name",
   assert.equal(blank.operationId, "create-name-op-3");
   assert.notEqual(blank.operationId, posts[2]?.operationId);
   client.dispose();
+});
+
+test("history HTTP errors without codes produce a recoverable typed error", async () => {
+  const error = await ChatbotError.fromHttpResponse(
+    Response.json({ error: "Unauthorized" }, { status: 401 }),
+    "history"
+  );
+  assert.equal(error.type, "unauthorized");
+  assert.equal(error.surface, "history");
+  assert.doesNotMatch(error.message, /undefined|split/u);
+  assert.equal(
+    (
+      await ChatbotError.fromHttpResponse(
+        new Response("unavailable", { status: 503 }),
+        "history"
+      )
+    ).type,
+    "offline"
+  );
 });

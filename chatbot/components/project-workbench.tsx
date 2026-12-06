@@ -29,7 +29,9 @@ import {
   type CourseResearchDiagnosticsV1,
   courseResearchDiagnosticsForTask,
   courseResearchResultMatchesTask,
+  isCourseResearchScope,
 } from "@/lib/workspace/course-research";
+import type { CourseSelection } from "@/lib/workspace/course-turn";
 import type { ProjectEntryProject } from "@/lib/workspace/project-entry";
 import {
   projectGoalCopy,
@@ -41,7 +43,10 @@ import type {
   GuidanceDestination,
   MaterialProgress,
 } from "@/lib/workspace/project-guidance";
-import { locateGuidanceControl } from "@/lib/workspace/project-guidance-navigation";
+import {
+  bringWorkspaceControlIntoView,
+  locateGuidanceControl,
+} from "@/lib/workspace/project-guidance-navigation";
 import type {
   ProjectJourney,
   ProjectJourneyEdge,
@@ -64,6 +69,7 @@ import {
 import type { ProjectWorkspaceView } from "@/lib/workspace/project-workspace-view";
 import type { WorkspaceCopy } from "@/lib/workspace-copy";
 import { CommercialPreparationPanel } from "./commercial-preparation-panel";
+import { CourseDiscoveryForm } from "./course-discovery-form";
 import { CourseResearchWorkspace } from "./course-research-workspace";
 import { ProjectActionProposalPanel } from "./project-action-proposal-panel";
 import { ProjectGoalPanel } from "./project-goal-panel";
@@ -1554,6 +1560,8 @@ export function ProjectTaskWorkspacePanel({
   aiActionSuggestion,
   courseResearchDiagnostics,
   courseResearchResults,
+  catalogueViewerId,
+  onCourseAnalyzeQuery,
   children,
   chatId,
   journeyLoad,
@@ -1577,6 +1585,11 @@ export function ProjectTaskWorkspacePanel({
   onBusinessSaved,
   onGuidanceNavigate,
   onOpenCourseChat,
+  onCourseSearch,
+  onCourseSelection,
+  onCourseAnalyze,
+  researchFeedback,
+  researchBusy = false,
   businessSave,
   controlFocus,
   materialProgress,
@@ -1586,6 +1599,7 @@ export function ProjectTaskWorkspacePanel({
   aiActionSuggestion?: BoundAIActionSuggestionV1 | null;
   courseResearchDiagnostics?: CourseResearchDiagnosticsV1 | null;
   courseResearchResults?: readonly BoundCourseResearchResultV1[];
+  catalogueViewerId?: string;
   chatId?: string | null;
   journeyLoad: ProjectJourneyClientLoad;
   onOpenWorkspace: (view: ProjectWorkspaceView) => void;
@@ -1608,6 +1622,22 @@ export function ProjectTaskWorkspacePanel({
   onBusinessSaved?: (save: BusinessSave) => void;
   onGuidanceNavigate?: (destination: GuidanceDestination) => void;
   onOpenCourseChat?: () => void;
+  onCourseSearch?: (
+    question: string,
+    task: WorkflowTaskProjectionV1,
+    selection?: CourseSelection | null
+  ) => void;
+  onCourseAnalyzeQuery?: (
+    selection: CourseSelection,
+    task: WorkflowTaskProjectionV1
+  ) => void;
+  onCourseSelection?: (selection: CourseSelection | null) => void;
+  onCourseAnalyze?: (
+    selection: CourseSelection,
+    task: WorkflowTaskProjectionV1
+  ) => void;
+  researchFeedback?: string | null;
+  researchBusy?: boolean;
   businessSave?: BusinessSave | null;
   controlFocus?: GuidanceDestination | null;
   materialProgress?: MaterialProgress | null;
@@ -1710,7 +1740,42 @@ export function ProjectTaskWorkspacePanel({
     : null;
   const selectedWorkflowTask =
     effectiveTask?.status === "available" ? effectiveTask.task : null;
-  const courseResearchResult = selectedWorkflowTask
+  const discoveryTask =
+    selectedWorkflowTask && isCourseResearchScope(selectedWorkflowTask)
+      ? selectedWorkflowTask
+      : !selectedWorkflowTask || selectedWorkflowTask.stepKey === "project_goal"
+        ? (journey ?? lastJourney.current)?.workflowProjection.tasks.find(
+            (task) =>
+              task.targetKind === "project" &&
+              task.applicability === "applicable" &&
+              isCourseResearchScope(task)
+          )
+        : null;
+  const discoveryEntry =
+    !catalogueViewerId &&
+    onCourseSearch &&
+    discoveryTask &&
+    discoveryTask.projectId === projectId &&
+    (journey ?? lastJourney.current)?.project.status === "active" ? (
+      <CourseDiscoveryForm
+        busy={navigationBusy || researchBusy}
+        key={discoveryTask.taskId}
+        locale={locale}
+        onSearch={(question) => onCourseSearch(question, discoveryTask)}
+      />
+    ) : null;
+  const courseTask = catalogueViewerId ? discoveryTask : selectedWorkflowTask;
+  const batchResults = courseTask
+    ? (courseResearchResults ?? []).filter((result) =>
+        courseResearchResultMatchesTask({
+          result,
+          projectId,
+          chatId: chatId ?? null,
+          task: courseTask,
+        })
+      )
+    : [];
+  const courseResearchResult = courseTask
     ? ([...(courseResearchResults ?? [])].reverse().find(
         (result) =>
           (!openedCourseResultId ||
@@ -1719,20 +1784,102 @@ export function ProjectTaskWorkspacePanel({
             result,
             projectId,
             chatId: chatId ?? null,
-            task: selectedWorkflowTask,
+            task: courseTask,
           })
       ) ?? null)
     : null;
 
-  const courseScopeKey = selectedWorkflowTask
+  const courseScopeKey = courseTask
     ? courseResearchWorkspaceContextKey({
         chatId: chatId ?? null,
         projectId,
-        task: selectedWorkflowTask,
+        task: courseTask,
         researchAssistantMessageId:
           courseResearchResult?.assistantMessageId ?? null,
       })
     : "";
+
+  const courseWorkspace =
+    journey && courseTask && isCourseResearchScope(courseTask) ? (
+      <CourseResearchWorkspace
+        batches={batchResults}
+        catalogueViewerId={catalogueViewerId}
+        chatId={chatId ?? null}
+        diagnostics={courseResearchDiagnosticsForTask({
+          value: courseResearchDiagnostics,
+          projectId,
+          chatId: chatId ?? null,
+          task: courseTask,
+        })}
+        key={
+          catalogueViewerId
+            ? `${catalogueViewerId}:${projectId}:${courseTask.taskId}`
+            : courseScopeKey
+        }
+        locale={locale}
+        onAnalyze={
+          onCourseAnalyze
+            ? (selection) => onCourseAnalyze(selection, courseTask)
+            : undefined
+        }
+        onAnalyzeQuery={
+          onCourseAnalyzeQuery
+            ? (selection) => onCourseAnalyzeQuery(selection, courseTask)
+            : undefined
+        }
+        onApplied={(targetId) =>
+          onBusinessSaved
+            ? onBusinessSaved({
+                kind: "school_application",
+                targetId,
+                operation: "course",
+              })
+            : (onMutation ?? onRefresh)()
+        }
+        onGuideChange={setCourseGuide}
+        onRefine={
+          discoveryEntry
+            ? () => {
+                formRegion.current
+                  ?.querySelector<HTMLInputElement>(
+                    '[data-testid="course-discovery-query"]'
+                  )
+                  ?.focus();
+              }
+            : undefined
+        }
+        onResearch={
+          onCourseSearch
+            ? (question, selection) =>
+                onCourseSearch(question, courseTask, selection)
+            : undefined
+        }
+        onSelectionChange={onCourseSelection}
+        openedResultId={openedCourseResultId}
+        projectId={projectId}
+        researchBusy={researchBusy || navigationBusy}
+        result={courseResearchResult}
+        schools={journey.nodes
+          .filter(
+            (node) =>
+              node.kind === "school_application" &&
+              node.progress !== "archived" &&
+              node.record &&
+              "institution" in node.record &&
+              !node.record.linkedAdmissionsCase &&
+              !journey.edges.some(
+                (edge) =>
+                  edge.kind === "student_school_dependency" &&
+                  (edge.fromNodeId === node.id || edge.toNodeId === node.id)
+              )
+          )
+          .map((node) => ({
+            id: node.targetId,
+            label: [node.title, node.subtitle].filter(Boolean).join(" · "),
+          }))}
+        task={courseTask}
+      />
+    ) : null;
 
   const lastSelectedNode =
     journeyLoad.status === "loading" &&
@@ -1816,8 +1963,10 @@ export function ProjectTaskWorkspacePanel({
               const guide = formRegion.current?.querySelector<HTMLElement>(
                 '[data-testid="project-action-guide"]'
               );
-              guide?.scrollIntoView({ block: "start" });
-              guide?.focus({ preventScroll: true });
+              if (guide) {
+                bringWorkspaceControlIntoView(guide);
+                guide.focus({ preventScroll: true });
+              }
             }}
             type="button"
           >
@@ -1838,7 +1987,7 @@ export function ProjectTaskWorkspacePanel({
       </header>
       {projectView !== "home" && journey ? (
         <div
-          className="min-h-0 flex-1 overflow-y-auto p-3"
+          className="min-h-0 flex-1 overflow-y-auto p-3 xl:overscroll-y-contain"
           data-testid="project-task-existing-workspace"
           ref={formRegion}
         >
@@ -1899,9 +2048,16 @@ export function ProjectTaskWorkspacePanel({
         </div>
       ) : (
         <div
-          className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3"
+          className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3 xl:overscroll-y-contain"
           ref={formRegion}
         >
+          {discoveryEntry}
+          {researchFeedback ? (
+            <output className="block text-xs text-slate-700">
+              {researchFeedback}
+            </output>
+          ) : null}
+          {courseWorkspace}
           {guidance}
           {navigationFeedback}
           {checkingSuccess}
@@ -1982,53 +2138,6 @@ export function ProjectTaskWorkspacePanel({
                 onOpenWorkspace={onOpenWorkspace}
                 workbenchCopy={workbenchCopy}
               />
-              {selectedWorkflowTask ? (
-                <CourseResearchWorkspace
-                  chatId={chatId ?? null}
-                  diagnostics={courseResearchDiagnosticsForTask({
-                    value: courseResearchDiagnostics,
-                    projectId,
-                    chatId: chatId ?? null,
-                    task: selectedWorkflowTask,
-                  })}
-                  key={courseScopeKey}
-                  locale={locale}
-                  onApplied={(targetId) =>
-                    onBusinessSaved
-                      ? onBusinessSaved({
-                          kind: "school_application",
-                          targetId,
-                          operation: "course",
-                        })
-                      : (onMutation ?? onRefresh)()
-                  }
-                  onGuideChange={setCourseGuide}
-                  projectId={projectId}
-                  result={courseResearchResult}
-                  schools={journey.nodes
-                    .filter(
-                      (node) =>
-                        node.kind === "school_application" &&
-                        node.progress !== "archived" &&
-                        node.record &&
-                        "institution" in node.record &&
-                        !node.record.linkedAdmissionsCase &&
-                        !journey.edges.some(
-                          (edge) =>
-                            edge.kind === "student_school_dependency" &&
-                            (edge.fromNodeId === node.id ||
-                              edge.toNodeId === node.id)
-                        )
-                    )
-                    .map((node) => ({
-                      id: node.targetId,
-                      label: [node.title, node.subtitle]
-                        .filter(Boolean)
-                        .join(" · "),
-                    }))}
-                  task={selectedWorkflowTask}
-                />
-              ) : null}
               {selectedWorkflowTask ? (
                 <ProjectActionProposalPanel
                   aiActionSuggestion={

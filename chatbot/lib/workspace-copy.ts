@@ -2413,7 +2413,8 @@ const zh: WorkspaceCopy = {
       "资料或引用已变更，当前准备包已失效；请重新生成以取得新的版本与哈希。",
     packageArchivedNotice:
       "该申请已归档，历史准备包仅作记录保留，不能用于当前准备或后续提交。",
-    packageUsable: "当前准备包可用（资料与引用均已核对）。",
+    packageUsable:
+      "当前版本通过完整性检查。资料仍可能缺失，学校信息仍可能未经核实。",
     packageHash: (hash) => `内容哈希 ${hash.slice(0, 16)}…`,
     packageIntegrityOk: "哈希校验通过",
     packageIntegrityFailed: "哈希校验失败，请勿使用此准备包",
@@ -4407,7 +4408,7 @@ const en: WorkspaceCopy = {
     packageArchivedNotice:
       "This application is archived. Its historical packages are retained as records only and cannot be used for current preparation or a future submission.",
     packageUsable:
-      "The current package is usable: its material data and references were re-checked.",
+      "The current version passed its integrity check. Materials may still be missing and school information may need independent verification.",
     packageHash: (hash) => `Content hash ${hash.slice(0, 16)}…`,
     packageIntegrityOk: "Hash verified",
     packageIntegrityFailed: "Hash mismatch — do not use this package",

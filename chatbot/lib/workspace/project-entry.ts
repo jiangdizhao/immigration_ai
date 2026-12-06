@@ -155,6 +155,72 @@ function isProjectChat(value: unknown): value is ProjectEntryChat {
   );
 }
 
+export async function createOrdinaryProjectChat(input: {
+  projectId: string;
+  operationId: string;
+  fetchImpl?: FetchLike;
+}): Promise<
+  Pick<ProjectEntryChat, "chatId" | "projectId" | "origin" | "readOnly">
+> {
+  const response = await (input.fetchImpl ?? fetch)(
+    `/api/projects/${encodeURIComponent(input.projectId)}/chats`,
+    {
+      method: "POST",
+      cache: "no-store",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ operationId: input.operationId }),
+    }
+  );
+  if (!response.ok) {
+    throw new ProjectEntryHttpError(response.status);
+  }
+  const data: unknown = await response.json();
+  if (
+    !isRecord(data) ||
+    typeof data.chatId !== "string" ||
+    data.projectId !== input.projectId ||
+    data.origin !== "project" ||
+    typeof data.readOnly !== "boolean"
+  ) {
+    throw new TypeError("invalid Project Chat response");
+  }
+  return {
+    chatId: data.chatId,
+    projectId: input.projectId,
+    origin: "project",
+    readOnly: data.readOnly,
+  };
+}
+
+export async function loadRecentOrdinaryProjectChat(input: {
+  projectId: string;
+  stageChatIds: readonly string[];
+  signal: AbortSignal;
+}): Promise<string | null> {
+  const response = await fetch(
+    `/api/projects/${encodeURIComponent(input.projectId)}/chats?limit=50`,
+    { cache: "no-store", signal: input.signal }
+  );
+  if (!response.ok) {
+    throw new ProjectEntryHttpError(response.status);
+  }
+  const body: unknown = await response.json();
+  if (!isRecord(body) || !Array.isArray(body.conversations)) {
+    throw new TypeError("invalid Project Chat list");
+  }
+  return (
+    body.conversations
+      .filter(isProjectChat)
+      .filter(
+        (chat) =>
+          chat.projectId === input.projectId &&
+          !chat.readOnly &&
+          !input.stageChatIds.includes(chat.chatId)
+      )
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]?.chatId ?? null
+  );
+}
+
 export function projectEntryErrorMessage(
   status: number,
   copy: ProjectEntryCopy
@@ -763,34 +829,11 @@ export function createProjectEntryController(input: {
       chatOperationIds.set(projectId, operationId);
       publish({ creatingChat: true, error: null });
       try {
-        const response = await fetcher(
-          `/api/projects/${encodeURIComponent(projectId)}/chats`,
-          {
-            method: "POST",
-            cache: "no-store",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ operationId }),
-          }
-        );
-        const data = await readResponse<unknown>(response);
-        if (
-          !isRecord(data) ||
-          typeof data.chatId !== "string" ||
-          data.projectId !== projectId ||
-          data.origin !== "project" ||
-          typeof data.readOnly !== "boolean"
-        ) {
-          throw new TypeError("invalid Project Chat response");
-        }
-        const chat: Pick<
-          ProjectEntryChat,
-          "chatId" | "projectId" | "origin" | "readOnly"
-        > = {
-          chatId: data.chatId,
+        const chat = await createOrdinaryProjectChat({
           projectId,
-          origin: "project",
-          readOnly: data.readOnly,
-        };
+          operationId,
+          fetchImpl: fetcher,
+        });
         chatOperationIds.delete(projectId);
         publish({ creatingChat: false });
         if (state.selectedProjectId === projectId) {

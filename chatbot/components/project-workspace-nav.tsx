@@ -86,7 +86,7 @@ export function ProjectWorkspaceNav({
                     {copy[STAGE_LABEL_KEYS[stage.key]]}
                   </span>
                 </button>
-                {chatStageKey ? (
+                {chatStageKey && stage.conversation.bound ? (
                   <button
                     aria-pressed={activeStageChatKey === chatStageKey}
                     className={

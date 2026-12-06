@@ -241,6 +241,7 @@ class AgentRuntimeRequest(StrictContract):
     # Derived by the authenticated serving adapter from a fresh ActiveStepContext.
     # It is ignored by Premium and never supplied by the browser.
     course_research_enabled: bool = False
+    saved_course_analysis: bool = False
 
 
 class DeadlineCheckpoint(StrictContract):

@@ -688,10 +688,7 @@ test("workflow navigation distinguishes an empty source, an unavailable source, 
       selectedWorkflowTaskId: null,
     })
   );
-  assert.match(
-    emptyMarkup,
-    /No records are currently available in readable areas/u
-  );
+  assert.match(emptyMarkup, /data-testid="project-future-applications"/u);
   assert.doesNotMatch(emptyMarkup, /data-matter-id="school:/u);
 
   const unavailableJourney = {

@@ -113,17 +113,21 @@ export function ProjectWorkflowProgressSummary({
 }) {
   const zh = locale.startsWith("zh");
   const text =
-    progress.coverage === "complete"
+    progress.coverage === "complete" && progress.knownApplicableTotal === 0
       ? zh
-        ? "查看已记录的进展"
-        : "View recorded progress"
-      : progress.coverage === "partial"
+        ? "尚无已记录的申请进展"
+        : "No application progress recorded yet"
+      : progress.coverage === "complete"
         ? zh
-          ? "部分进展可查看"
-          : "Some progress is available"
-        : zh
-          ? "进展暂不可用"
-          : "Progress is unavailable";
+          ? "查看已记录的进展"
+          : "View recorded progress"
+        : progress.coverage === "partial"
+          ? zh
+            ? "部分进展可查看"
+            : "Some progress is available"
+          : zh
+            ? "进展暂不可用"
+            : "Progress is unavailable";
   return (
     <output
       aria-live="polite"

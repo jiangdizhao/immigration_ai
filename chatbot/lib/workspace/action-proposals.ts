@@ -1,6 +1,10 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import {
+  catalogueIdSchema,
+  catalogueSnapshotSchema,
+} from "@/lib/course-catalogue/catalogue";
+import {
   type ActiveStepSelectionV1,
   activeStepSelectionV1Schema,
 } from "./active-step-context";
@@ -282,6 +286,35 @@ export function issueProjectCourseToken(
 
 export function verifyProjectCourseToken(input: ConfirmationInput) {
   const parsed = projectCourseConfirmationSchema.safeParse(
+    readSignedConfirmation(input)
+  );
+  return parsed.success && currentConfirmation(parsed.data, input)
+    ? parsed.data
+    : null;
+}
+
+const catalogueConfirmationClaims = z
+  .object({
+    kind: z.literal("create_school_from_cricos"),
+    actorUserId: z.string().uuid(),
+    projectId: z.string().uuid(),
+    snapshot: catalogueSnapshotSchema,
+    courseId: catalogueIdSchema,
+    operationId: z.string().uuid(),
+    issuedAt: z.number().int(),
+    expiresAt: z.number().int(),
+  })
+  .strict();
+
+export function issueCatalogueCourseToken(
+  claims: z.infer<typeof catalogueConfirmationClaims>,
+  secret: string
+) {
+  return signConfirmation(catalogueConfirmationClaims.parse(claims), secret);
+}
+
+export function verifyCatalogueCourseToken(input: ConfirmationInput) {
+  const parsed = catalogueConfirmationClaims.safeParse(
     readSignedConfirmation(input)
   );
   return parsed.success && currentConfirmation(parsed.data, input)

@@ -516,6 +516,32 @@ export function preparationPath(
   return `/api/projects/${encodeURIComponent(projectId)}/student-500-applications/${encodeURIComponent(applicationId)}/preparation`;
 }
 
+export async function readStudent500DraftVersion(input: {
+  projectId: string;
+  applicationId: string;
+  draftId: string;
+  signal: AbortSignal;
+}): Promise<PreparationSection[] | null> {
+  const response = await fetch(
+    `${preparationPath(input.projectId, input.applicationId)}/drafts/${encodeURIComponent(input.draftId)}`,
+    { cache: "no-store", signal: input.signal }
+  );
+  if (!response.ok) {
+    return null;
+  }
+  const body: unknown = await response.json();
+  const draft = isRecord(body) ? body.draft : null;
+  if (
+    !isRecord(draft) ||
+    draft.id !== input.draftId ||
+    draft.projectId !== input.projectId ||
+    draft.applicationId !== input.applicationId
+  ) {
+    return null;
+  }
+  return parseSections(draft.sections);
+}
+
 export type PreparationActionResult = PreparationErrorKind | null;
 
 export function createStudent500PreparationController(

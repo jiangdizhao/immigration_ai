@@ -1,3 +1,15 @@
+## F01 M2 — consolidated correction review (2026-12-06)
+
+`F01_M2_CORRECTION_REVIEW_REQUIRED`. The [F01 M2 correction](./tasks/PHASE15_F01_M2_CORRECTION_RECORD.md) retains the three existing research engines and the 0060 schema. Controlled results and release gates are recorded in the owner report. No production enablement follows from this checkpoint. `PHASE15_CLOSED_WITH_LIMITATIONS` and `LIVE_PRODUCTION_NO_GO` remain in effect.
+
+---
+
+## F01 M1 — unified Project Workspace in local review (2026-12-06)
+
+`F01_M1_REVIEW_REQUIRED`. F01 extends the existing Project Chat, bounded course results and versioned preparation services in the owner-approved existing checkout. The three engines and paid mode entitlement remain distinct. The implementation uses the existing 0060 schema. Results come from controlled providers and isolated synthetic product data. Live research quality and production release remain outside the M1 evidence. See the current handoff and `/home/rico/phase15_f01_m1_report.md`. `PHASE15_CLOSED_WITH_LIMITATIONS` and `LIVE_PRODUCTION_NO_GO` remain in effect.
+
+---
+
 ## F01 — first post-deployment feedback, contract frozen (2026-12-06)
 
 Phase 15 and T3 Final R2 remain closed/accepted with limitations; owner-reported AWS :51 rollout COMPLETED at runtime source b6fb1536e0d82530a9ee07df1ec392b6dd1f838a, migration runner :8, secure chatbot RDS 0060/current. This does not establish unrestricted live production acceptance. Five post-deployment findings audited against committed baseline; F01 planned as one M1 integration and one M2 concentrated acceptance/release. Owner's new rule: authorized Project functionality independent of Fast/Legal Check/Premium selection; existing per-mode answer quality/checking and entitlement to choose models remain separate. Structured research currently Default-only, to be extended without replacing engines. See [F01 contract](./tasks/PHASE15_F01_UNIFIED_PROJECT_WORKSPACE_CONTRACT.md) and D-P15-016. Exact AWS GS incident and live course quality remain unverified. No F01 implementation, production flag activation or release from this documentation checkpoint; LIVE_PRODUCTION_NO_GO, R3 and Phase 16 unchanged.

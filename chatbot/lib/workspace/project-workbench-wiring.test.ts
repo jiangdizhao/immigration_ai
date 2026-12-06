@@ -143,14 +143,14 @@ test("loading another Chat clears its draft only after the stale-response guard,
   assert.equal((loader.match(/setInput\(""\)/gu) ?? []).length, 1);
 });
 
-test("the Project shell mounts the existing Composer once and uses a neutral no-chat state", () => {
+test("the Project shell mounts the existing Composer once and uses an explicit Project Chat start", () => {
   assert.equal((workspace.match(/<WorkspaceChatComposer\b/gu) ?? []).length, 1);
   assert.match(
     workspace,
     /selectedProjectId && !isActiveSelectedProjectConversation/u
   );
   assert.match(workspace, /data-testid="project-chat-empty-state"/u);
-  assert.match(workspace, /data-testid="open-project-conversations"/u);
+  assert.match(workspace, /data-testid="start-project-conversation"/u);
   assert.match(
     workspace,
     /conversationOrigin === "project" &&[\s\S]*?conversationProjectId === selectedProjectId/u
@@ -243,13 +243,15 @@ test("the independent left splitter reserves actual Project content and remains 
     /width - WORKSPACE_NAVIGATION_SPLITTER_WIDTH - contentWidth/u
   );
   assert.match(navigationSplitterModel, /WORKSPACE_NAVIGATION_MAX_WIDTH/u);
-  assert.match(projectEntry, /data-testid="project-navigation-tabs"/u);
+  assert.match(
+    projectEntry,
+    /data-testid="project-navigation-panel-workflows"/u
+  );
   assert.match(projectEntry, /data-testid="project-tools-disclosure"/u);
   assert.match(
     projectEntry,
-    /hidden=\{projectNavigationTab !== "workflows"\}/u
+    /<details[\s\S]*?data-testid="project-navigation-panel-chats"/u
   );
-  assert.match(projectEntry, /hidden=\{projectNavigationTab !== "chats"\}/u);
   assert.match(workspace, /<ProjectWorkflowNavigation/u);
   assert.match(workspace, /mobileSheetMode === "steps"/u);
 });

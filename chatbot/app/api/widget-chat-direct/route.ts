@@ -50,6 +50,12 @@ import { checkIpRateLimit } from "@/lib/ratelimit";
 import { isPremiumAllowed, premiumDeniedResponse } from "@/lib/vip/entitlement";
 import { ActiveStepContextError } from "@/lib/workspace/active-step-context";
 import { resolveWorkspaceContext } from "@/lib/workspace/context-resolver";
+import { collectionRequestIdentity } from "@/lib/workspace/course-turn";
+import {
+  catalogueResearchScopeKey,
+  courseTurnProviderPayload,
+} from "@/lib/workspace/course-turn-server";
+import { bindDirectProjectTurnOutput } from "@/lib/workspace/direct-project-turn-output";
 import { bindProjectNavigationAnswer } from "@/lib/workspace/project-platform-actions";
 
 export const maxDuration = 390;
@@ -60,6 +66,8 @@ const LEGAL_SERVICE_DIRECT_TIMEOUT_MS = 370_000;
 type ResponseLanguage = "en" | "zh";
 
 type LegalServiceResponse = {
+  ai_action_suggestion?: unknown;
+  course_research_result?: unknown;
   customer_document_evidence_used?: boolean;
   customer_document_usage?: string;
   /** R2: bounded, request-authorized acknowledged document ids. */
@@ -360,6 +368,7 @@ export async function POST(request: Request) {
       answerPreference,
       currentIntakeFacts,
       activeStepSelection,
+      courseTurn,
     } = widgetDirectRequestBodySchema.parse(json);
 
     // Defence in depth for direct or stale clients. This must stay ahead of
@@ -446,6 +455,7 @@ export async function POST(request: Request) {
           question,
           userMessageId: latestUserMessageId(safeMessages),
           assistantMode,
+          courseRequestIdentity: collectionRequestIdentity(courseTurn),
         })
       : { status: "unscoped" };
     if (frontendChatId) {
@@ -545,6 +555,8 @@ export async function POST(request: Request) {
         interactionPlan: null,
         retrievalDebug: storedFields.metadata.retrievalDebug ?? null,
         platformNavigation: storedFields.metadata.platformNavigation,
+        courseResearchResult: storedFields.metadata.courseResearchResult,
+        aiActionSuggestion: storedFields.metadata.aiActionSuggestion,
         persistence: storedPersistence,
         replayed: true,
       });
@@ -569,8 +581,9 @@ export async function POST(request: Request) {
     });
     const customerDocumentEvidence: CustomerDocumentEvidence =
       workspaceContext.documents.evidence;
-    const customerDocumentManifest: CustomerDocumentManifest[] =
-      workspaceContext.documents.manifest;
+    const customerDocumentManifest: CustomerDocumentManifest[] = courseTurn
+      ? []
+      : workspaceContext.documents.manifest;
     const customerDocumentStatus = workspaceContext.documents.status;
 
     if (turnStart.status === "proceed") {
@@ -601,6 +614,13 @@ export async function POST(request: Request) {
 
     const currentProjectContext =
       await workspaceContext.refreshProjectContextBeforeProvider();
+    const publicCoursePayload = courseTurn
+      ? await courseTurnProviderPayload({
+          turn: courseTurn,
+          packet: currentProjectContext,
+          chatId: activeFrontendChatId ?? null,
+        })
+      : null;
     const legalServiceResult = await fetchLegalServiceDirect({
       url: `${legalServiceUrl}/api/v1/query`,
       apiKey,
@@ -609,31 +629,33 @@ export async function POST(request: Request) {
       payload: {
         question,
         response_language: responseLanguage,
-        matter_id: effectiveMatterId,
         session_id: id,
         frontend_chat_id: activeFrontendChatId,
         frontend_user_id: frontendUserId,
         preferred_jurisdiction: jurisdiction,
         preferred_source_types: [],
-        intake_facts: intakeFacts ?? {},
         top_k: 1,
         answer_preference: answerPreference,
         assistant_mode: assistantMode,
         political_gate_version: gateDecision.policyVersion,
         political_gate_decision_id: gateDecision.decisionId,
-        current_intake_facts: currentIntakeFacts ?? null,
-        frontend_messages: [
-          ...serializeFrontendMessages(safeMessages),
-          ...(policyTopicContext ? [policyTopicContext] : []),
-        ],
-        customer_document_evidence: customerDocumentEvidence,
-        /**
-         * Bounded availability counts + filenames of this conversation's files.
-         * Not evidence: it prevents an answer from implying it read a file whose
-         * extraction produced nothing usable.
-         */
-        customer_document_summary: customerDocumentStatus,
-        ...projectContextRequestPayload(currentProjectContext),
+        ...(publicCoursePayload ?? {
+          matter_id: effectiveMatterId,
+          intake_facts: intakeFacts ?? {},
+          current_intake_facts: currentIntakeFacts ?? null,
+          frontend_messages: [
+            ...serializeFrontendMessages(safeMessages),
+            ...(policyTopicContext ? [policyTopicContext] : []),
+          ],
+          customer_document_evidence: customerDocumentEvidence,
+          /**
+           * Bounded availability counts + filenames of this conversation's files.
+           * Not evidence: it prevents an answer from implying it read a file whose
+           * extraction produced nothing usable.
+           */
+          customer_document_summary: customerDocumentStatus,
+          ...projectContextRequestPayload(currentProjectContext),
+        }),
       },
     });
 
@@ -674,9 +696,26 @@ export async function POST(request: Request) {
     const platformNavigation = navigation.navigation;
     const compactSources = data.compact_sources ?? [];
     const normalizedCitations: Record<string, any>[] = [];
+    const projectOutput = bindDirectProjectTurnOutput({
+      data,
+      context: currentProjectContext?.assistantContext ?? null,
+      projectId: currentProjectContext?.projectId ?? null,
+      chatId: frontendChatId ?? null,
+      turnId: turnStart.status === "proceed" ? turnStart.turnId : null,
+      catalogueScopeKey: catalogueResearchScopeKey(courseTurn),
+    });
+    const { courseResearchDiagnostics, ...projectOutputMetadata } =
+      projectOutput;
+    const baseDebug = SHOW_WIDGET_DEBUG
+      ? normalizeRetrievalDebug(data.retrieval_debug)
+      : null;
+    const retrievalDebug = courseResearchDiagnostics
+      ? { ...baseDebug, courseResearch: courseResearchDiagnostics }
+      : baseDebug;
     const persistedAssistantMetadata = {
       type: "metadata",
       platformNavigation,
+      ...projectOutputMetadata,
       compactSources,
       citations: normalizedCitations,
       customerDocumentEvidenceUsed,
@@ -700,9 +739,7 @@ export async function POST(request: Request) {
       researchStatus: data.research_status ?? null,
       followUpQuestions: data.follow_up_questions ?? [],
       matterId: data.matter_id ?? effectiveMatterId,
-      retrievalDebug: SHOW_WIDGET_DEBUG
-        ? normalizeRetrievalDebug(data.retrieval_debug)
-        : null,
+      retrievalDebug,
     };
 
     let persistence: WidgetTurnPersistence | null = null;
@@ -747,7 +784,7 @@ export async function POST(request: Request) {
           chatId: frontendChatId,
           userId: frontendUserId,
           title: question.slice(0, 80) || "Immigration conversation",
-          legalMatterId: data.matter_id ?? null,
+          legalMatterId: courseTurn ? null : (data.matter_id ?? null),
         });
       } catch {
         if (persistence) {
@@ -770,6 +807,7 @@ export async function POST(request: Request) {
     return Response.json({
       text: finalText,
       platformNavigation,
+      ...(persistence?.assistantMessageId ? projectOutputMetadata : {}),
       assistantMessageId: persistedAssistantMessageId,
       persistence,
       responseLanguage: finalResponseLanguage,
@@ -793,9 +831,7 @@ export async function POST(request: Request) {
       caseHypothesis: null,
       factSlotStates: [],
       interactionPlan: null,
-      retrievalDebug: SHOW_WIDGET_DEBUG
-        ? normalizeRetrievalDebug(data.retrieval_debug)
-        : null,
+      retrievalDebug,
     });
   } catch (error) {
     const contextError = error instanceof ActiveStepContextError ? error : null;

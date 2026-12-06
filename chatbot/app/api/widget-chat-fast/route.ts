@@ -48,6 +48,12 @@ import { checkIpRateLimit } from "@/lib/ratelimit";
 import { FAST_LEGAL_SERVICE_TIMEOUT_MS } from "@/lib/server-http-timeouts";
 import { ActiveStepContextError } from "@/lib/workspace/active-step-context";
 import { resolveWorkspaceContext } from "@/lib/workspace/context-resolver";
+import { collectionRequestIdentity } from "@/lib/workspace/course-turn";
+import {
+  catalogueResearchScopeKey,
+  courseTurnProviderPayload,
+} from "@/lib/workspace/course-turn-server";
+import { bindDirectProjectTurnOutput } from "@/lib/workspace/direct-project-turn-output";
 import { bindProjectNavigationAnswer } from "@/lib/workspace/project-platform-actions";
 
 export const maxDuration = 60;
@@ -56,6 +62,8 @@ const SHOW_WIDGET_DEBUG = process.env.NEXT_PUBLIC_WIDGET_DEBUG === "true";
 
 type ResponseLanguage = "en" | "zh";
 type LegalServiceResponse = {
+  ai_action_suggestion?: unknown;
+  course_research_result?: unknown;
   customer_document_evidence_used?: boolean;
   customer_document_usage?: string;
   /** R2: bounded, request-authorized acknowledged document ids. */
@@ -297,6 +305,7 @@ export async function POST(request: Request) {
           question,
           userMessageId: latestUserMessageId(safeMessages),
           assistantMode,
+          courseRequestIdentity: collectionRequestIdentity(parsed.courseTurn),
         })
       : { status: "unscoped" };
 
@@ -407,11 +416,14 @@ export async function POST(request: Request) {
           interactionPlan: null,
           retrievalDebug: storedFields.metadata.retrievalDebug ?? null,
           platformNavigation: storedFields.metadata.platformNavigation,
+          courseResearchResult: storedFields.metadata.courseResearchResult,
+          aiActionSuggestion: storedFields.metadata.aiActionSuggestion,
           persistence: storedPersistence,
           replayed: true,
         })
       );
     }
+    const courseTurn = parsed.courseTurn;
     let customerDocumentEvidence: CustomerDocumentEvidence = { documents: [] };
     let customerDocumentManifest: CustomerDocumentManifest[] = [];
     if (turnStart.status === "proceed") {
@@ -441,7 +453,9 @@ export async function POST(request: Request) {
       activeStepSelection: parsed.activeStepSelection ?? null,
     });
     customerDocumentEvidence = workspaceContext.documents.evidence;
-    customerDocumentManifest = workspaceContext.documents.manifest;
+    customerDocumentManifest = courseTurn
+      ? []
+      : workspaceContext.documents.manifest;
     /**
      * R1: the topic hint comes from the persisted binding snapshot, not from a
      * live lookup of the bound slug. An archived, withdrawn or superseded
@@ -456,6 +470,13 @@ export async function POST(request: Request) {
     const customerDocumentStatus = workspaceContext.documents.status;
     const currentProjectContext =
       await workspaceContext.refreshProjectContextBeforeProvider();
+    const publicCoursePayload = courseTurn
+      ? await courseTurnProviderPayload({
+          turn: courseTurn,
+          packet: currentProjectContext,
+          chatId: chatId ?? null,
+        })
+      : null;
     const result = await requestLegalService({
       url: `${process.env.LEGAL_SERVICE_URL ?? "http://127.0.0.1:8000"}/api/v1/query`,
       apiKey: process.env.LEGAL_SERVICE_API_KEY,
@@ -465,32 +486,34 @@ export async function POST(request: Request) {
         client_turn_id: requestId,
         question,
         response_language: responseLanguage,
-        matter_id: matterId,
         session_id: parsed.id,
         frontend_chat_id: chatId,
         frontend_user_id: session.user.id,
         preferred_jurisdiction: process.env.LEGAL_SERVICE_JURISDICTION ?? "Cth",
         preferred_source_types: [],
-        intake_facts: parsed.intakeFacts,
         top_k: 1,
         answer_preference: parsed.answerPreference,
         assistant_mode: assistantMode,
         political_gate_version: gateDecision.policyVersion,
         political_gate_decision_id: gateDecision.decisionId,
-        current_intake_facts: parsed.currentIntakeFacts ?? null,
-        frontend_messages: [
-          ...serializeMessages(safeMessages),
-          ...(policyTopicContext ? [policyTopicContext] : []),
-        ],
-        customer_document_evidence: customerDocumentEvidence,
-        /**
-         * Bounded availability counts + filenames of this conversation's files.
-         * This is *not* evidence: it lets the backend tell the difference
-         * between "no files" and "files exist but nothing readable was
-         * extracted", so an answer never implies it read a file it never got.
-         */
-        customer_document_summary: customerDocumentStatus,
-        ...projectContextRequestPayload(currentProjectContext),
+        ...(publicCoursePayload ?? {
+          matter_id: matterId,
+          intake_facts: parsed.intakeFacts,
+          current_intake_facts: parsed.currentIntakeFacts ?? null,
+          frontend_messages: [
+            ...serializeMessages(safeMessages),
+            ...(policyTopicContext ? [policyTopicContext] : []),
+          ],
+          customer_document_evidence: customerDocumentEvidence,
+          /**
+           * Bounded availability counts + filenames of this conversation's files.
+           * This is *not* evidence: it lets the backend tell the difference
+           * between "no files" and "files exist but nothing readable was
+           * extracted", so an answer never implies it read a file it never got.
+           */
+          customer_document_summary: customerDocumentStatus,
+          ...projectContextRequestPayload(currentProjectContext),
+        }),
       },
     });
 
@@ -561,9 +584,24 @@ export async function POST(request: Request) {
         (item): item is string => typeof item === "string"
       )
     );
+    const projectOutput = bindDirectProjectTurnOutput({
+      data,
+      context: currentProjectContext?.assistantContext ?? null,
+      projectId: currentProjectContext?.projectId ?? null,
+      chatId: parsed.frontendChatId ?? null,
+      turnId: turnStart.status === "proceed" ? turnStart.turnId : null,
+      catalogueScopeKey: catalogueResearchScopeKey(courseTurn),
+    });
+    const { courseResearchDiagnostics, ...projectOutputMetadata } =
+      projectOutput;
+    const baseDebug = normalizeDebug(data.retrieval_debug);
+    const retrievalDebug = courseResearchDiagnostics
+      ? { ...baseDebug, courseResearch: courseResearchDiagnostics }
+      : baseDebug;
     const metadata = {
       type: "metadata",
       platformNavigation,
+      ...projectOutputMetadata,
       compactSources,
       citations,
       customerDocumentEvidenceUsed,
@@ -587,7 +625,7 @@ export async function POST(request: Request) {
       researchStatus: data.research_status ?? null,
       followUpQuestions: data.follow_up_questions ?? [],
       matterId: data.matter_id ?? matterId,
-      retrievalDebug: normalizeDebug(data.retrieval_debug),
+      retrievalDebug,
     };
 
     let persistence: WidgetTurnPersistence | null = null;
@@ -632,7 +670,7 @@ export async function POST(request: Request) {
           chatId: parsed.frontendChatId,
           userId: session.user.id,
           title: question.slice(0, 80) || "Immigration conversation",
-          legalMatterId: data.matter_id ?? null,
+          legalMatterId: courseTurn ? null : (data.matter_id ?? null),
         });
       } catch {
         if (persistence) {
@@ -648,6 +686,7 @@ export async function POST(request: Request) {
       requestId,
       text: finalText,
       platformNavigation,
+      ...(persistence?.assistantMessageId ? projectOutputMetadata : {}),
       assistantMessageId,
       persistence,
       responseLanguage: finalLanguage,
@@ -671,7 +710,7 @@ export async function POST(request: Request) {
       caseHypothesis: null,
       factSlotStates: [],
       interactionPlan: null,
-      retrievalDebug: normalizeDebug(data.retrieval_debug),
+      retrievalDebug,
     });
     return finish(response);
   } catch (error) {

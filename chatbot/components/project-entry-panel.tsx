@@ -9,7 +9,6 @@ import {
   Pencil,
 } from "lucide-react";
 import {
-  type KeyboardEvent,
   type ReactNode,
   useEffect,
   useRef,
@@ -39,7 +38,6 @@ import { getProjectWorkflowCopy } from "@/lib/workspace/project-workflow-copy";
 import type { WorkspaceCopy } from "@/lib/workspace-copy";
 
 type ProjectEntryCopy = WorkspaceCopy["projectEntry"];
-type ProjectNavigationTab = "workflows" | "chats";
 
 export function BackToConversationsButton({
   label,
@@ -91,7 +89,7 @@ export function ProjectEntryPanel({
   onSelectedProjectChange: (
     projectId: string | null,
     project?: ProjectEntryProject | null
-  ) => void;
+  ) => boolean | undefined;
   /**
    * Phase 14-A: the Workspace's current Project. The mobile navigation Sheet
    * mounts this panel afresh each time it opens, so the panel adopts this
@@ -133,18 +131,10 @@ export function ProjectEntryPanel({
   );
   const [projectsExpanded, setProjectsExpanded] = useState(true);
   const [projectSelectorExpanded, setProjectSelectorExpanded] = useState(false);
-  const [projectNavigationTab, setProjectNavigationTab] =
-    useState<ProjectNavigationTab>("workflows");
   const [openingChatId, setOpeningChatId] = useState<string | null>(null);
   /** Phase 14 naming: the create-dialog draft and the rename-dialog draft. */
   const [createName, setCreateName] = useState("");
   const [renameName, setRenameName] = useState("");
-  const projectTabRefs = useRef<
-    Record<ProjectNavigationTab, HTMLButtonElement | null>
-  >({
-    chats: null,
-    workflows: null,
-  });
   const appliedClearSignal = useRef(clearSelectionSignal);
   const openingChatRef = useRef(false);
   const navigationBusyRef = useRef(navigationBusy);
@@ -192,17 +182,19 @@ export function ProjectEntryPanel({
   }
 
   function selectProject(projectId: string | null) {
-    // An explicit choice is always a real decision, even while the seed above is
-    // still unresolved.
-    selectionDecidedRef.current = true;
-    setSelectionReady(true);
-    setProjectSelectorExpanded(false);
-    if (projectId !== state.selectedProjectId) {
-      setProjectNavigationTab("workflows");
-    }
-    runWhenIdle(() =>
-      controller.selectProject(projectId).catch(() => undefined)
-    );
+    runWhenIdle(() => {
+      // A deep-linked Project can predate the rail's local selection. Publish
+      // the explicit choice even when the controller already holds null.
+      const project =
+        state.projects.find((entry) => entry.id === projectId) ?? null;
+      if (onSelectedProjectChange(projectId, project) === false) {
+        return;
+      }
+      selectionDecidedRef.current = true;
+      setSelectionReady(true);
+      setProjectSelectorExpanded(false);
+      return controller.selectProject(projectId).catch(() => undefined);
+    });
   }
 
   function openCreateProjectDialog() {
@@ -287,38 +279,8 @@ export function ProjectEntryPanel({
       return;
     }
     observedProjectId.current = activeProjectId;
-    setProjectNavigationTab("workflows");
     setProjectSelectorExpanded(false);
   }, [activeProjectId]);
-
-  function handleProjectTabsKeyDown(
-    event: KeyboardEvent<HTMLButtonElement>,
-    currentTab: ProjectNavigationTab
-  ) {
-    const tabs: ProjectNavigationTab[] = ["workflows", "chats"];
-    const index = tabs.indexOf(currentTab);
-    const nextIndex = (() => {
-      switch (event.key) {
-        case "ArrowRight":
-          return (index + 1) % tabs.length;
-        case "ArrowLeft":
-          return (index + tabs.length - 1) % tabs.length;
-        case "Home":
-          return 0;
-        case "End":
-          return tabs.length - 1;
-        default:
-          return -1;
-      }
-    })();
-    if (nextIndex < 0) {
-      return;
-    }
-    event.preventDefault();
-    const nextTab = tabs[nextIndex];
-    setProjectNavigationTab(nextTab);
-    projectTabRefs.current[nextTab]?.focus();
-  }
 
   useEffect(() => {
     if (!selectionReady) {
@@ -556,46 +518,9 @@ export function ProjectEntryPanel({
             </p>
           ) : null}
 
-          <div
-            aria-label={workflowCopy.navigation.workflows}
-            className="grid grid-cols-2 rounded-xl border border-slate-200 bg-slate-100 p-1"
-            data-testid="project-navigation-tabs"
-            role="tablist"
-          >
-            {(
-              [
-                ["workflows", workflowCopy.navigation.workflows],
-                ["chats", workflowCopy.navigation.projectChats],
-              ] as const
-            ).map(([tab, label]) => (
-              <button
-                aria-controls={`project-navigation-panel-${tab}`}
-                aria-selected={projectNavigationTab === tab}
-                className={`min-h-10 rounded-lg px-2 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 focus-visible:ring-offset-1 ${projectNavigationTab === tab ? "bg-white text-blue-950 shadow-sm ring-1 ring-blue-200" : "text-slate-600 hover:bg-white/70 hover:text-slate-900"}`}
-                data-testid={`project-navigation-tab-${tab}`}
-                id={`project-navigation-tab-button-${tab}`}
-                key={tab}
-                onClick={() => setProjectNavigationTab(tab)}
-                onKeyDown={(event) => handleProjectTabsKeyDown(event, tab)}
-                ref={(element) => {
-                  projectTabRefs.current[tab] = element;
-                }}
-                role="tab"
-                tabIndex={projectNavigationTab === tab ? 0 : -1}
-                type="button"
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-
           <section
-            aria-labelledby="project-navigation-tab-button-workflows"
             className="space-y-3"
             data-testid="project-navigation-panel-workflows"
-            hidden={projectNavigationTab !== "workflows"}
-            id="project-navigation-panel-workflows"
-            role="tabpanel"
           >
             {workflowNavigation}
             <details
@@ -615,28 +540,20 @@ export function ProjectEntryPanel({
             </details>
           </section>
 
-          <section
-            aria-labelledby="project-navigation-tab-button-chats"
+          <details
             className="space-y-2"
             data-testid="project-navigation-panel-chats"
-            hidden={projectNavigationTab !== "chats"}
-            id="project-navigation-panel-chats"
-            role="tabpanel"
+            key={activeProjectId}
           >
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
-                <h3 className="text-xs font-semibold text-slate-950">
-                  {copy.chatsTitle}
-                </h3>
-                <p className="mt-0.5 text-[10px] leading-4 text-slate-600">
-                  {copy.projectChatHistoryScope}
-                </p>
-              </div>
+            <summary className="flex min-h-10 cursor-pointer items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-900">
+              {locale.startsWith("zh")
+                ? "项目对话历史"
+                : "Project conversation history"}
               <MessageSquareText
                 aria-hidden="true"
                 className="size-4 shrink-0 text-blue-800"
               />
-            </div>
+            </summary>
             {state.loadingChats ? (
               <p className="rounded-lg bg-white p-2 text-xs text-slate-500">
                 {copy.loadingChats}
@@ -715,7 +632,7 @@ export function ProjectEntryPanel({
             >
               {state.creatingChat ? copy.creatingChat : copy.newProjectChat}
             </button>
-          </section>
+          </details>
         </>
       ) : (
         <>

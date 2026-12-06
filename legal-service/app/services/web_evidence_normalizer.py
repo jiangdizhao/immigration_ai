@@ -358,6 +358,7 @@ class WebEvidenceNormalizer:
                 ),
             )
 
+            source_search_call_id = source.get("search_call_id") or search_call_id
             evidence = NativeWebEvidenceRef(
                 evidence_origin="openai_web_native",
                 evidence_ref="web:pending",  # Will be replaced by registry
@@ -369,7 +370,7 @@ class WebEvidenceNormalizer:
                 court_or_tribunal_level=None,
                 retrieved_at=datetime.now(timezone.utc),
                 provenance_complete=True,
-                search_call_id=search_call_id,
+                search_call_id=source_search_call_id,
                 url=url,
                 title=title,
                 native_web_citation=native_citation,
@@ -381,7 +382,6 @@ class WebEvidenceNormalizer:
                 content_hash=None,  # Native web evidence has no hash
             )
 
-            source_search_call_id = source.get("search_call_id") or search_call_id
             registered_ref = registry.register_native_web_evidence(
                 evidence=evidence,
                 tool_call_id=source_search_call_id or tool_call_id,
