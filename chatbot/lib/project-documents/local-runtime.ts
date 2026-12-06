@@ -34,6 +34,7 @@ import {
   privateDocumentDirectory,
   scanLocalDocument,
 } from "./local-security";
+import type { ExactProjectDocumentObjectStore } from "./ports";
 import { createPostgresProjectDocumentApplication } from "./postgres-application";
 import { PostgresProjectDocumentEvidencePersistence } from "./postgres-evidence-persistence";
 import {
@@ -107,9 +108,23 @@ export function localProjectDocumentConfig(env: NodeJS.ProcessEnv) {
   return { root, executable, definitions, proofKey };
 }
 
-function createLocalRuntime(
+export type RuntimeBackend = {
+  allowUser?: (userId: string) => boolean;
+  store: ExactProjectDocumentObjectStore;
+  readiness: () => Promise<Readiness>;
+  scan: (bytes: Uint8Array) => Promise<"clean" | "rejected" | "failed">;
+  providerCode: string;
+  noticeVersion: string;
+  scanToken: (identity: Parameters<typeof localScanToken>[1]) => string;
+  matchesScanToken: (
+    identity: Parameters<typeof localScanToken>[1],
+    token: string | null
+  ) => boolean;
+};
+
+function createLocalBackend(
   config: NonNullable<ReturnType<typeof localProjectDocumentConfig>>
-) {
+): RuntimeBackend {
   const database = getLazyDatabase();
   const repoRoot =
     basename(process.cwd()) === "chatbot"
@@ -194,7 +209,7 @@ function createLocalRuntime(
     }
   }
 
-  const readiness = () => {
+  const localReadiness = () => {
     const cached = readinessRuntime.immigrationLocalDocumentsReadiness;
     if (
       cached &&
@@ -224,6 +239,23 @@ function createLocalRuntime(
     };
     return check;
   };
+
+  return {
+    store,
+    readiness: localReadiness,
+    scan: async (bytes) =>
+      scanLocalDocument({ ...config, bytes, directory: await directory() }),
+    providerCode: LOCAL_SCAN_PROVIDER,
+    noticeVersion: LOCAL_DOCUMENT_NOTICE,
+    scanToken: (identity) => localScanToken(config.proofKey, identity),
+    matchesScanToken: (identity, token) =>
+      matchesLocalScanToken(config.proofKey, identity, token),
+  };
+}
+
+export function createProjectDocumentRuntime(backend: RuntimeBackend) {
+  const database = getLazyDatabase();
+  const { readiness, store, allowUser = () => true } = backend;
 
   // Capabilities created by this closure travel only to the repository. HTTP
   // requests cannot supply a storage result, scan verdict or grant proof.
@@ -298,7 +330,7 @@ function createLocalRuntime(
             projectDocumentProcessingRun.servicePrincipalCode,
             "project_document_scan_worker"
           ),
-          eq(projectDocumentProcessingRun.providerCode, LOCAL_SCAN_PROVIDER),
+          eq(projectDocumentProcessingRun.providerCode, backend.providerCode),
           eq(projectDocumentProcessingRun.objectSha256, source.sha256),
           eq(projectDocumentProcessingRun.status, "completed"),
           eq(projectDocumentProcessingRun.verdict, "clean")
@@ -306,8 +338,7 @@ function createLocalRuntime(
       )
       .limit(1);
     if (
-      !matchesLocalScanToken(
-        config.proofKey,
+      !backend.matchesScanToken(
         {
           ...source,
           storageObjectVersionId: source.objectVersionId,
@@ -330,7 +361,8 @@ function createLocalRuntime(
   };
   const persistence = new PostgresProjectDocumentEvidencePersistence(
     database,
-    verifyScan
+    verifyScan,
+    allowUser
   );
   const evidence = createProjectDocumentEvidenceService({
     persistence,
@@ -393,11 +425,7 @@ function createLocalRuntime(
         expectedByteSize: source.byteSize,
         expectedSha256: source.sha256,
       });
-      const result = await scanLocalDocument({
-        ...config,
-        bytes,
-        directory: await directory(),
-      });
+      const result = await backend.scan(bytes);
       if (!(await persistence.canExtract(input))) {
         throw new ProjectDocumentApplicationError("grant_required");
       }
@@ -414,8 +442,8 @@ function createLocalRuntime(
       const finalized = await repository.finalizeScan(
         issue(scanProofs, {
           ...identity,
-          providerCode: LOCAL_SCAN_PROVIDER,
-          providerEventId: localScanToken(config.proofKey, identity),
+          providerCode: backend.providerCode,
+          providerEventId: backend.scanToken(identity),
           occurredAt: new Date().toISOString(),
         })
       );
@@ -495,7 +523,7 @@ function createLocalRuntime(
           assetId: receipt.assetId,
           versionId: receipt.versionId,
           acceptedAt: asset.createdAt.toISOString(),
-          noticeVersion: LOCAL_DOCUMENT_NOTICE,
+          noticeVersion: backend.noticeVersion,
         };
         const granted = await repository.createCreatorGrant({
           ...consent,
@@ -517,7 +545,10 @@ function createLocalRuntime(
     ...application,
     readExtractedContent: persistence.readExtractedContent.bind(persistence),
     async reviewedInformation(input) {
-      if (!(await privatePreparationAvailable())) {
+      if (
+        !allowUser(input.actorUserId) ||
+        !(await privatePreparationAvailable())
+      ) {
         return [];
       }
       const targets = await database.execute<{
@@ -576,7 +607,10 @@ function createLocalRuntime(
       return fields;
     },
     async interpretation(input) {
-      if (!(await privatePreparationAvailable())) {
+      if (
+        !allowUser(input.actorUserId) ||
+        !(await privatePreparationAvailable())
+      ) {
         return { status: "unavailable" };
       }
       if (input.review) {
@@ -655,7 +689,12 @@ function createLocalRuntime(
   return {
     application: readableApplication,
     persistence,
-    listGrantedMetadata: repository.listGrantedMetadata.bind(repository),
+    listGrantedMetadata: (
+      input: Parameters<typeof repository.listGrantedMetadata>[0]
+    ) =>
+      allowUser(input.actorUserId)
+        ? repository.listGrantedMetadata(input)
+        : Promise.resolve([]),
     privatePreparationAvailable,
     readiness,
     verifyScan,
@@ -663,42 +702,6 @@ function createLocalRuntime(
 }
 
 const config = localProjectDocumentConfig(process.env);
-export const localProjectDocuments = config ? createLocalRuntime(config) : null;
-
-export function projectDocumentReadiness(): Promise<Readiness> {
-  if (process.env.PHASE13_PROJECT_DOCUMENTS_ENABLED !== "true") {
-    return Promise.resolve("disabled");
-  }
-  return (
-    localProjectDocuments?.readiness() ??
-    Promise.resolve("configuration_unavailable")
-  );
-}
-
-export const verifyLocalProjectDocumentScan: AuthenticatedScanVerifier = (
-  input
-) => localProjectDocuments?.verifyScan(input) ?? Promise.resolve(null);
-
-export async function authorizeLocalSupportingDocument(input: {
-  actorUserId: string;
-  projectId: string;
-  assetId: string;
-  versionId: string;
-}) {
-  const local = localProjectDocuments;
-  if (!local || !(await local.persistence.canExtract(input))) {
-    return false;
-  }
-  const source = await local.persistence.findSource(input);
-  return Boolean(source && (await local.verifyScan({ source })));
-}
-
-export async function authorizeLocalDocumentFact(input: {
-  actorUserId: string;
-  projectId: string;
-  evidenceRef: string;
-}) {
-  return (
-    (await localProjectDocuments?.persistence.verifyReference(input)) ?? false
-  );
-}
+export const localProjectDocuments = config
+  ? createProjectDocumentRuntime(createLocalBackend(config))
+  : null;

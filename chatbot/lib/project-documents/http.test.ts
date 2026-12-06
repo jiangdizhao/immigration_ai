@@ -191,6 +191,9 @@ function makeHandlers(
     registered?: boolean;
     feature?: boolean;
     localNoticeVersion?: string;
+    allowUser?: ProjectDocumentHttpDependencies["allowUser"];
+    uploadNotice?: ProjectDocumentHttpDependencies["uploadNotice"];
+    publicOrigin?: string;
     trust?: boolean;
     schema?: boolean;
     application?: ProjectDocumentCustomerApplication | null;
@@ -215,6 +218,9 @@ function makeHandlers(
     },
     featureEnabled: () => options.feature ?? true,
     localNoticeVersion: options.localNoticeVersion,
+    allowUser: options.allowUser,
+    uploadNotice: options.uploadNotice,
+    publicOrigin: options.publicOrigin,
     trustedLiveReadiness: async () => options.trust ?? true,
     application: options.application ?? makeApplication().app,
     onEvidenceRunCompleted: options.onEvidenceRunCompleted,
@@ -1048,4 +1054,61 @@ test("local notice and runtime readiness govern upload and exact-version scan di
       versionId: VERSION_ID,
     },
   ]);
+});
+
+test("restricted document runtime gates reads and requires the deployed origin and notice for mutations", async () => {
+  const notice = {
+    version: "aws-test-v1",
+    en: "Synthetic files only",
+    zh: "仅限模拟文件",
+  };
+  const target = { versionId: VERSION_ID, runId: SOURCE_ID };
+  const { app } = makeApplication({
+    async interpretation() {
+      return { status: "not_started" };
+    },
+  });
+  const url = `http://internal:3000/api/projects/${PROJECT_ID}/documents`;
+  const blocked = makeHandlers({
+    application: app,
+    uploadNotice: notice,
+    allowUser: () => false,
+  }).handlers;
+  assert.equal((await blocked.list(new Request(url), PROJECT_ID)).status, 403);
+
+  const { handlers } = makeHandlers({
+    application: app,
+    publicOrigin: "https://public.example.test",
+    uploadNotice: notice,
+    allowUser: (id) => id === ACTOR_ID,
+  });
+  const list = await handlers.list(new Request(url), PROJECT_ID);
+  assert.equal(list.status, 200);
+  assert.deepEqual((await list.json()).uploadNotice, notice);
+
+  const interpret = (origin: string, consent: string) =>
+    handlers.interpretDocument(
+      new Request(`${url}/${ASSET_ID}/interpretation`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", origin },
+        body: JSON.stringify({ ...target, consent }),
+      }),
+      PROJECT_ID,
+      ASSET_ID
+    );
+  const consent = `${DOCUMENT_INTERPRETATION_NOTICE}:${notice.version}`;
+  assert.equal((await interpret("http://internal:3000", consent)).status, 403);
+  assert.equal(
+    (
+      await interpret(
+        "https://public.example.test",
+        DOCUMENT_INTERPRETATION_NOTICE
+      )
+    ).status,
+    400
+  );
+  assert.equal(
+    (await interpret("https://public.example.test", consent)).status,
+    200
+  );
 });

@@ -1,4 +1,7 @@
-import { projectDocumentReadiness } from "@/lib/project-documents/local-runtime";
+import {
+  isProjectDocumentActorAllowed,
+  projectDocumentReadiness,
+} from "@/lib/project-documents/configured-runtime";
 import "server-only";
 
 import { auth } from "@/app/(auth)/auth";
@@ -1163,6 +1166,7 @@ export async function loadProjectStateForActor(input: {
   const documentCustomer =
     documents !== "disabled" &&
     input.actorType === "regular" &&
+    isProjectDocumentActorAllowed(input.actorUserId) &&
     (await projectFoundationRepository
       .isRegisteredCustomer(input.actorUserId)
       .catch(() => false));

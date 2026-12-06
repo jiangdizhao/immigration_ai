@@ -2,7 +2,10 @@ import { openai } from "@ai-sdk/openai";
 import { generateText, Output } from "ai";
 import { z } from "zod";
 import { auth } from "@/app/(auth)/auth";
-import { localProjectDocuments } from "@/lib/project-documents/local-runtime";
+import {
+  isProjectDocumentActorAllowed,
+  projectDocuments,
+} from "@/lib/project-documents/configured-runtime";
 import { checkIpRateLimit } from "@/lib/ratelimit";
 import {
   reviewedGsOutput,
@@ -27,7 +30,8 @@ export async function POST(
   if (
     !session?.user?.id ||
     session.user.type !== "regular" ||
-    session.user.role !== "user"
+    session.user.role !== "user" ||
+    !isProjectDocumentActorAllowed(session.user.id)
   ) {
     return reply(401, { status: "unavailable" });
   }
@@ -37,7 +41,7 @@ export async function POST(
   ) {
     return reply(403, { status: "unavailable" });
   }
-  const documents = localProjectDocuments?.application;
+  const documents = projectDocuments?.application;
   if (!documents?.reviewedInformation || !process.env.OPENAI_API_KEY?.trim()) {
     return reply(503, { status: "unavailable" });
   }

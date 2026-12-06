@@ -56,6 +56,23 @@ export async function parseProjectEvidenceDocument(input: {
   if (!rule) {
     return null;
   }
+  if (
+    process.env.NODE_ENV === "production" &&
+    (rule.format === "pdf" || rule.format === "docx")
+  ) {
+    // Reuse the packaged native worker so the Next server bundle does not try
+    // to load PDF.js and its worker as in-process dependencies.
+    const { runParserWorker } = await import(
+      "@/lib/matter-documents/processing/parser-worker"
+    );
+    return (
+      await runParserWorker({
+        format: rule.format,
+        bytes: input.bytes,
+        renderScannedPages: false,
+      })
+    ).result;
+  }
   switch (rule.format) {
     case "text":
       return extractTextDocument(input.bytes);

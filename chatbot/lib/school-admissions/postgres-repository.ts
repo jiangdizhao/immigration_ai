@@ -1,8 +1,8 @@
 // biome-ignore-all lint/suspicious/useAwait: this adapter implements an asynchronous persistence port.
 import {
-  authorizeLocalSupportingDocument,
-  localProjectDocuments,
-} from "@/lib/project-documents/local-runtime";
+  authorizeSupportingProjectDocument,
+  projectDocuments,
+} from "@/lib/project-documents/configured-runtime";
 import "server-only";
 
 import { randomUUID } from "node:crypto";
@@ -1483,7 +1483,7 @@ export function createPostgresSchoolAdmissionsDocumentResolver(): SchoolAdmissio
         .limit(40);
       const documents: SchoolAdmissionsDocumentOption[] = [];
       const grantedMetadata =
-        await localProjectDocuments?.listGrantedMetadata(input);
+        await projectDocuments?.listGrantedMetadata(input);
       for (const asset of assets) {
         const [version] = await db
           .select({
@@ -1506,7 +1506,7 @@ export function createPostgresSchoolAdmissionsDocumentResolver(): SchoolAdmissio
           !version ||
           version.securityStatus !== "clean" ||
           version.storageStatus !== "stored" ||
-          !(await authorizeLocalSupportingDocument({
+          !(await authorizeSupportingProjectDocument({
             actorUserId: input.actorUserId,
             projectId: input.projectId,
             assetId: asset.id,

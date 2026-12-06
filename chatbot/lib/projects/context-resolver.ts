@@ -3,8 +3,11 @@ import "server-only";
 import { projectFoundationRepository } from "@/lib/db/project-foundation";
 import { projectFoundationSchemaStatus } from "@/lib/db/project-foundation-schema-availability";
 import { getLazyDatabase } from "@/lib/db/runtime-client";
+import {
+  isProjectDocumentActorAllowed,
+  verifyProjectDocumentScan,
+} from "@/lib/project-documents/configured-runtime";
 import { createDatabaseProjectFactEvidenceVerifier } from "@/lib/project-documents/fact-capabilities";
-import { verifyLocalProjectDocumentScan } from "@/lib/project-documents/local-runtime";
 import {
   createProjectFactManagementService,
   PROJECT_STATE_FACT_SOURCE_MAX,
@@ -76,7 +79,8 @@ const productionDependencies = (): Dependencies => {
   const database = getLazyDatabase();
   const verifyEvidence = createDatabaseProjectFactEvidenceVerifier({
     database,
-    verifyAuthenticatedScan: verifyLocalProjectDocumentScan,
+    verifyAuthenticatedScan: verifyProjectDocumentScan,
+    allowUser: isProjectDocumentActorAllowed,
   });
   const factService = createProjectFactManagementService({
     repository: new PostgresProjectFactRepository(database, verifyEvidence),

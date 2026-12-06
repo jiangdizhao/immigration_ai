@@ -121,13 +121,16 @@ export class PostgresProjectDocumentEvidencePersistence
   implements ProjectDocumentEvidencePersistence
 {
   private readonly database: Database;
+  private readonly allowUser: (actorUserId: string) => boolean;
   private readonly verifyAuthenticatedScan: AuthenticatedScanVerifier;
 
   constructor(
     database: Database,
-    verifyAuthenticatedScan: AuthenticatedScanVerifier
+    verifyAuthenticatedScan: AuthenticatedScanVerifier,
+    allowUser: (actorUserId: string) => boolean = () => true
   ) {
     this.database = database;
+    this.allowUser = allowUser;
     this.verifyAuthenticatedScan = verifyAuthenticatedScan;
   }
 
@@ -226,6 +229,9 @@ export class PostgresProjectDocumentEvidencePersistence
       versionId: string;
     }
   ) {
+    if (!this.allowUser(input.actorUserId)) {
+      return null;
+    }
     const [project] = await tx
       .select({
         id: studyJourneyProject.id,

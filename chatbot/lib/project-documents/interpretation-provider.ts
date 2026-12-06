@@ -31,7 +31,7 @@ export async function interpretSelectedDocument(
       ? cause.statusCode
       : undefined;
     console.warn(
-      "Local document interpretation provider failure",
+      "Project document interpretation provider failure",
       Number.isInteger(status) ? status : "output_or_transport"
     );
     throw cause;

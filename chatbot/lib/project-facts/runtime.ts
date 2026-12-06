@@ -4,8 +4,11 @@ import { auth } from "@/app/(auth)/auth";
 import { projectFoundationRepository } from "@/lib/db/project-foundation";
 import { projectFoundationSchemaAvailable } from "@/lib/db/project-foundation-schema-availability";
 import { getLazyDatabase } from "@/lib/db/runtime-client";
+import {
+  isProjectDocumentActorAllowed,
+  verifyProjectDocumentScan,
+} from "@/lib/project-documents/configured-runtime";
 import { createDatabaseProjectFactEvidenceVerifier } from "@/lib/project-documents/fact-capabilities";
-import { verifyLocalProjectDocumentScan } from "@/lib/project-documents/local-runtime";
 import { createProjectFactManagementService } from "./facts";
 import { createProjectFactHandlers, type ProjectFactProjection } from "./http";
 import { PostgresProjectFactRepository } from "./postgres-repository";
@@ -29,7 +32,8 @@ const database = getLazyDatabase();
 export const verifyProjectFactEvidence =
   createDatabaseProjectFactEvidenceVerifier({
     database,
-    verifyAuthenticatedScan: verifyLocalProjectDocumentScan,
+    verifyAuthenticatedScan: verifyProjectDocumentScan,
+    allowUser: isProjectDocumentActorAllowed,
   });
 
 const factService = createProjectFactManagementService({

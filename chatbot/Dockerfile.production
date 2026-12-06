@@ -17,6 +17,11 @@ RUN pnpm build
 FROM node:22-bookworm-slim AS runtime
 WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0 PORT=3000
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates clamav clamav-freshclam \
+    && sed -i '/^NotifyClamd /d' /etc/clamav/freshclam.conf \
+    && rm -rf /var/lib/apt/lists/*
+COPY chatbot/scripts/project-document-container-entrypoint.sh ./ops/project-document-container-entrypoint.sh
 COPY --from=build /app/.next/standalone ./
 COPY --from=build /app/.next/static ./.next/static
 COPY --from=build /app/public ./public
@@ -29,4 +34,5 @@ COPY --from=build /app/lib/production/native-runtime-verifier.mjs ./lib/producti
 COPY --from=build /app/lib/matter-documents/fixtures/legacy-sample.doc ./lib/matter-documents/fixtures/legacy-sample.doc
 COPY --from=build /app/.worker-build/guardduty-malware-reconciler.cjs ./ops/guardduty-malware-reconciler.cjs
 EXPOSE 3000
+ENTRYPOINT ["/bin/sh", "/app/ops/project-document-container-entrypoint.sh"]
 CMD ["node", "server.js"]

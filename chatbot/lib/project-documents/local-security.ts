@@ -184,6 +184,7 @@ export async function scanLocalDocument(input: {
   directory: string;
   bytes: Uint8Array;
   timeoutMs?: number;
+  maxDefinitionAgeDays?: number;
 }): Promise<LocalScannerResult> {
   const path = join(input.directory, `.scan-${randomUUID()}`);
   const file = await open(
@@ -207,6 +208,9 @@ export async function scanLocalDocument(input: {
           "--stdout",
           "--no-summary",
           "--alert-exceeds-max=yes",
+          ...(input.maxDefinitionAgeDays === undefined
+            ? []
+            : [`--fail-if-cvd-older-than=${input.maxDefinitionAgeDays}`]),
           `--database=${input.definitions}`,
           `--tempdir=${input.directory}`,
           "--",

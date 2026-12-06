@@ -7,6 +7,7 @@ import {
   normalizeOriginalFilename,
   validateMatterDocument,
 } from "@/lib/matter-documents/validation";
+import { actionProposalSameOrigin } from "@/lib/workspace/action-proposal-origin";
 import {
   DOCUMENT_INTERPRETATION_NOTICE,
   type DocumentInterpretation,
@@ -249,10 +250,13 @@ export type ProjectDocumentHttpDependencies = {
   isRegisteredCustomer: (userId: string) => Promise<boolean>;
   schemaAvailable: () => Promise<boolean>;
   featureEnabled: () => boolean;
-  /** Independent readiness gate. Production currently has no trusted provider. */
+  /** Independent readiness gate for the selected runtime. */
   trustedLiveReadiness: () => Promise<boolean>;
   application: ProjectDocumentCustomerApplication | null;
   localNoticeVersion?: string;
+  allowUser?: (userId: string) => boolean;
+  uploadNotice?: { version: string; en: string; zh: string };
+  publicOrigin?: string;
   onInterpretationReviewed?: (input: {
     actorUserId: string;
     projectId: string;
@@ -614,7 +618,7 @@ export function createProjectDocumentHandlers(
     | { response: Response }
     | { actorUserId: string; application: ProjectDocumentCustomerApplication };
   async function access(
-    _request: Request,
+    request: Request,
     projectId: string,
     action: ProjectDocumentHttpAction
   ): Promise<AccessResult> {
@@ -631,6 +635,17 @@ export function createProjectDocumentHandlers(
     }
     if (!session?.userId || session.type !== "regular") {
       return { response: error("Authentication required.", 401) } as const;
+    }
+    if (deps.allowUser && !deps.allowUser(session.userId)) {
+      return { response: error("Customer account access required.", 403) };
+    }
+    if (
+      deps.uploadNotice &&
+      request.method !== "GET" &&
+      (request.headers.get("sec-fetch-site") === "cross-site" ||
+        !actionProposalSameOrigin(request, deps.publicOrigin))
+    ) {
+      return { response: error("Invalid document request.", 403) };
     }
     let ready = false;
     try {
@@ -743,7 +758,8 @@ export function createProjectDocumentHandlers(
         const host = request.headers.get("host");
         if (
           request.headers.get("sec-fetch-site") === "cross-site" ||
-          (origin &&
+          (!deps.uploadNotice &&
+            origin &&
             origin !== requestUrl.origin &&
             origin !== `${requestUrl.protocol}//${host}`)
         ) {
@@ -763,7 +779,13 @@ export function createProjectDocumentHandlers(
             review = result.success ? result.data.review : undefined;
           } else {
             parsed = target
-              .extend({ consent: z.literal(DOCUMENT_INTERPRETATION_NOTICE) })
+              .extend({
+                consent: z.literal(
+                  deps.uploadNotice
+                    ? `${DOCUMENT_INTERPRETATION_NOTICE}:${deps.uploadNotice.version}`
+                    : DOCUMENT_INTERPRETATION_NOTICE
+                ),
+              })
               .strict()
               .safeParse(body);
           }
@@ -919,7 +941,10 @@ export function createProjectDocumentHandlers(
           projectId,
           limit: 50,
         });
-        return json({ documents: rows.map(safeMetadata) });
+        return json({
+          documents: rows.map(safeMetadata),
+          uploadNotice: deps.uploadNotice,
+        });
       } catch (cause) {
         return applicationFailureResponse(cause);
       }
@@ -930,15 +955,15 @@ export function createProjectDocumentHandlers(
       if ("response" in auth) {
         return auth.response;
       }
-      const localConsent = deps.localNoticeVersion
-        ? request.headers.get("x-project-document-local-consent") ===
-          deps.localNoticeVersion
-        : undefined;
+      const localConsent = deps.uploadNotice
+        ? request.headers.get("x-project-document-consent") ===
+          deps.uploadNotice.version
+        : deps.localNoticeVersion
+          ? request.headers.get("x-project-document-local-consent") ===
+            deps.localNoticeVersion
+          : undefined;
       if (localConsent === false) {
-        return error(
-          "Accept the local file preparation notice to continue.",
-          400
-        );
+        return error("Accept the file preparation notice to continue.", 400);
       }
       const headers = uploadHeadersSchema.safeParse({
         operationId: request.headers.get("x-operation-id"),

@@ -3,8 +3,11 @@ import "server-only";
 import { auth } from "@/app/(auth)/auth";
 import { getLazyDatabase } from "@/lib/db/runtime-client";
 import { student500PreparationSchemaAvailable } from "@/lib/db/student-500-preparation-schema-availability";
+import {
+  isProjectDocumentActorAllowed,
+  verifyProjectDocumentScan,
+} from "@/lib/project-documents/configured-runtime";
 import { createDatabaseProjectFactEvidenceVerifier } from "@/lib/project-documents/fact-capabilities";
-import { verifyLocalProjectDocumentScan } from "@/lib/project-documents/local-runtime";
 import {
   createProjectFactManagementService,
   PROJECT_STATE_FACT_SOURCE_MAX,
@@ -45,7 +48,8 @@ import { createStudent500PreparationService } from "./service";
 const factDatabase = getLazyDatabase();
 const verifyEvidence = createDatabaseProjectFactEvidenceVerifier({
   database: factDatabase,
-  verifyAuthenticatedScan: verifyLocalProjectDocumentScan,
+  verifyAuthenticatedScan: verifyProjectDocumentScan,
+  allowUser: isProjectDocumentActorAllowed,
 });
 const factService = createProjectFactManagementService({
   repository: new PostgresProjectFactRepository(factDatabase, verifyEvidence),

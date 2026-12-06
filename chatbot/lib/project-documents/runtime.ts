@@ -6,21 +6,24 @@ import { projectFoundationSchemaAvailable } from "@/lib/db/project-foundation-sc
 import { getLazyDatabase } from "@/lib/db/runtime-client";
 import { projectFactServices } from "@/lib/project-facts/runtime";
 import { checkIpRateLimit } from "@/lib/ratelimit";
+import {
+  isProjectDocumentActorAllowed,
+  projectDocumentPublicOrigin,
+  projectDocumentReadiness,
+  projectDocuments,
+  projectDocumentUploadNotice,
+  verifyProjectDocumentScan,
+} from "./configured-runtime";
 import { createEvidenceRunCompletedHook } from "./facts-integration";
 import { createProjectDocumentHandlers } from "./http";
-import {
-  localProjectDocuments,
-  projectDocumentReadiness,
-  verifyLocalProjectDocumentScan,
-} from "./local-runtime";
 import { LOCAL_DOCUMENT_NOTICE } from "./local-security";
 import { PostgresProjectDocumentEvidencePersistence } from "./postgres-evidence-persistence";
 
 const factSourcePersistence =
-  localProjectDocuments?.persistence ??
+  projectDocuments?.persistence ??
   new PostgresProjectDocumentEvidencePersistence(
     getLazyDatabase(),
-    verifyLocalProjectDocumentScan
+    verifyProjectDocumentScan
   );
 
 /**
@@ -63,8 +66,14 @@ export const projectDocumentHandlers = createProjectDocumentHandlers({
     "true",
   trustedLiveReadiness: async () =>
     (await projectDocumentReadiness()) === "available",
-  application: localProjectDocuments?.application ?? null,
-  localNoticeVersion: localProjectDocuments ? LOCAL_DOCUMENT_NOTICE : undefined,
+  application: projectDocuments?.application ?? null,
+  allowUser: isProjectDocumentActorAllowed,
+  uploadNotice: projectDocumentUploadNotice,
+  publicOrigin: projectDocumentPublicOrigin,
+  localNoticeVersion:
+    projectDocuments && !projectDocumentUploadNotice
+      ? LOCAL_DOCUMENT_NOTICE
+      : undefined,
   onEvidenceRunCompleted,
   async onInterpretationReviewed(input) {
     const decision = await projectFoundationRepository.authorizeProjectAccess({

@@ -200,7 +200,14 @@ function ProjectDocumentsPanelInstance({
 }: DocumentsPanelProps) {
   const zh = locale.startsWith("zh");
   const [progress, setProgress] = useState<MaterialProgress | null>(null);
+  const [noticeLoaded, setNoticeLoaded] = useState(false);
   const [localConsent, setLocalConsent] = useState(false);
+  const [notice, setNotice] = useState<{
+    version: string;
+    en: string;
+    zh: string;
+  }>();
+  const acceptedNotice = useRef<string | undefined>(undefined);
   const uploadOperation = useRef<string | null>(null);
   const mounted = useRef(false);
   useEffect(() => {
@@ -323,6 +330,8 @@ function ProjectDocumentsPanelInstance({
     uploadStatus = zh
       ? "文件未通过上传检查，请重新选择。"
       : "The file did not pass upload validation. Select a file again.";
+  } else if (!validationIssue && local && !noticeLoaded) {
+    uploadStatus = zh ? "正在等待上传须知。" : "Waiting for the upload notice.";
   } else if (!validationIssue && local && !localConsent) {
     uploadStatus = zh
       ? "请先勾选同意选项。"
@@ -352,11 +361,27 @@ function ProjectDocumentsPanelInstance({
       if (!response.ok) {
         throw new Error("request_failed");
       }
-      const rows = parseProjectDocumentRows(await response.json(), "documents");
+      const body = await response.json();
+      const rows = parseProjectDocumentRows(body, "documents");
       if (!Array.isArray(rows)) {
         throw new Error("invalid_documents");
       }
       if (requestGeneration.current.isCurrent(requestId)) {
+        const nextNotice = body.uploadNotice;
+        if (
+          nextNotice &&
+          typeof nextNotice.version === "string" &&
+          typeof nextNotice.en === "string" &&
+          typeof nextNotice.zh === "string"
+        ) {
+          setNotice(nextNotice);
+          if (acceptedNotice.current !== nextNotice.version) {
+            setLocalConsent(false);
+          }
+        } else {
+          setNotice(undefined);
+        }
+        setNoticeLoaded(true);
         setDocuments(rows);
         setReceipts((current) =>
           Object.fromEntries(
@@ -371,6 +396,7 @@ function ProjectDocumentsPanelInstance({
       }
     } catch {
       if (requestGeneration.current.isCurrent(requestId)) {
+        setNoticeLoaded(false);
         setDocuments([]);
         setReceipts({});
         setError(true);
@@ -406,9 +432,14 @@ function ProjectDocumentsPanelInstance({
         headers: {
           "content-type": file.type || "application/octet-stream",
           "x-operation-id": operationId,
-          ...(local
-            ? { "x-project-document-local-consent": "local-synthetic-files-v1" }
-            : {}),
+          ...(notice
+            ? { "x-project-document-consent": notice.version }
+            : local
+              ? {
+                  "x-project-document-local-consent":
+                    "local-synthetic-files-v1",
+                }
+              : {}),
           "x-expected-project-revision": String(revision),
           "x-original-filename": encodeURIComponent(file.name),
         },
@@ -1151,8 +1182,9 @@ function ProjectDocumentsPanelInstance({
                   {readableRun ? (
                     <ProjectDocumentInterpretation
                       endpoint={`${endpoint}/${encodeURIComponent(document.assetId)}/interpretation`}
-                      key={`${document.versionId}:${readableRun}`}
+                      key={`${document.versionId}:${readableRun}:${notice?.version ?? "local"}`}
                       locale={locale}
+                      noticeVersion={notice?.version}
                       onOpenText={() => setOpenRunId(readableRun)}
                       runId={readableRun}
                       versionId={document.versionId}
@@ -1233,17 +1265,26 @@ function ProjectDocumentsPanelInstance({
                 ) : null}
               </div>
             </div>
-            {local ? (
+            {local && noticeLoaded ? (
               <label className="flex items-start gap-2 text-sm text-slate-700">
                 <input
                   checked={localConsent}
                   disabled={busy}
-                  onChange={(event) => setLocalConsent(event.target.checked)}
+                  onChange={(event) => {
+                    acceptedNotice.current = event.target.checked
+                      ? notice?.version
+                      : undefined;
+                    setLocalConsent(event.target.checked);
+                  }}
                   type="checkbox"
                 />
-                {zh
-                  ? "此文件仅供本地模拟测试。我允许在此项目中私密保存并提取资料，用于申请准备。"
-                  : "This file is for local synthetic testing. I allow private storage and extraction for preparation in this Project."}
+                {notice
+                  ? zh
+                    ? notice.zh
+                    : notice.en
+                  : zh
+                    ? "此文件仅供本地模拟测试。我允许在此项目中私密保存并提取资料，用于申请准备。"
+                    : "This file is for local synthetic testing. I allow private storage and extraction for preparation in this Project."}
               </label>
             ) : null}
             <button

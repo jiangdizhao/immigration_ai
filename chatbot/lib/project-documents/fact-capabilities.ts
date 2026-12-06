@@ -61,6 +61,7 @@ export function createProjectFactEvidenceVerifier(input: {
 export function createDatabaseProjectFactEvidenceVerifier(input: {
   database?: ReturnType<typeof getLazyDatabase>;
   verifyAuthenticatedScan?: AuthenticatedScanVerifier;
+  allowUser?: (actorUserId: string) => boolean;
   persistence?: ProjectDocumentEvidencePersistence;
 }): FactEvidenceVerifier &
   FactEvidencePreparer &
@@ -71,7 +72,8 @@ export function createDatabaseProjectFactEvidenceVerifier(input: {
           input.database,
           // No approved attestation provider => every attestation resolves to null, so no
           // reference can be validated. Fail closed rather than trusting stored status.
-          input.verifyAuthenticatedScan ?? (async () => null)
+          input.verifyAuthenticatedScan ?? (async () => null),
+          input.allowUser
         )
       : null;
   const verify = createProjectFactEvidenceVerifier({

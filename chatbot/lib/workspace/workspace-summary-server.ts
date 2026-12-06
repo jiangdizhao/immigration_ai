@@ -1,7 +1,8 @@
 import {
-  localProjectDocuments,
+  isProjectDocumentActorAllowed,
   projectDocumentReadiness,
-} from "@/lib/project-documents/local-runtime";
+  projectDocuments,
+} from "@/lib/project-documents/configured-runtime";
 import "server-only";
 
 import { auth } from "@/app/(auth)/auth";
@@ -79,19 +80,20 @@ async function documentsCapability(input: {
   if (status === "disabled") {
     return blocked("disabled");
   }
-  if (!localProjectDocuments || status !== "available") {
+  if (!projectDocuments || status !== "available") {
     return blocked("unavailable");
   }
   try {
     if (
       input.actorType !== "regular" ||
+      !isProjectDocumentActorAllowed(input.actorUserId) ||
       !(await projectFoundationRepository.isRegisteredCustomer(
         input.actorUserId
       ))
     ) {
       return blocked("restricted");
     }
-    const rows = await localProjectDocuments.application.listMetadata({
+    const rows = await projectDocuments.application.listMetadata({
       ...input,
       limit: 50,
     });

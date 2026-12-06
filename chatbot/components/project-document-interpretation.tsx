@@ -18,12 +18,14 @@ export function ProjectDocumentInterpretation({
   versionId,
   runId,
   locale,
+  noticeVersion,
   onOpenText,
 }: {
   endpoint: string;
   versionId: string;
   runId: string;
   locale: string;
+  noticeVersion?: string;
   onOpenText: () => void;
 }) {
   const zh = locale.startsWith("zh");
@@ -54,7 +56,12 @@ export function ProjectDocumentInterpretation({
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify(
                   method === "POST"
-                    ? { ...target, consent: DOCUMENT_INTERPRETATION_NOTICE }
+                    ? {
+                        ...target,
+                        consent: noticeVersion
+                          ? `${DOCUMENT_INTERPRETATION_NOTICE}:${noticeVersion}`
+                          : DOCUMENT_INTERPRETATION_NOTICE,
+                      }
                     : { ...target, review: { entries: review, revision } }
                 ),
               }),
@@ -172,10 +179,15 @@ export function ProjectDocumentInterpretation({
                   onChange={(event) => setConsent(event.target.checked)}
                   type="checkbox"
                 />
-                {label(
-                  "I authorize AI processing of the extracted text from this file version. Use synthetic materials in this local workspace.",
-                  "我授权 AI 处理此文件版本的提取文字。此本地工作区仅使用模拟材料。"
-                )}
+                {noticeVersion
+                  ? label(
+                      "I authorize sending the extracted text from this file version to the AI provider for interpretation. This test is for synthetic files only.",
+                      "我授权将此文件版本中提取的文字发送给 AI 服务商进行解读。本测试仅限模拟文件。"
+                    )
+                  : label(
+                      "I authorize AI processing of the extracted text from this file version. Use synthetic materials in this local workspace.",
+                      "我授权 AI 处理此文件版本的提取文字。此本地工作区仅使用模拟材料。"
+                    )}
               </label>
               <Button
                 disabled={!consent || busy}

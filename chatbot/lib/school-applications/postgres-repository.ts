@@ -1,8 +1,8 @@
 // biome-ignore-all lint/suspicious/useAwait: this adapter implements an asynchronous persistence port.
 import {
-  authorizeLocalDocumentFact,
-  authorizeLocalSupportingDocument,
-} from "@/lib/project-documents/local-runtime";
+  authorizeProjectDocumentFact,
+  authorizeSupportingProjectDocument,
+} from "@/lib/project-documents/configured-runtime";
 import "server-only";
 
 import { randomUUID } from "node:crypto";
@@ -1222,7 +1222,7 @@ export function createPostgresSchoolApplicationReferenceResolver(): SchoolApplic
             .limit(1);
           if (
             !evidence ||
-            !(await authorizeLocalDocumentFact({
+            !(await authorizeProjectDocumentFact({
               ...input,
               evidenceRef: evidence.evidenceRef,
             }))
@@ -1320,7 +1320,7 @@ export function createPostgresSchoolApplicationReferenceResolver(): SchoolApplic
         !version ||
         version.securityStatus !== "clean" ||
         version.storageStatus !== "stored" ||
-        !(await authorizeLocalSupportingDocument({
+        !(await authorizeSupportingProjectDocument({
           actorUserId: input.actorUserId,
           projectId: input.projectId,
           assetId: asset.id,
