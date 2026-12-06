@@ -1253,6 +1253,166 @@ test("a standalone case prepares without an application package", async () => {
   );
 });
 
+test("customer edits create an unverified new version and preserve confirmed history", async () => {
+  const { harness, ownerUserId, projectId, caseId } = await boundCase();
+  const initial = await harness.service.get({
+    actorUserId: ownerUserId,
+    projectId,
+    caseId,
+  });
+  const first = await harness.service.prepare({
+    actorUserId: ownerUserId,
+    projectId,
+    caseId,
+    expectedRevision: initial.case.revision,
+    operationId: operationId(),
+  });
+  const firstDraft = first.case.preparation;
+  assert.ok(firstDraft);
+  const confirmed = await harness.service.confirmPreparation({
+    actorUserId: ownerUserId,
+    projectId,
+    caseId,
+    expectedRevision: first.case.revision,
+    preparationId: firstDraft.preparationId,
+    operationId: operationId(),
+  });
+  const edited = await harness.service.prepare({
+    actorUserId: ownerUserId,
+    projectId,
+    caseId,
+    expectedRevision: confirmed.case.revision,
+    operationId: operationId(),
+    basePreparationId: firstDraft.preparationId,
+    edits: [
+      { code: "academic_background", text: "Customer reports previous study." },
+      { code: "study_purpose", text: "Customer describes their study plans." },
+    ],
+  });
+  assert.equal(edited.case.preparation?.version, 2);
+  assert.equal(edited.case.preparation?.confirmedAt, null);
+  assert.deepEqual(
+    edited.case.preparation?.sections.find(
+      (section) => section.code === "academic_background"
+    )?.sources,
+    ["customer_input"]
+  );
+  assert.equal(
+    edited.case.preparation?.sections.find(
+      (section) => section.code === "study_purpose"
+    )?.text,
+    "Customer describes their study plans."
+  );
+  const history = harness.store.state().preparations;
+  assert.equal(
+    history
+      .find((row) => row.id === firstDraft.preparationId)
+      ?.sections.find((section) => section.code === "academic_background")
+      ?.text,
+    firstDraft.sections.find(
+      (section) => section.code === "academic_background"
+    )?.text
+  );
+  await expectCode(
+    harness.service.prepare({
+      actorUserId: ownerUserId,
+      projectId,
+      caseId,
+      expectedRevision: edited.case.revision,
+      operationId: operationId(),
+      basePreparationId: firstDraft.preparationId,
+      edits: [{ code: "study_purpose", text: "Stale edit" }],
+    }),
+    "state_conflict"
+  );
+});
+
+test("regeneration retains customer wording while rebuilding evidence-derived sections", async () => {
+  const { harness, ownerUserId, projectId, caseId, applicationId } =
+    await boundCase();
+  const initial = await harness.service.get({
+    actorUserId: ownerUserId,
+    projectId,
+    caseId,
+  });
+  const first = await harness.service.prepare({
+    actorUserId: ownerUserId,
+    projectId,
+    caseId,
+    expectedRevision: initial.case.revision,
+    operationId: operationId(),
+  });
+  assert.ok(first.case.preparation);
+  const edited = await harness.service.prepare({
+    actorUserId: ownerUserId,
+    projectId,
+    caseId,
+    expectedRevision: first.case.revision,
+    operationId: operationId(),
+    basePreparationId: first.case.preparation.preparationId,
+    edits: [
+      { code: "academic_background", text: "My reported academic background" },
+      { code: "study_purpose", text: "My study purpose" },
+    ],
+  });
+  assert.ok(edited.case.preparation);
+  const confirmed = await harness.service.confirmPreparation({
+    actorUserId: ownerUserId,
+    projectId,
+    caseId,
+    expectedRevision: edited.case.revision,
+    preparationId: edited.case.preparation.preparationId,
+    operationId: operationId(),
+  });
+  harness.updateApplication(applicationId, { revision: 7, references: [] });
+  const stale = await harness.service.get({
+    actorUserId: ownerUserId,
+    projectId,
+    caseId,
+  });
+  assert.equal(stale.case.preparationStale, true);
+  const next = await harness.service.prepare({
+    actorUserId: ownerUserId,
+    projectId,
+    caseId,
+    expectedRevision: confirmed.case.revision,
+    operationId: operationId(),
+  });
+  assert.equal(next.case.preparation?.confirmedAt, null);
+  assert.equal(
+    next.case.preparation?.sections.find(
+      (item) => item.code === "academic_background"
+    )?.text,
+    "My reported academic background"
+  );
+  assert.deepEqual(
+    next.case.preparation?.sections.find(
+      (item) => item.code === "academic_background"
+    )?.sources,
+    ["customer_input"]
+  );
+  assert.equal(
+    next.case.preparation?.sections.find(
+      (item) => item.code === "study_purpose"
+    )?.text,
+    "My study purpose"
+  );
+  assert.notEqual(
+    next.case.preparation?.requirements.find(
+      (item) => item.code === "evidence_document_available"
+    )?.status,
+    "satisfied"
+  );
+  assert.equal(
+    harness.store
+      .state()
+      .preparations.find(
+        (item) => item.id === edited.case.preparation?.preparationId
+      )?.confirmedAt !== null,
+    true
+  );
+});
+
 test("reconfirmation: v1 → source change → v2 stays confirmable and auditable", async () => {
   const { harness, ownerUserId, projectId, caseId, applicationId } =
     await boundCase();

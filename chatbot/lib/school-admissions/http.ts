@@ -9,6 +9,7 @@ import {
   SCHOOL_ADMISSIONS_OFFER_ACTIONS,
   SCHOOL_ADMISSIONS_ORIGIN_KINDS,
   SCHOOL_ADMISSIONS_OUTCOME_PROVENANCES,
+  SCHOOL_ADMISSIONS_SECTION_CODES,
   SCHOOL_ADMISSIONS_SERVICE_MODES,
   SchoolAdmissionsError,
 } from "./contracts";
@@ -63,8 +64,22 @@ const prepareBody = z
     expectedRevision: ExpectedRevision,
     locale: z.enum(["zh-CN", "en"]).optional(),
     operationId: OperationId,
+    basePreparationId: Uuid.optional(),
+    edits: z
+      .array(
+        z
+          .object({
+            code: z.enum(SCHOOL_ADMISSIONS_SECTION_CODES),
+            text: z.string().max(SCHOOL_ADMISSIONS_MAX_NOTE),
+          })
+          .strict()
+      )
+      .min(1)
+      .max(7)
+      .optional(),
   })
-  .strict();
+  .strict()
+  .refine((value) => Boolean(value.basePreparationId) === Boolean(value.edits));
 
 const confirmBody = z
   .object({
@@ -190,14 +205,15 @@ function mapError(error: unknown): Response {
 }
 
 async function readBoundedJson(
-  request: Request
+  request: Request,
+  maxBytes = MAX_BODY_BYTES
 ): Promise<{ readonly value: unknown } | { readonly response: Response }> {
   const contentType = request.headers.get("content-type") ?? "";
   if (!contentType.toLowerCase().includes("application/json")) {
     return { response: errorResponse("Expected a JSON request body.", 415) };
   }
   const declared = Number(request.headers.get("content-length") ?? "");
-  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) {
+  if (Number.isFinite(declared) && declared > maxBytes) {
     return { response: errorResponse("Request body is too large.", 413) };
   }
   let text: string;
@@ -208,7 +224,7 @@ async function readBoundedJson(
       response: errorResponse("Invalid school admissions request.", 400),
     };
   }
-  if (Buffer.byteLength(text, "utf8") > MAX_BODY_BYTES) {
+  if (Buffer.byteLength(text, "utf8") > maxBytes) {
     return { response: errorResponse("Request body is too large.", 413) };
   }
   try {
@@ -287,9 +303,10 @@ export function createSchoolAdmissionsHandlers(
 
   async function parsedBody<T extends z.ZodTypeAny>(
     request: Request,
-    schema: T
+    schema: T,
+    maxBytes = MAX_BODY_BYTES
   ): Promise<{ readonly value: z.infer<T> } | { readonly response: Response }> {
-    const body = await readBoundedJson(request);
+    const body = await readBoundedJson(request, maxBytes);
     if ("response" in body) {
       return body;
     }
@@ -401,7 +418,7 @@ export function createSchoolAdmissionsHandlers(
         return errorResponse("School admissions case not found.", 404);
       }
       return mutate(async (actorUserId) => {
-        const body = await parsedBody(request, prepareBody);
+        const body = await parsedBody(request, prepareBody, 32 * 1024);
         if ("response" in body) {
           return body.response;
         }
@@ -410,6 +427,8 @@ export function createSchoolAdmissionsHandlers(
           caseId,
           expectedRevision: body.value.expectedRevision,
           locale: body.value.locale,
+          basePreparationId: body.value.basePreparationId,
+          edits: body.value.edits,
           operationId: body.value.operationId,
           projectId,
         });

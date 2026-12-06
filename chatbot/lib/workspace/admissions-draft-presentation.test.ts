@@ -112,6 +112,26 @@ test("the English locale is unchanged: the stored body is displayed verbatim", (
   }
 });
 
+test("Chinese presentation retains the customer's own edited wording", () => {
+  const view = presentAdmissionsDraft({
+    locale: "zh-CN",
+    assistKind: "deterministic_template",
+    copy: copyOf(zh),
+    institutionName: "Example",
+    courseTitle: "Computing",
+    intakeLabel: null,
+    requirements: REQUIREMENTS,
+    sections: [
+      {
+        code: "study_purpose",
+        text: "我计划学习计算机科学。",
+        uncertaintyCodes: ["customer_reported_edit"],
+      },
+    ],
+  });
+  assert.equal(view.sections[0]?.body, "我计划学习计算机科学。");
+});
+
 test("the Chinese locale renders the deterministic template in Chinese", () => {
   const view = present({ locale: "zh-CN" });
   assert.equal(view.assisted, false);

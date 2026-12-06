@@ -29,6 +29,7 @@ import {
   SCHOOL_ADMISSIONS_MAX_TEXT,
   SCHOOL_ADMISSIONS_POLICY_VERSION,
   SCHOOL_ADMISSIONS_PREPARATION_SCHEMA,
+  SCHOOL_ADMISSIONS_SECTION_CODES,
   type SchoolAdmissionsCoeState,
   type SchoolAdmissionsDisclosure,
   SchoolAdmissionsError,
@@ -44,6 +45,7 @@ import {
   type SchoolAdmissionsOutcomeProvenance,
   type SchoolAdmissionsPreparationState,
   type SchoolAdmissionsReadinessStatus,
+  type SchoolAdmissionsSectionCode,
   type SchoolAdmissionsServiceMode,
   type SchoolAdmissionsStaleReason,
   schoolAdmissionsEnabled,
@@ -1392,6 +1394,11 @@ export function createSchoolAdmissionsService(
       readonly caseId: string;
       readonly expectedRevision: number;
       readonly locale?: "zh-CN" | "en";
+      readonly basePreparationId?: string;
+      readonly edits?: readonly {
+        code: SchoolAdmissionsSectionCode;
+        text: string;
+      }[];
       readonly operationId: string;
     }) {
       const context = await authorize(input);
@@ -1414,6 +1421,9 @@ export function createSchoolAdmissionsService(
           expectedRevision,
           locale: input.locale ?? "zh-CN",
           projectId: input.projectId,
+          ...(input.edits
+            ? { basePreparationId: input.basePreparationId, edits: input.edits }
+            : {}),
         },
       });
       const replay = await resolveReplay({
@@ -1463,6 +1473,33 @@ export function createSchoolAdmissionsService(
       const newestPreparation = [...preparationsForCase].sort(
         (left, right) => right.version - left.version
       )[0];
+      if (input.edits) {
+        if (newestPreparation?.id !== input.basePreparationId) {
+          throw new SchoolAdmissionsError("state_conflict");
+        }
+        if (
+          !input.basePreparationId ||
+          input.edits.length === 0 ||
+          input.edits.length > SCHOOL_ADMISSIONS_SECTION_CODES.length ||
+          new Set(input.edits.map((edit) => edit.code)).size !==
+            input.edits.length ||
+          input.edits.some(
+            (edit) =>
+              !SCHOOL_ADMISSIONS_SECTION_CODES.includes(edit.code) ||
+              typeof edit.text !== "string" ||
+              edit.text.length > SCHOOL_ADMISSIONS_MAX_NOTE
+          )
+        ) {
+          throw new SchoolAdmissionsError("invalid_request");
+        }
+        const current = await loadDetail({ ...input, record });
+        if (
+          current.preparation?.preparationId !== input.basePreparationId ||
+          current.preparation.stale
+        ) {
+          throw new SchoolAdmissionsError("state_conflict");
+        }
+      }
       const confirmed = newestPreparation?.confirmedAt != null;
       const buildInputs = await buildPreparationInputs({
         actorUserId: input.actorUserId,
@@ -1474,7 +1511,53 @@ export function createSchoolAdmissionsService(
         record,
       });
       const requirements = buildRequirementChecklist(buildInputs);
-      const sections = buildDraftSections(buildInputs, requirements);
+      const sections =
+        input.edits && newestPreparation
+          ? newestPreparation.sections.map((section) => {
+              const edit = input.edits?.find(
+                (entry) => entry.code === section.code
+              );
+              return edit
+                ? {
+                    ...section,
+                    text: edit.text,
+                    sources: ["customer_input"],
+                    uncertaintyCodes: [
+                      ...new Set([
+                        ...section.uncertaintyCodes,
+                        "draft_is_provisional",
+                        "customer_reported_edit",
+                      ]),
+                    ],
+                  }
+                : section;
+            })
+          : buildDraftSections(buildInputs, requirements).map((section) => {
+              const customerSection = [...preparationsForCase]
+                .sort((left, right) => right.version - left.version)
+                .flatMap((preparation) => preparation.sections)
+                .find(
+                  (entry) =>
+                    entry.code === section.code &&
+                    entry.sources.length === 1 &&
+                    entry.sources[0] === "customer_input" &&
+                    entry.uncertaintyCodes.includes("customer_reported_edit")
+                );
+              return customerSection
+                ? {
+                    ...section,
+                    text: customerSection.text,
+                    sources: ["customer_input"],
+                    uncertaintyCodes: [
+                      ...new Set([
+                        ...section.uncertaintyCodes,
+                        "draft_is_provisional",
+                        "customer_reported_edit",
+                      ]),
+                    ],
+                  }
+                : section;
+            });
       const packageSnapshot = application?.currentPackage ?? null;
       const digest = sourceDigest(
         application?.references ?? [],

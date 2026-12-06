@@ -52,7 +52,11 @@ export type AdmissionsDraftPresentationCopy = {
   storedOriginalLabel: string;
 };
 
-export type AdmissionsDraftSectionInput = { code: string; text: string };
+export type AdmissionsDraftSectionInput = {
+  code: string;
+  text: string;
+  uncertaintyCodes?: readonly string[];
+};
 
 export type AdmissionsDraftRequirementInput = {
   code: string;
@@ -227,7 +231,11 @@ export function presentAdmissionsDraft(input: {
     assisted,
     notice: assisted ? input.copy.assistedNotice : input.copy.viewNotice,
     sections: input.sections.map((section) => {
-      const localized = localizedBody(section.code);
+      const localized = section.uncertaintyCodes?.includes(
+        "customer_reported_edit"
+      )
+        ? null
+        : localizedBody(section.code);
       return {
         body: localized ?? section.text,
         bodyDiffersFromStored: localized !== null,

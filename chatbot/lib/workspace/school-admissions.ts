@@ -427,6 +427,11 @@ export type SchoolAdmissionsController = {
     projectId: string,
     detail: SchoolAdmissionsCase
   ): Promise<SchoolAdmissionsErrorKind | null>;
+  savePreparationEdits(
+    projectId: string,
+    detail: SchoolAdmissionsCase,
+    edits: readonly { code: string; text: string }[]
+  ): Promise<SchoolAdmissionsErrorKind | null>;
   confirmPreparation(
     projectId: string,
     detail: SchoolAdmissionsCase
@@ -495,6 +500,7 @@ export function createSchoolAdmissionsController(
   };
   const listeners = new Set<() => void>();
   let detailRequestSeq = 0;
+  let editAttempt: { key: string; operationId: string } | null = null;
 
   function set(patch: Partial<SchoolAdmissionsSnapshot>) {
     snapshot = { ...snapshot, ...patch };
@@ -744,6 +750,43 @@ export function createSchoolAdmissionsController(
             (detail.preparation?.version ?? 0) &&
           !saved.preparationStale
       );
+    },
+
+    savePreparationEdits(projectId, detail, edits) {
+      if (!detail.preparation) {
+        return Promise.resolve("state_changed" as const);
+      }
+      const key = JSON.stringify([
+        projectId,
+        detail.caseId,
+        detail.revision,
+        detail.preparation.preparationId,
+        edits,
+      ]);
+      if (editAttempt?.key !== key) {
+        editAttempt = { key, operationId: newOperationId() };
+      }
+      return mutate(
+        "prepare",
+        `${casePath(projectId, detail.caseId)}/preparation`,
+        {
+          expectedRevision: detail.revision,
+          operationId: editAttempt.operationId,
+          basePreparationId: detail.preparation.preparationId,
+          edits,
+        },
+        (saved) =>
+          saved.projectId === projectId &&
+          saved.caseId === detail.caseId &&
+          (saved.preparation?.version ?? 0) >
+            (detail.preparation?.version ?? 0) &&
+          !saved.preparationStale
+      ).then((error) => {
+        if (error === null && editAttempt?.key === key) {
+          editAttempt = null;
+        }
+        return error;
+      });
     },
 
     confirmPreparation(projectId, detail) {

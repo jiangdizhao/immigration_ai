@@ -155,6 +155,10 @@ function SchoolAdmissionsWorkflowPanelInstance({
     "school_portal_submission"
   );
   const [exceptionText, setExceptionText] = useState("");
+  const [draftEdits, setDraftEdits] = useState<Record<string, string> | null>(
+    null
+  );
+  const [draftBase, setDraftBase] = useState<SchoolAdmissionsCase | null>(null);
   const loadedProject = useRef<string | null>(null);
 
   useEffect(() => {
@@ -176,11 +180,18 @@ function SchoolAdmissionsWorkflowPanelInstance({
   useEffect(() => {
     onDirtyChange?.(
       creating ||
+        draftEdits !== null ||
         Boolean(exceptionText.trim()) ||
         snapshot.pendingAction !== null
     );
     return () => onDirtyChange?.(false);
-  }, [onDirtyChange, creating, exceptionText, snapshot.pendingAction]);
+  }, [
+    onDirtyChange,
+    creating,
+    draftEdits,
+    exceptionText,
+    snapshot.pendingAction,
+  ]);
 
   const wasPending = useRef(false);
   useEffect(() => {
@@ -602,6 +613,135 @@ function SchoolAdmissionsWorkflowPanelInstance({
             className="rounded-lg bg-white p-2"
             data-testid="admissions-draft"
           >
+            {detail.preparation && draftEdits === null ? (
+              <button
+                className="mb-2 rounded-md border border-blue-700 px-3 py-2 text-sm font-semibold text-blue-900"
+                data-testid="admissions-edit-open"
+                disabled={busy || detail.preparation.stale}
+                onClick={() => {
+                  setDraftBase(detail);
+                  setDraftEdits(
+                    Object.fromEntries(
+                      detail.preparation?.sections.map((section) => [
+                        section.code,
+                        section.text,
+                      ]) ?? []
+                    )
+                  );
+                }}
+                type="button"
+              >
+                {locale.startsWith("zh")
+                  ? "编辑准备草稿"
+                  : "Edit preparation draft"}
+              </button>
+            ) : null}
+            {draftEdits && detail.preparation ? (
+              <section
+                className="space-y-3 rounded-lg border border-blue-200 p-3"
+                data-testid="admissions-edit-form"
+              >
+                <p className="text-sm">
+                  {locale.startsWith("zh")
+                    ? "请填写您所知道的情况。手动填写的信息由您提供，尚未经过独立核实。保存会创建新版本。"
+                    : "Enter what you know. Your entries are customer-reported and have not been independently verified. Saving creates a new version."}
+                </p>
+                {detail.preparation.sections.map((section) => (
+                  <label
+                    className="block text-sm font-semibold"
+                    key={section.code}
+                  >
+                    {(
+                      {
+                        application_summary: locale.startsWith("zh")
+                          ? "申请摘要"
+                          : "Application summary",
+                        academic_background: locale.startsWith("zh")
+                          ? "学术背景"
+                          : "Academic background",
+                        english_proficiency: locale.startsWith("zh")
+                          ? "英语水平"
+                          : "English proficiency",
+                        financial_capacity: locale.startsWith("zh")
+                          ? "资金准备"
+                          : "Financial preparation",
+                        study_purpose: locale.startsWith("zh")
+                          ? "学习目的"
+                          : "Study purpose",
+                        provider_requirements: locale.startsWith("zh")
+                          ? "院校要求（待核实）"
+                          : "Institution requirements (unverified)",
+                        next_steps: locale.startsWith("zh")
+                          ? "待准备材料"
+                          : "Outstanding materials",
+                      } as Record<string, string>
+                    )[section.code] ?? section.code}
+                    <textarea
+                      className="mt-1 block min-h-20 w-full rounded-md border border-slate-300 p-2 font-normal"
+                      data-testid={`admissions-edit-${section.code}`}
+                      maxLength={600}
+                      onChange={(event) =>
+                        setDraftEdits({
+                          ...draftEdits,
+                          [section.code]: event.target.value,
+                        })
+                      }
+                      value={draftEdits[section.code] ?? ""}
+                    />
+                  </label>
+                ))}
+                <div className="flex gap-2">
+                  <button
+                    className="rounded bg-blue-900 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50"
+                    data-testid="admissions-edit-save"
+                    disabled={
+                      busy ||
+                      !draftBase?.preparation?.sections.some(
+                        (section) => draftEdits[section.code] !== section.text
+                      )
+                    }
+                    onClick={async () => {
+                      const edits =
+                        draftBase?.preparation?.sections
+                          .filter(
+                            (section) =>
+                              draftEdits[section.code] !== section.text
+                          )
+                          .map((section) => ({
+                            code: section.code,
+                            text: draftEdits[section.code] ?? "",
+                          })) ?? [];
+                      const error = await controller.savePreparationEdits(
+                        projectId,
+                        draftBase ?? detail,
+                        edits
+                      );
+                      if (error === null) {
+                        setDraftEdits(null);
+                        setDraftBase(null);
+                        reportSuccess(detail.caseId, "preparation");
+                      }
+                    }}
+                    type="button"
+                  >
+                    {locale.startsWith("zh")
+                      ? "保存为新版本"
+                      : "Save as new version"}
+                  </button>
+                  <button
+                    className="rounded border px-3 py-2 text-sm"
+                    disabled={busy}
+                    onClick={() => {
+                      setDraftEdits(null);
+                      setDraftBase(null);
+                    }}
+                    type="button"
+                  >
+                    {locale.startsWith("zh") ? "取消编辑" : "Cancel editing"}
+                  </button>
+                </div>
+              </section>
+            ) : null}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-sm font-semibold text-slate-900">
                 {copy.draftHeading}
@@ -610,7 +750,7 @@ function SchoolAdmissionsWorkflowPanelInstance({
                 <button
                   className="rounded-md border border-slate-300 px-2 py-1 text-sm font-semibold text-slate-700 disabled:opacity-50"
                   data-testid="admissions-prepare"
-                  disabled={busy}
+                  disabled={busy || draftEdits !== null}
                   onClick={() =>
                     controller
                       .prepare(projectId, detail)
@@ -634,6 +774,7 @@ function SchoolAdmissionsWorkflowPanelInstance({
                   data-testid="admissions-confirm"
                   disabled={
                     busy ||
+                    draftEdits !== null ||
                     !detail.preparation ||
                     detail.preparation.stale ||
                     detail.preparation.confirmedAt !== null

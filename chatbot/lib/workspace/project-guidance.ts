@@ -615,9 +615,7 @@ function admissionGuidance(
   }
   if (
     available?.preparationVersion &&
-    available.preparationConfirmed === false &&
-    step !== "admissions_requirements" &&
-    step !== "offer_coe_evidence"
+    available.preparationConfirmed === false
   ) {
     return next(
       "review",
@@ -808,10 +806,10 @@ function admissionGuidance(
           [
             continuePreparation || visaAlternative
               ? "Trusted Project document processing is unavailable for this case. The requirement stays open while you continue other preparation."
-              : "Trusted Project document processing is unavailable. No further action for this requirement is available here. Ask the school what it can provide.",
+              : "Trusted Project document processing is unavailable. The document requirement remains open. You can edit your preparation while you obtain the required documents.",
             continuePreparation || visaAlternative
               ? "此个案暂无法使用受信任的项目文件处理。您可继续其他准备工作，文件要求仍待处理。"
-              : "此个案暂无法使用受信任的项目文件处理。当前没有可在此完成的操作，请向学校核实可提供的文件。",
+              : "此个案暂无法使用受信任的项目文件处理。文件要求仍待处理，您可以在取得所需文件期间编辑准备草稿。",
           ]
         ),
         alternative: continuePreparation ?? visaAlternative,
@@ -1842,6 +1840,22 @@ export function projectGuidance(
             },
           }
         : recommendation;
+      if (
+        node.kind === "admission_case" &&
+        node.record &&
+        "preparationVersion" in node.record &&
+        node.record.preparationVersion &&
+        !node.record.preparationStale
+      ) {
+        guidance.returnToSchool = {
+          label: ["Edit Admissions preparation", "编辑入学准备草稿"],
+          description: [
+            "Add information you know. Your entries remain customer-reported and requirements remain subject to verification.",
+            "请填写您所知道的情况。您填写的资料仍为客户陈述，要求仍需核实。",
+          ],
+          destination: focus(node, "admissions", "admissions-edit-open"),
+        };
+      }
       if (
         node.kind === "student500_application" &&
         node.record &&

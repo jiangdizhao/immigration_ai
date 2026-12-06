@@ -1,3 +1,19 @@
+## F01 Admissions regeneration continuity (2026-12-07)
+
+The synthetic browser reproduced loss of customer-entered academic background and study purpose when an input change made a confirmed draft stale and regeneration created version 4. Regeneration now reconstructs current evidence-derived sections and the independent checklist while retaining explicitly marked customer-reported wording, including recovery from earlier versions. Confirmed history remains immutable and regenerated drafts require confirmation. The unavailable-document Guide explains that the requirement remains open while manual preparation continues.
+
+The local browser recovered the version 3 wording into unconfirmed version 5, saved and confirmed version 6, and showed a useful next action. Read-only PostgreSQL verified current and historical content. See `/home/rico/phase15_f01_admissions_regeneration_report.md` and `/home/rico/phase15_f01_admissions_regeneration_review.patch`. `LIVE_PRODUCTION_NO_GO` remains in effect.
+
+---
+
+## F01 Admissions editable preparation (2026-12-07)
+
+Admissions preparation sections now support customer editing through the existing versioned preparation service. Edited wording is marked customer-reported, and requirements remain separately derived. Saving creates a new unconfirmed version with exact base and revision checks. A later confirmation does not alter older versions. The Action Guide exposes the editor and review of a newly saved draft.
+
+The local School-only synthetic journey built a School package, created linked Admissions, saved edited sections, confirmed version 2, reopened the case and saved version 3. Read-only PostgreSQL inspection confirmed version 2 and its contents remained intact. The combined Project showed the document-processing limitation and continued to expose Student 500. See `/home/rico/phase15_f01_admissions_followup_report.md` and `/home/rico/phase15_f01_admissions_followup_review.patch`. `LIVE_PRODUCTION_NO_GO` remains in effect.
+
+---
+
 ## F01 lawyer feedback follow-up (2026-12-07)
 
 The local correction is ready for independent review. New Projects show a composer immediately and explain how to record a goal. The first explicit send finds or creates an ordinary Project Chat. Course choices have a browser-local unconfirmed draft, a separate preview and confirmation, and verified School readback. CRICOS confirmation carries the customer-entered intake or explicit unknown. The Action Guide labels navigation to the preview, surfaces preview failure without repeating it, and links independent Student 500 and GS work and the exact linked School. Close Project uses the existing owner-only lifecycle and retains records.
