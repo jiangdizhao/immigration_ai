@@ -1,3 +1,94 @@
+## F01 AWS Project Documents deployment closeout (2026-12-07)
+
+**Status:** `AWS_PROJECT_DOCUMENTS_RESTRICTED_DEPLOYMENT_PASS / OWNER_UPLOAD_ENTRY_OBSERVED / LIVE_DOCUMENT_E2E_PENDING / WAITING_FOR_LAWYER_FEEDBACK`.
+
+The owner confirmed ECS revision 55 reached COMPLETED with one running task and zero failed tasks. The authenticated AWS Project workspace now exposes the Project Documents upload interface. The owner elected to pause further testing and await additional lawyer feedback.
+
+### Deployed baseline
+
+- Branch: `phase15-guided-project-workflows`
+- Deployed source: `db502440fffc9d430d3bd548599377723f691149`
+- ECS cluster: `immigration-ai-staging`
+- ECS service: `immigration-ai-staging-web`
+- Current task definition: `immigration-ai-staging-web:55`
+- Rollback task definition: `immigration-ai-staging-web:54`
+- Chatbot image digest: `sha256:656aa17b041d279178792587a8ad31c9079b7de37f6fe88695603216942239dd`
+- Legal Service image digest: `sha256:e053da14cc8301acfc7f5a2af654c1cbc485a25fff49df1ecd6c5986ac623a0b`
+- Task capacity: 1024 CPU units, 5120 MiB memory.
+- Chatbot memory limit: 3072 MiB.
+- ALB idle timeout: 400 seconds.
+- Database preflight: secure AWS chatbot database, migration ledger current through `0060_phase15_private_preparation`. No new migration applied.
+
+### Project Documents infrastructure
+
+- Dedicated private S3 bucket:
+  `immigration-ai-staging-project-documents-747452892291`.
+- S3 versioning enabled, public access blocked, SSE-S3 encryption and HTTPS-only policy.
+- Exact-version Project Document IAM permissions added.
+- Stable scan-proof key injected through AWS Secrets Manager.
+- Existing OpenAI secret reference reused for Chatbot interpretation.
+- AWS Project Documents runtime enabled for the designated registered synthetic test account.
+- `PHASE14_PROJECT_FACTS_ENABLED=true`.
+- `PHASE13_PROJECT_DOCUMENTS_ENABLED=true`.
+- `PHASE13_PROJECT_DOCUMENT_AWS_ADAPTERS_ENABLED=true`.
+- `PHASE15_PROJECT_DOCUMENTS_AWS_ENABLED=true`.
+- Ordinary Project Facts remain subject to existing Project authorization;
+  the document tester allowlist is not a global Facts allowlist.
+- Existing ordinary Chat/Matter Document storage and malware reconciler retained.
+- Other commercial, payment and professional authority settings unchanged.
+
+### Engineering and owner acceptance
+
+The 28-path implementation passed 84 focused tests, production Docker build,
+genuine ClamAV scanning, native PDF/DOCX extraction, controlled interpretation,
+customer review, authorized application reuse and container replacement tests.
+
+Local validation used a versioned storage transport fixture and controlled
+provider responses. It must not be represented as real AWS S3 or live model
+acceptance.
+
+The owner observed the upload interface on the deployed website and paused
+further testing. Real AWS upload persistence, scan results, extraction,
+interpretation, reviewed information reuse and revocation have not yet
+completed documented live E2E acceptance.
+
+The upload interface still contains local-synthetic-test wording.
+Record this as deferred UX copy debt; do not treat it as proof of a
+storage failure.
+
+### Previous F01 results retained
+
+- Unified Project Chat and task navigation.
+- Structured CRICOS course discovery and course selection.
+- Same-origin correction for deployed School preview.
+- Editable Admissions drafts and version confirmation.
+- Customer-authored wording preserved during regeneration.
+- Existing Project progress and Action Guide functionality.
+
+### Local review artifacts
+
+- `/home/rico/phase15_aws_project_documents_report.md`
+- `/home/rico/phase15_aws_project_documents_review.patch`
+- `/home/rico/phase15_aws_project_documents_paths.txt`
+- `/home/rico/phase15_aws_project_documents_deployment.md`
+
+### Next action
+
+Await new lawyer feedback. Continue from the deployed baseline and the
+existing synthetic Project instead of repeating historical acceptance work.
+
+No further implementation, deployment, migration or feature expansion
+is requested at this checkpoint.
+
+Project Documents remain restricted to designated test accounts and
+synthetic files. Real customer privacy, retention, professional authority,
+external submissions and unrestricted commercial release remain outside
+this acceptance.
+
+`PHASE15_CLOSED_WITH_LIMITATIONS / LIVE_PRODUCTION_NO_GO`
+
+---
+
 ## F01 Admissions regeneration continuity (2026-12-07)
 
 The synthetic browser reproduced loss of customer-entered academic background and study purpose when an input change made a confirmed draft stale and regeneration created version 4. Regeneration now reconstructs current evidence-derived sections and the independent checklist while retaining explicitly marked customer-reported wording, including recovery from earlier versions. Confirmed history remains immutable and regenerated drafts require confirmation. The unavailable-document Guide explains that the requirement remains open while manual preparation continues.
