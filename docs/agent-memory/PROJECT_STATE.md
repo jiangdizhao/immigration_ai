@@ -1,3 +1,17 @@
+<!-- BEGIN PHASE16_PROJECT_STATE_2026_12_11 -->
+## Project state — Phase 16 roadmap approved, implementation not started (2026-12-11)
+
+**Status:** `PHASE16_ROADMAP_OWNER_APPROVED / PHASE16_1_PLANNED / IMPLEMENTATION_NOT_STARTED / PHASE15_CLOSED_WITH_LIMITATIONS / LIVE_PRODUCTION_NO_GO`.
+
+- New branch: `phase16-student500-end-to-end-agent`, created from GitHub-verified Phase 15 HEAD `86e381f046a64a3c1f641ad8e9e13229a9190f0a`; application source unchanged in this documentation checkpoint. Last recorded AWS source `db502440fffc9d430d3bd548599377723f691149`, web task :55, full document E2E unaccepted; no new infrastructure readback. Schema source remains 0060.
+- Product trigger: 9 December owner/lawyer trial failed to deliver satisfactory Student 500 workflow and document reuse. 10 December audit confirms separate manual scan/extract actions, missing Project excerpt/review access, narrow Fact promotion and incomplete substantive business/history access across modes. Native text retained 16/16 synthetic CV items, controlled interpretation represented 13/16 and only two supported Fact candidates reached the simulated authorized Chat projection; no real-model accuracy or AWS E2E claim. See audit and roadmap for evidence/limits.
+- First priority: Phase 16-1, 3–5 day owner delivery target, complete customer preparation flow with automatic safe document processing, authorized shared Project knowledge and public knowledge reuse, persistent step Chats, official/applicant/gap comparison, usable UI, GS, actual export and official manual ImmiAccount link. Manual business controls acceptable; autonomous execution deferred. Preserve privacy and existing mode/role entitlements. Scope and acceptance: [Phase 16 roadmap](./PHASE16_STUDENT500_END_TO_END_AGENTIC_ROADMAP_2026_12_11.md).
+- Subsequent workstreams 16-2 (action-enabled Agent), 16-3 (workflow Agent) and 16-4 (professional/staff collaboration, review and learning) have no fixed execution order. Owner chooses after 16-1 based on lawyer feedback and dependencies. Lawyer UI is not a 16-1 dependency. No browser extension; form-aligned summary optional.
+- No new code, migrations, paid provider, test, deployment or live authorization from this checkpoint. Historical Phase 15 records below remain evidence at their dated checkpoints, not present instructions to wait for lawyer feedback.
+<!-- END PHASE16_PROJECT_STATE_2026_12_11 -->
+
+---
+
 ## F01 M2 — consolidated correction review (2026-12-06)
 
 `F01_M2_CORRECTION_REVIEW_REQUIRED`. The [F01 M2 correction](./tasks/PHASE15_F01_M2_CORRECTION_RECORD.md) retains the three existing research engines and the 0060 schema. Controlled results and release gates are recorded in the owner report. No production enablement follows from this checkpoint. `PHASE15_CLOSED_WITH_LIMITATIONS` and `LIVE_PRODUCTION_NO_GO` remain in effect.
