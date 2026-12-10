@@ -1,3 +1,17 @@
+<!-- BEGIN D_P16_001_2026_12_11 -->
+## D-P16-001 — Student 500 first; flexible subsequent Agent and professional workstreams
+
+**Date:** 2026-12-11 (Australia/Sydney). **Status:** `PHASE16_ROADMAP_OWNER_APPROVED / PHASE16_1_PLANNED / IMPLEMENTATION_NOT_STARTED / LIVE_PRODUCTION_NO_GO`.
+
+The owner fixes a 3–5 day delivery target for 16-1: a working customer Student 500 preparation journey, automatic safe document processing, substantive authorized Project information access and public knowledge reuse across all eligible answer modes, persistent step-specific Chats, applicable official requirements versus actual customer conditions, integrated workspace/file centre, final package and official manual ImmiAccount handoff. Buttons/manual forms and explicit confirmation are acceptable for business actions; highly autonomous Agent execution is not required. Independent steps may run in parallel; related files may appear in multiple steps. This supersedes the F01 single-Chat preference for the Student 500 journey, not its existing authorization, mode parity or legal evidence constraints. Expanded private context requires a preventive external-research privacy boundary; D-P15-003 synthetic limitations are not permission for broader exposure.
+
+16-2 (Action-enabled Agent), 16-3 (Workflow Agent), and 16-4 (professional/staff collaboration and feedback learning) are **workstream identifiers, not fixed execution order**. After 16-1, select scope and sequence from actual owner/lawyer feedback and concrete dependencies. 16-4 may be next, before further Agent automation; do not wait for lawyer UI specifications to complete 16-1. No Chrome/browser extension or automated ImmiAccount operations; only actual package export and official link mandatory, verified official-form-aligned information summary optional if time permits. See the [Phase 16 roadmap](./PHASE16_STUDENT500_END_TO_END_AGENTIC_ROADMAP_2026_12_11.md) for scope, timebox, acceptance, reuse and non-goals.
+
+This documentation checkpoint does not dispatch implementation, authorize migration, deployment, real customer data, paid model calls, professional approval, external submissions or unrestricted live traffic. Existing Phase 15 acceptance limitations remain.
+<!-- END D_P16_001_2026_12_11 -->
+
+---
+
 ## D-P15-017 — F01-C04 hybrid course discovery
 
 6 December 2026 (Australia/Sydney). The owner approved a deliberately smaller F01 scope: published CRICOS catalogue search is the primary deterministic path and optional AI research supplies small additional batches. Search, pagination, filtering and comparison remain available before Chat creation. The public snapshot is packaged with the chatbot, attributed and checksummed. Project-scoped browser preferences carry only the query descriptor and references. Accepted AI batches persist with their authorized assistant messages. The serving gateway resolves mixed selections and complete-query statistics before handing a bounded public packet to the existing mode.
