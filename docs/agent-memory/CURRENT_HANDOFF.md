@@ -1,3 +1,20 @@
+<!-- BEGIN PHASE16_PLANNING_HANDOFF_2026_12_11 -->
+## Phase 16 — owner-approved roadmap, ready for local synchronization and implementation planning (2026-12-11)
+
+**Status:** `PHASE16_ROADMAP_OWNER_APPROVED / PHASE16_1_PLANNED / IMPLEMENTATION_NOT_STARTED / LIVE_PRODUCTION_NO_GO`.
+
+- Repository: `jiangdizhao/immigration_ai`; new branch `phase16-student500-end-to-end-agent`, exact parent `86e381f046a64a3c1f641ad8e9e13229a9190f0a` on `phase15-guided-project-workflows`, GitHub verified identical to the 10 December audit baseline before branch creation.
+- Scope authority: [Phase 16 roadmap](./PHASE16_STUDENT500_END_TO_END_AGENTIC_ROADMAP_2026_12_11.md) and D-P16-001. Owner's fixed Phase 16-1 target is 3–5 days, focused on actually completing the Student 500 preparation flow, not full autonomous Agent execution. Use three consolidated packages A/B/C and one concentrated customer acceptance/correction cycle; no second broad audit or micro-milestone proliferation.
+- The audit report at `~/immigration_ai_document_intelligence_project_awareness_audit_2026_12_10.md` (owner-reported SHA-256 `2c93eae930bd4dbb2ad3a55a88feedd86e642361cb4437541d1aff59d456b432`) and owner/lawyer requirements documents are review references; the roadmap captures the approved scope and revised opinions. Audit 0 P0 / 9 P1 / 8 P2 / 2 P3; known source-wiring gaps are sufficient to start bounded implementation. Actual AWS incident, authenticated DB E2E and real model understanding remain unverified. Audit-reported 57 pre-existing tracked changes and unavailable isolated DB socket require a brief current preflight; do not discard or absorb local changes.
+- 16-1: automatic authorized scan/extract/interpret with common native/raster support; substantive shared Project information across Fast/Legal Check/Premium and persistent step Chats; source-grounded requirements versus applicant information and gaps; coherent step workspace and document centre; full Student 500 preparation including GS, final check, real downloadable package and official manual ImmiAccount link. Allow parallel steps and document reuse. Buttons/manual form edits are acceptable. Detailed verified form-aligned summary optional. No extension or external automation.
+- 16-2/3/4 are flexible-priority workstreams after 16-1, not a fixed sequence. Lawyer/intermediary requirements may move 16-4 ahead of Agent work; do not wait for them to begin 16-1. Decide next scope/order explicitly at owner closeout.
+- Existing AWS restricted test deployment :55 / source `db502440fffc9d430d3bd548599377723f691149` and Phase 15 limitations remain; no new AWS readback or deployment. Preserve trust/provenance, Project and actor boundaries, preventive privacy for expanded context, existing legal modes, and professional/external authority. No code/migrations/environment changes or implementation prompt dispatch by this planning commit.
+
+**Next action:** owner fetches and safely switches to the new branch, verifies local/remote HEAD and worktree, then commissions bounded English Codex task packets using the roadmap. Read top-of-file current records, AGENTS.md and relevant source/contracts only. The older instruction to wait for lawyer feedback is superseded for Phase 16-1; earlier records below are historical. No runtime/release authorization follows automatically.
+<!-- END PHASE16_PLANNING_HANDOFF_2026_12_11 -->
+
+---
+
 ## F01 AWS Project Documents deployment closeout (2026-12-07)
 
 **Status:** `AWS_PROJECT_DOCUMENTS_RESTRICTED_DEPLOYMENT_PASS / OWNER_UPLOAD_ENTRY_OBSERVED / LIVE_DOCUMENT_E2E_PENDING / WAITING_FOR_LAWYER_FEEDBACK`.
