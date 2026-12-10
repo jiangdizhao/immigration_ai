@@ -1,3 +1,17 @@
+<!-- BEGIN PHASE16_1_PLAN_2026_12_11 -->
+## Current milestone — Phase 16-1: Student 500 end-to-end preparation (2026-12-11)
+
+`PHASE16_ROADMAP_OWNER_APPROVED / PHASE16_1_PLANNED / IMPLEMENTATION_NOT_STARTED / LIVE_PRODUCTION_NO_GO`. Branch `phase16-student500-end-to-end-agent`, parent `86e381f046a64a3c1f641ad8e9e13229a9190f0a`.
+
+Scope authority: [Phase 16 roadmap](./PHASE16_STUDENT500_END_TO_END_AGENTIC_ROADMAP_2026_12_11.md); [D-P16-001](./DECISIONS.md#d-p16-001--student-500-first-flexible-subsequent-agent-and-professional-workstreams). Fixed owner target 3–5 days, not an engineering duration guarantee. Three coherent implementation packages (A: automated documents and authorized shared knowledge including step Chat identity; B: Student 500 workflow, sourced requirements and workspace; C: final package, manual ImmiAccount handoff and integrated acceptance), with first three days targeted for implementation/integration and days 4–5 for concentrated acceptance/corrections and separately approved release. Mandatory automatic processing, common text/raster formats, substantive cross-step and cross-mode information access, actual editable workflow, official standard/applicant/gap comparison, document centre, GS and other required artifacts, real export and official login. Exact form-aligned summary optional. No Chrome extension, new professional UI, or high-autonomy Agent requirement in 16-1.
+
+Acceptance: roadmap V01–V12, complete and incomplete/conflicting synthetic applicant journeys, essential safety/authorization and affected regression checks; actual authenticated persistence and owner-authorized model validation, not only mocked provider captures. Prior audit's unavailable test socket and dirty checkout require a short preflight. No repeated comprehensive audit. Existing release limitations remain.
+
+Next after 16-1: owner chooses order/scope of 16-2/16-3/16-4 based on business feedback and actual dependencies; professional work may come next. This milestone record is planning only; no implementation prompt dispatched or environment changed.
+<!-- END PHASE16_1_PLAN_2026_12_11 -->
+
+---
+
 ## F01 M2 — consolidated correction review (2026-12-06)
 
 `F01_M2_CORRECTION_REVIEW_REQUIRED`. F01 has reached its consolidated correction review boundary. See the [M2 correction record](./tasks/PHASE15_F01_M2_CORRECTION_RECORD.md) for the correction scope and owner evidence. Any further live validation or Git integration requires owner authorization. `PHASE15_CLOSED_WITH_LIMITATIONS` and `LIVE_PRODUCTION_NO_GO` remain in effect.
