@@ -29,18 +29,31 @@ export function locateGuidanceControl(
   region: HTMLElement,
   destination: GuidanceDestination
 ): (() => void) | null {
-  const element = Array.from(
-    region.querySelectorAll<HTMLElement>("[data-testid]")
-  ).find(
+  const controls = Array.from(
+    region.querySelectorAll<HTMLElement>(
+      "[data-testid], [data-guidance-control]"
+    )
+  );
+  const element = controls.find(
     (entry) =>
-      entry.dataset.testid === destination.control &&
+      (entry.dataset.testid === destination.control ||
+        entry.dataset.guidanceControl === destination.control) &&
       (!destination.resultId ||
         entry.closest<HTMLElement>("[data-guidance-result]")?.dataset
           .guidanceResult === destination.resultId)
   );
   if (!element) {
+    if (destination.revealControl) {
+      const opener = controls.find(
+        (entry) => entry.dataset.testid === destination.revealControl
+      );
+      if (opener instanceof HTMLButtonElement && !opener.disabled) {
+        opener.click();
+      }
+    }
     return null;
   }
+  if (element.matches(":disabled")) return null;
   for (
     let parent: HTMLElement | null = element;
     parent && parent !== region;

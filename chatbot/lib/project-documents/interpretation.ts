@@ -9,12 +9,24 @@ export const interpretationFieldLabels = {
   birth_date: ["Date of birth", "出生日期"],
   citizenship: ["Citizenship", "国籍"],
   residence: ["Current residence", "当前居住地"],
+  passport_name: ["Name on the passport", "护照姓名"],
+  passport_country: ["Passport issuing country", "护照签发国"],
+  passport_number: ["Passport number", "护照号码"],
+  passport_expiry: ["Passport expiry date", "护照到期日"],
+  education_record: ["One complete education record", "一段完整学历经历"],
+  employment_record: ["One complete employment record", "一段完整工作经历"],
   education_institution: ["Previous institution", "以往就读院校"],
   qualification: ["Previous qualification", "已获学历"],
   major: ["Previous field of study", "以往所学专业"],
   education_period: ["Previous study period", "以往学习期间"],
   graduation_date: ["Graduation date", "毕业日期"],
   academic_average: ["Academic average", "学业平均成绩"],
+  english_reported_proficiency: [
+    "Self-reported English proficiency",
+    "自报英语水平",
+  ],
+  english_planned_exam: ["Planned English examination", "计划参加的英语考试"],
+  funding_intentions: ["Intended sources of funds", "拟用资金来源"],
   english_test: ["English test", "英语考试"],
   english_date: ["English test date", "英语考试日期"],
   english_overall: ["Overall English score", "英语总分"],
@@ -32,6 +44,26 @@ export const interpretationFieldLabels = {
   intended_school: ["Intended institution", "计划就读院校"],
   intended_course: ["Intended course", "计划就读课程"],
   intended_intake: ["Intended intake", "计划入学时间"],
+  coe_provider: ["Provider named in the CoE or offer", "录取或 CoE 所列院校"],
+  coe_course: ["Course named in the CoE or offer", "录取或 CoE 所列课程"],
+  course_start: [
+    "Course start date on the CoE or offer",
+    "录取或 CoE 所列开课日期",
+  ],
+  course_end: [
+    "Course end date on the CoE or offer",
+    "录取或 CoE 所列结课日期",
+  ],
+  course_cricos: ["Course CRICOS code", "课程 CRICOS 编号"],
+  coe_reference: ["CoE reference number", "CoE 编号"],
+  tuition_outstanding_aud: [
+    "Explicit outstanding tuition after payments in AUD",
+    "已扣款的澳元待付学费",
+  ],
+  oshc_provider: ["OSHC insurer", "OSHC 保险公司"],
+  oshc_policy: ["OSHC policy reference", "OSHC 保单编号"],
+  oshc_start: ["OSHC cover start date", "OSHC 保障起始日期"],
+  oshc_end: ["OSHC cover end date", "OSHC 保障结束日期"],
   study_reason: ["Reasons for study", "学习原因"],
   career_plan: ["Career intentions", "职业计划"],
 } as const;
@@ -43,6 +75,9 @@ export const interpretationDocumentLabels = {
   english_result: ["English result", "英语成绩"],
   funding_declaration: ["Funding declaration", "资金支持声明"],
   study_plan: ["Study plan", "学习计划"],
+  coe_record: ["Offer or CoE record", "录取或 CoE 记录"],
+  passport: ["Passport information", "护照资料"],
+  oshc: ["OSHC record", "OSHC 记录"],
   other: ["Other document", "其他文件"],
 } as const;
 
@@ -68,15 +103,12 @@ const interpretationField = z
 
 export const documentInterpretationOutput = z
   .object({
-    documentType: z.enum([
-      "resume",
-      "qualification",
-      "transcript",
-      "english_result",
-      "funding_declaration",
-      "study_plan",
-      "other",
-    ]),
+    documentType: z.enum(
+      Object.keys(interpretationDocumentLabels) as [
+        keyof typeof interpretationDocumentLabels,
+        ...(keyof typeof interpretationDocumentLabels)[],
+      ]
+    ),
     subject: z.enum([
       "applicant",
       "sponsor_about_applicant",
@@ -99,6 +131,8 @@ export type InterpretationFieldKey = z.infer<typeof fieldKey>;
 export type InterpretationSection = { ordinal: number; excerpt: string };
 
 const prospectiveFields: readonly InterpretationFieldKey[] = [
+  "english_planned_exam",
+  "funding_intentions",
   "intended_school",
   "intended_course",
   "intended_intake",
@@ -110,6 +144,21 @@ export function canReviewInterpretationField(
   document: Pick<DocumentInterpretation, "documentType">,
   key: InterpretationFieldKey
 ) {
+  if (key.startsWith("passport_")) return document.documentType === "passport";
+  if (key.startsWith("oshc_")) return document.documentType === "oshc";
+  if (
+    [
+      "coe_provider",
+      "coe_course",
+      "course_start",
+      "course_end",
+      "course_cricos",
+      "coe_reference",
+      "tuition_outstanding_aud",
+    ].includes(key)
+  ) {
+    return document.documentType === "coe_record";
+  }
   if (key === "study_reason" || key === "career_plan") {
     return (
       document.documentType === "study_plan" ||
@@ -118,7 +167,7 @@ export function canReviewInterpretationField(
   }
   return (
     !prospectiveFields.includes(key) ||
-    ["study_plan", "resume", "funding_declaration"].includes(
+    ["study_plan", "resume", "funding_declaration", "english_result"].includes(
       document.documentType
     )
   );
@@ -169,6 +218,10 @@ export const reviewedDocumentFields = z
         ordinal: z.number().int().positive(),
       }),
       corrected: z.boolean(),
+      extracted: z.literal(true).optional(),
+      suggestionStatus: z
+        .enum(["checking", "unavailable", "supported", "clarification"])
+        .optional(),
     })
   )
   .max(288);
@@ -184,6 +237,64 @@ function matchingText(value: string) {
     .trim();
 }
 
+export function restrictClippedInterpretation(
+  proposal: DocumentInterpretation,
+  legacyClippedSections: readonly InterpretationSection[]
+) {
+  const clipped = new Map(
+    legacyClippedSections.map(({ ordinal, excerpt }) => [
+      ordinal,
+      matchingText(excerpt),
+    ])
+  );
+  const uncertainFields = new Set(proposal.uncertainFields);
+  for (const field of proposal.fields) {
+    const value = matchingText(field.value);
+    const supportingQuotes = field.sources.filter(({ quote }) =>
+      matchingText(quote).includes(value)
+    );
+    if (
+      supportingQuotes.length &&
+      supportingQuotes.every(({ ordinal, quote }) => {
+        const source = clipped.get(ordinal);
+        const exactQuote = matchingText(quote);
+        return (
+          source?.endsWith(exactQuote) &&
+          exactQuote.endsWith(value) &&
+          /[\p{L}\p{N}]$/u.test(value)
+        );
+      })
+    )
+      uncertainFields.add(field.key);
+  }
+  return { ...proposal, uncertainFields: [...uncertainFields] };
+}
+
+function supportsWholeValue(text: string, quote: string, value: string) {
+  if (!value) return false;
+  const token = /[\p{Script=Latin}\p{N}]/u;
+  for (
+    let start = text.indexOf(quote);
+    start !== -1;
+    start = text.indexOf(quote, start + 1)
+  ) {
+    for (
+      let offset = quote.indexOf(value);
+      offset !== -1;
+      offset = quote.indexOf(value, offset + 1)
+    ) {
+      const before = text.charAt(start + offset - 1);
+      const after = text.charAt(start + offset + value.length);
+      if (
+        !(token.test(value.charAt(0)) && token.test(before)) &&
+        !(token.test(value.at(-1) ?? "") && token.test(after))
+      )
+        return true;
+    }
+  }
+  return false;
+}
+
 export function validateInterpretation(
   result: unknown,
   sections: readonly InterpretationSection[],
@@ -195,13 +306,32 @@ export function validateInterpretation(
   );
   const uncertainFields = new Set(parsed.uncertainFields);
   const seen = new Set<string>();
-  const fields = parsed.fields.filter((field) => {
+  const anchored = parsed.fields.map((field) => ({
+    ...field,
+    sources: field.sources.map((source) => {
+      const excerpt = excerpts.get(source.ordinal);
+      if (!excerpt || excerpt.includes(matchingText(source.quote)))
+        return source;
+      // PDF extraction can put a space before a sentence delimiter. Keep only
+      // the exact contiguous prefix and let the regular value and source
+      // checks validate it. Internal wording and punctuation stay untouched.
+      const quote = source.quote.replace(/[.!?。！？]$/u, "").trimEnd();
+      return quote.length >= 2 && excerpt.includes(matchingText(quote))
+        ? { ...source, quote }
+        : source;
+    }),
+  }));
+  const fields = anchored.filter((field) => {
     const sourcesAreExact = field.sources.every((source) =>
       excerpts.get(source.ordinal)?.includes(matchingText(source.quote))
     );
     const value = matchingText(field.value);
     const sourcesContainValue = field.sources.some((source) =>
-      matchingText(source.quote).includes(value)
+      supportsWholeValue(
+        excerpts.get(source.ordinal) ?? "",
+        matchingText(source.quote),
+        value
+      )
     );
     if (
       !canReviewInterpretationField(parsed, field.key) ||

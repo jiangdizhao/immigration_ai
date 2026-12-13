@@ -1,7 +1,11 @@
 "use client";
 
 import { ChevronRight, MessageSquarePlus } from "lucide-react";
-import type { ProjectConversationStageKey } from "@/lib/projects/stage-keys";
+import {
+  type ProjectConversationStageKey,
+  STUDENT_500_CHAT_STAGES,
+} from "@/lib/projects/stage-keys";
+import { student500StepNames } from "@/lib/student-500/workspace-requirements";
 import type {
   ProjectStage,
   ProjectStageKey,
@@ -39,6 +43,7 @@ export function ProjectWorkspaceNav({
   stageChatError,
   stages,
   view,
+  student500WorkflowLocale,
 }: {
   activeStageChatKey: ProjectConversationStageKey | null;
   copy: NavCopy;
@@ -49,6 +54,7 @@ export function ProjectWorkspaceNav({
   stageChatError: string | null;
   stages: readonly ProjectStage[];
   view: ProjectWorkspaceView;
+  student500WorkflowLocale?: string;
 }) {
   return (
     <nav
@@ -59,6 +65,31 @@ export function ProjectWorkspaceNav({
       <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
         {copy.navStages}
       </h3>
+      {student500WorkflowLocale ? (
+        <ul className="space-y-1">
+          {STUDENT_500_CHAT_STAGES.map((step) => (
+            <li key={step}>
+              <button
+                aria-current={activeStageChatKey === step ? "step" : undefined}
+                className="w-full rounded-md px-2 py-1.5 text-left text-xs font-medium hover:bg-slate-200 aria-[current=step]:bg-blue-100 aria-[current=step]:text-blue-950 disabled:opacity-60"
+                data-testid={`project-student500-step-${step}`}
+                disabled={navigationBusy || pendingStageChatKey !== null}
+                onClick={() => onOpenStageChat(step)}
+                type="button"
+              >
+                {
+                  student500StepNames[step][
+                    student500WorkflowLocale.startsWith("zh") ? 1 : 0
+                  ]
+                }
+                {pendingStageChatKey === step
+                  ? ` · ${copy.stepChatOpening}`
+                  : ""}
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
       <ul className="space-y-1">
         {stages.map((stage) => {
           const selected = stage.view === view;

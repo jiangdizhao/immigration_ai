@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ProjectPreparationProgress } from "@/components/project-preparation-progress";
+import { student500SavedProgress } from "@/lib/student-500/preparation-details";
 import {
   type BusinessSave,
   courseGuidePhase,
@@ -16,6 +17,7 @@ import {
   buildProjectJourney,
   parseProjectStateResponse,
 } from "./project-journey";
+import { student500TaskGuidance } from "./student-500-task-guidance";
 import {
   projectPlatformActions,
   readProjectNavigationSelection,
@@ -386,7 +388,19 @@ test("Student 500-only external CoE route has no School prerequisite and preserv
   const study = studentTasks.find(
     (entry) => entry.stepKey === "study_evidence_coe"
   );
-  assert.equal(studentTasks.length, 7);
+  assert.equal(studentTasks.length, 11);
+  assert.ok(
+    studentTasks.some((entry) => entry.stepKey === "identity_contact_family")
+  );
+  assert.ok(
+    studentTasks.some(
+      (entry) => entry.stepKey === "education_employment_history"
+    )
+  );
+  assert.ok(studentTasks.some((entry) => entry.stepKey === "english_evidence"));
+  assert.ok(
+    studentTasks.some((entry) => entry.stepKey === "preparation_package")
+  );
   assert.equal(study?.applicability, "applicable");
   assert.equal(study?.progress, "needs_information");
   assert.equal(study?.dependencies.length, 0);
@@ -1406,7 +1420,7 @@ test("E2 projection scales locally without introducing a second Project State re
     assert.equal(
       result.tasks.filter((entry) => entry.workflowKind === "student_500")
         .length,
-      7
+      11
     );
   }
   const firstJourneyBytes = measurements[0]?.journeyBytes ?? 0;
@@ -1636,22 +1650,18 @@ test("a current Student 500 snapshot continues preparation until a task is selec
   const continuation = projectGuidance(journey, visa, genuineStudent, save);
   assert.equal(
     continuation?.destination?.control,
-    "submission-package-section"
-  );
-  assert.equal(
-    continuation?.alternative?.destination.control,
     "prep-artifact-snapshot-visa-a-1"
   );
   assert.equal(
     projectGuidance(journey, visa, financial)?.title[0],
-    "Record your financial preparation"
+    "Review financial information"
   );
   assert.equal(
     projectGuidance(journey, visa, financial, {
       ...save,
       artifactId: "snapshot-visa-a-0",
     })?.destination?.control,
-    "student500-financial-open"
+    "student500-step-student500_finance"
   );
   assert.equal(
     currentBusinessSave(journey, visa, { ...save, targetId: "visa-b" }),
@@ -1701,7 +1711,7 @@ test("course guidance follows the scoped research and pending form state", () =>
   };
   for (const [overrides, expected, control] of [
     [{ current: false }, "review", "course-research-workspace"],
-    [{ candidate: false }, "candidate", "course-candidates"],
+    [{ candidate: false }, "candidate", "course-result-choices"],
     [{ destination: false }, "destination", "course-save-destination"],
     [{ intakeReviewed: false }, "intake", "course-intake"],
     [{}, "preview", "course-preview-action"],
@@ -1821,7 +1831,7 @@ test("unavailable document processing offers preparation without looping to the 
   assert.equal(guidance?.upload, undefined);
   assert.match(
     guidance?.reason[0] ?? "",
-    /No further action for this requirement/
+    /The document requirement remains open/
   );
   assert.equal(guidance?.alternative, undefined);
   assert.equal(guidance?.assistance?.destination.nodeId, node.id);
@@ -1943,13 +1953,17 @@ test("a Project answer binds navigation to current missing circumstances and nev
   const recommended = recommendedProjectGuidance(before);
   assert.equal(recommended?.destination?.control, "student500-edit-open");
   assert.equal(recommended?.destination?.openForm, true);
-  assert.match(
+  assert.match(recommended?.reason[0] ?? "", /Accompanying family members/u);
+  assert.match(recommended?.reason[1] ?? "", /随行家庭成员/u);
+  assert.doesNotMatch(
     recommended?.reason[0] ?? "",
-    /Accompanying family members.*Visa history declaration.*Overseas Student Health Cover/u
+    /Visa history declaration|Overseas Student Health Cover/u
   );
-  assert.match(
-    recommended?.reason[1] ?? "",
-    /随行家庭成员.*签证历史声明.*海外学生健康保险/u
+  assert.equal(
+    before.workflowProjection.tasks.find(
+      ({ taskId }) => taskId === recommended?.destination?.taskId
+    )?.stepKey,
+    "identity_contact_family"
   );
   const offered = projectPlatformActions(before).slice(0, 8);
   const scope = { projectId: id, projectRevision: project.revision, chatId };
@@ -2055,4 +2069,113 @@ test("preparation counts never count route navigation entries as additional visa
     html,
     /Current GS drafts and preparation summaries<\/dt><dd[^>]*>2<\/dd>/u
   );
+});
+
+test("the dedicated Student 500 Guide scopes actions and continues in rail order", () => {
+  const applicationId = "visa-guide";
+  const savedProgress = student500SavedProgress({
+    provider: "Synthetic provider",
+    course: "Synthetic course",
+    courseStart: "2027-07-01",
+    courseEnd: "2029-06-30",
+    studyObjective: "Study objective",
+    englishTest: "IELTS Academic",
+    englishScore: "7.0",
+    englishDate: "2026-10-01",
+  });
+  const journeyFor = (missing: string[], coeStatus: string) =>
+    buildProjectJourney(
+      state({
+        students: [
+          {
+            ...student({
+              id: applicationId,
+              route: missing.includes("study_evidence_route")
+                ? null
+                : "existing_coe",
+              coeStatus,
+              missing,
+            }),
+            savedProgress,
+          },
+        ],
+        preparations: [preparation({ applicationId, drafts: 1 })],
+      })
+    );
+  const read = (journey: ReturnType<typeof journeyFor>, step: string) => {
+    const node = journey.nodes.find(
+      (entry) => entry.targetId === applicationId
+    );
+    const task = journey.workflowProjection.tasks.find(
+      (entry) => entry.targetId === applicationId && entry.stepKey === step
+    );
+    assert.ok(node && task);
+    return student500TaskGuidance(journey, node, task);
+  };
+
+  const gaps = journeyFor(
+    ["study_evidence_route", "as_of_date", "english_evidence"],
+    "unknown"
+  );
+  const planning = read(gaps, "visa_planning");
+  assert.equal(
+    planning?.current.destination?.control,
+    "student500-edit-as-of-date"
+  );
+  assert.equal(
+    planning?.current.destination?.revealControl,
+    "student500-edit-open"
+  );
+  assert.equal(
+    planning?.next?.destination?.control,
+    "student500-gap-identity_details"
+  );
+  const identity = read(gaps, "identity_contact_family");
+  assert.equal(
+    identity?.current.destination?.control,
+    "student500-gap-identity_details"
+  );
+  assert.equal(
+    identity?.next?.destination?.control,
+    "student500-edit-entry-route"
+  );
+  const study = read(gaps, "study_evidence_coe");
+  assert.equal(
+    study?.current.destination?.control,
+    "student500-edit-entry-route"
+  );
+  assert.equal(
+    study?.next?.destination?.control,
+    "student500-field-educationHistory"
+  );
+  assert.equal(
+    read(gaps, "english_evidence")?.current.destination?.control,
+    "student500-evidence-declaration"
+  );
+
+  const saved = journeyFor([], "reported_not_held");
+  assert.equal(read(saved, "visa_planning")?.current.destination, undefined);
+  assert.equal(read(saved, "study_evidence_coe")?.current.category, "wait");
+  assert.equal(
+    read(saved, "study_evidence_coe")?.current.destination,
+    undefined
+  );
+  assert.equal(
+    read(saved, "study_evidence_coe")?.next?.destination?.control,
+    "student500-field-educationHistory"
+  );
+  assert.equal(read(saved, "english_evidence")?.current.destination, undefined);
+  assert.equal(
+    read(saved, "financial_capacity")?.current.destination?.control,
+    "student500-gap-finance_details"
+  );
+  assert.equal(
+    read(saved, "genuine_student_preparation")?.current.destination?.control,
+    "student500-gs-responses"
+  );
+  assert.equal(
+    read(saved, "pre_lodgement")?.next?.destination?.control,
+    "student500-download-package"
+  );
+  assert.equal(read(saved, "preparation_package")?.next, undefined);
 });

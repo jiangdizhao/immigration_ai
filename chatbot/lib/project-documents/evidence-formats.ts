@@ -6,16 +6,14 @@ import {
 } from "@/lib/matter-documents/processing/text";
 import type { ProcessingResult } from "@/lib/matter-documents/processing/types";
 
-/**
- * Phase 14-B: Project Document evidence reuses the Phase 12 native parser core for
- * the prioritized customer formats instead of the previous text/JSON/CSV-only gate.
- *
- * Only native extraction is wired. A scanned/image-only PDF is reported as an
- * incomplete native run (`needs_review`/`vision_required` maps to `partial`) rather
- * than being silently OCR'd, because Project evidence must stay exactly reproducible
- * and provenance-linked. No vision/OCR call is made here.
- */
-export type ProjectEvidenceFormat = "text" | "json" | "csv" | "docx" | "pdf";
+export type ProjectEvidenceFormat =
+  | "text"
+  | "json"
+  | "csv"
+  | "docx"
+  | "pdf"
+  | "jpeg"
+  | "png";
 
 export type ProjectEvidenceFormatRule = {
   format: ProjectEvidenceFormat;
@@ -31,7 +29,13 @@ const RULES: Record<string, ProjectEvidenceFormatRule> = {
   [MATTER_DOCUMENT_MIME.csv]: { format: "csv", maxBytes: 2 * MIB },
   [MATTER_DOCUMENT_MIME.docx]: { format: "docx", maxBytes: 8 * MIB },
   [MATTER_DOCUMENT_MIME.pdf]: { format: "pdf", maxBytes: 8 * MIB },
+  [MATTER_DOCUMENT_MIME.jpeg]: { format: "jpeg", maxBytes: 8 * MIB },
+  [MATTER_DOCUMENT_MIME.png]: { format: "png", maxBytes: 8 * MIB },
 };
+
+export function supportsProjectOcr(format: ProjectEvidenceFormat | undefined) {
+  return format === "pdf" || format === "jpeg" || format === "png";
+}
 
 export function projectEvidenceFormat(
   canonicalMime: string
@@ -57,9 +61,33 @@ export async function parseProjectEvidenceDocument(input: {
     return null;
   }
   if (
-    process.env.NODE_ENV === "production" &&
-    (rule.format === "pdf" || rule.format === "docx")
+    rule.format === "pdf" ||
+    rule.format === "jpeg" ||
+    rule.format === "png"
   ) {
+    const { projectDocumentOcr } = await import("./local-ocr");
+    if (rule.format !== "pdf") {
+      const { extractImage } = await import(
+        "@/lib/matter-documents/processing/vision"
+      );
+      return extractImage({
+        bytes: input.bytes,
+        mediaType: rule.format === "jpeg" ? "image/jpeg" : "image/png",
+        vision: projectDocumentOcr,
+        signal: AbortSignal.timeout(10_000),
+      });
+    }
+    const { processMatterDocument } = await import(
+      "@/lib/matter-documents/processing/registry"
+    );
+    return processMatterDocument({
+      format: "pdf",
+      bytes: input.bytes,
+      documentId: "project-document",
+      vision: projectDocumentOcr,
+    });
+  }
+  if (process.env.NODE_ENV === "production" && rule.format === "docx") {
     // Reuse the packaged native worker so the Next server bundle does not try
     // to load PDF.js and its worker as in-process dependencies.
     const { runParserWorker } = await import(
@@ -87,12 +115,6 @@ export async function parseProjectEvidenceDocument(input: {
         "@/lib/matter-documents/processing/office"
       );
       return await extractDocx(input.bytes);
-    }
-    case "pdf": {
-      const { extractPdf } = await import(
-        "@/lib/matter-documents/processing/pdf"
-      );
-      return await extractPdf({ bytes: input.bytes });
     }
     default:
       return null;

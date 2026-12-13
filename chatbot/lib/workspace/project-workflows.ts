@@ -22,6 +22,19 @@ export const PROJECT_WORKFLOW_KINDS = [
 ] as const;
 export type ProjectWorkflowKind = (typeof PROJECT_WORKFLOW_KINDS)[number];
 
+export const STUDENT_500_TASK_ORDER = [
+  "visa_planning",
+  "identity_contact_family",
+  "study_evidence_coe",
+  "education_employment_history",
+  "english_evidence",
+  "financial_capacity",
+  "conditional_supporting_requirements",
+  "genuine_student_preparation",
+  "pre_lodgement",
+  "preparation_package",
+] as const;
+
 export const PROJECT_WORKFLOW_STEP_KEYS = [
   "project_goal",
   "workflow_scope",
@@ -38,11 +51,15 @@ export const PROJECT_WORKFLOW_STEP_KEYS = [
   "offer_coe_evidence",
   "external_handoff",
   "visa_planning",
+  "identity_contact_family",
+  "education_employment_history",
   "study_evidence_coe",
-  "genuine_student_preparation",
+  "english_evidence",
   "financial_capacity",
+  "genuine_student_preparation",
   "conditional_supporting_requirements",
   "pre_lodgement",
+  "preparation_package",
   "lodgement_events",
 ] as const;
 export type ProjectWorkflowStepKey =
@@ -231,9 +248,18 @@ export const PROJECT_WORKFLOW_DEFINITIONS: readonly ProjectWorkflowDefinitionV1[
     ...(
       [
         ["visa_planning", "no_visa_eligibility_or_plan_completion_field_in_m1"],
+        ["identity_contact_family", "saved_identity_and_family_details"],
+        [
+          "education_employment_history",
+          "saved_education_and_employment_history",
+        ],
         [
           "study_evidence_coe",
           "current_independently_verified_coe_context_and_matching_m1_outcome",
+        ],
+        [
+          "english_evidence",
+          "reported_english_result_and_documentary_evidence",
         ],
         [
           "genuine_student_preparation",
@@ -248,6 +274,7 @@ export const PROJECT_WORKFLOW_DEFINITIONS: readonly ProjectWorkflowDefinitionV1[
           "current_conditional_requirements_not_in_m1",
         ],
         ["pre_lodgement", "no_current_comprehensive_pre_lodgement_check_in_m1"],
+        ["preparation_package", "preparation_export_with_remaining_gaps"],
         ["lodgement_events", "no_government_lodgement_or_receipt_source_in_m1"],
       ] as const
     ).map(([stepKey, completionRuleId]) => ({
@@ -1160,15 +1187,7 @@ function student500Tasks(
     targetId,
     application.provenance.revision
   );
-  const stepKeys = [
-    "visa_planning",
-    "study_evidence_coe",
-    "genuine_student_preparation",
-    "financial_capacity",
-    "conditional_supporting_requirements",
-    "pre_lodgement",
-    "lodgement_events",
-  ] as const;
+  const stepKeys = [...STUDENT_500_TASK_ORDER, "lodgement_events"] as const;
   if (archivedStudent(application)) {
     return archivedTargetTasks({
       state,
@@ -1215,6 +1234,25 @@ function student500Tasks(
           revision: ownRevision,
         })
   );
+
+  for (const stepKey of [
+    "identity_contact_family",
+    "education_employment_history",
+  ] as const) {
+    tasks.push(
+      applicableTask({
+        projectId: state.project.id,
+        workflowKind: "student_500",
+        stepKey,
+        targetKind,
+        targetId,
+        revision: ownRevision,
+        progress: "in_progress",
+        reasonCodes: [],
+        responsibleActor: actor,
+      })
+    );
+  }
 
   const prepCapability = sourceCapability(state, "student500Preparation");
   const studyContext = application.preparation.schoolContext;
@@ -1432,6 +1470,7 @@ function student500Tasks(
       (snapshot) => !snapshot.stale && snapshot.legalCurrentness === "current"
     );
   const legalTaskStepKeys = [
+    "english_evidence",
     "financial_capacity",
     "conditional_supporting_requirements",
     "pre_lodgement",
@@ -1460,6 +1499,19 @@ function student500Tasks(
     );
   }
 
+  tasks.push(
+    applicableTask({
+      projectId: state.project.id,
+      workflowKind: "student_500",
+      stepKey: "preparation_package",
+      targetKind,
+      targetId,
+      progress: "in_progress",
+      reasonCodes: [],
+      revision: ownRevision,
+      responsibleActor: actor,
+    })
+  );
   tasks.push(
     unavailableTask({
       projectId: state.project.id,
@@ -1540,7 +1592,52 @@ function student500Tasks(
     }
   }
 
-  return tasks;
+  const progress = application.savedProgress;
+  const indicators: Partial<Record<ProjectWorkflowStepKey, string>> = {
+    visa_planning: application.missingInformationCodes.includes("as_of_date")
+      ? "application_date_needed"
+      : "planning_information_recorded",
+    identity_contact_family: progress
+      ? progress.identity
+        ? "passport_information_recorded"
+        : "passport_information_needed"
+      : undefined,
+    education_employment_history: progress
+      ? progress.education
+        ? "history_recorded"
+        : "history_needed"
+      : undefined,
+    study_evidence_coe:
+      application.coeStatus === "reported_held"
+        ? "coe_reported"
+        : "study_evidence_needed",
+    english_evidence: progress
+      ? progress.english
+        ? "english_result_recorded"
+        : "english_details_needed"
+      : undefined,
+    financial_capacity: progress
+      ? progress.funding
+        ? "funding_recorded"
+        : "funding_needs_clarification"
+      : undefined,
+    conditional_supporting_requirements: progress
+      ? progress.insurance
+        ? "cover_recorded"
+        : "cover_details_needed"
+      : undefined,
+    genuine_student_preparation: hasCurrentDraft
+      ? "draft_available"
+      : "draft_needs_completion",
+    pre_lodgement: "review_outstanding_items",
+    preparation_package: "download_preparation_materials",
+  };
+  return tasks.map((entry) => {
+    const indicator = indicators[entry.stepKey];
+    return indicator
+      ? { ...entry, reasonCodes: [...entry.reasonCodes, indicator] }
+      : entry;
+  });
 }
 
 function unavailableSourceTask(

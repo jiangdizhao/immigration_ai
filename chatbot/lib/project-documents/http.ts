@@ -8,6 +8,7 @@ import {
   validateMatterDocument,
 } from "@/lib/matter-documents/validation";
 import { actionProposalSameOrigin } from "@/lib/workspace/action-proposal-origin";
+import type { ProjectDocumentInterpretationState } from "@/lib/workspace/project-documents-view";
 import {
   DOCUMENT_INTERPRETATION_NOTICE,
   type DocumentInterpretation,
@@ -19,10 +20,16 @@ import {
   reviewedDocumentFields,
 } from "./interpretation";
 import {
+  type DocumentVerificationView,
+  verificationView,
+} from "./semantic-verification";
+import {
   MAX_PROJECT_DOCUMENT_CONTENT_PAGES,
   MAX_PROJECT_EVIDENCE_CANDIDATES,
   MAX_PROJECT_EVIDENCE_EXCERPT_CHARS,
+  PROJECT_DOCUMENT_AI_NOTICE_VERSION,
   PROJECT_DOCUMENT_CONTENT_PAGE_SIZE,
+  PROJECT_DOCUMENT_DOWNLOAD_NOTICE_VERSION,
   PROJECT_DOCUMENT_IMPORT_NOTICE_VERSION,
   type ProjectDocumentContentPage,
   type ProjectDocumentFactRecognition,
@@ -77,6 +84,7 @@ export type ProjectDocumentPublicMetadata = {
   assetId: string;
   versionId: string;
   versionNumber: number;
+  currentVersion?: boolean;
   lifecycle: "active" | "withdrawn" | "deletion_pending" | "deleted";
   originKind: "direct_upload" | "explicit_chat_import";
   canonicalMime: string;
@@ -85,8 +93,12 @@ export type ProjectDocumentPublicMetadata = {
   storageStatus: "pending" | "stored" | "failed" | "cleanup_pending";
   securityStatus: "pending" | "clean" | "rejected" | "failed";
   processingAvailable?: boolean;
+  aiGrantId?: string;
+  downloadAvailable?: boolean;
+  grantControlsAvailable?: boolean;
   createdAt?: string;
   processing?: ProjectDocumentProcessingSummary;
+  interpretationStatus?: ProjectDocumentInterpretationState;
 };
 
 export type ProjectDocumentOperationResponse = {
@@ -121,6 +133,9 @@ export interface ProjectDocumentCustomerApplication {
   reviewedInformation?(input: {
     actorUserId: string;
     projectId: string;
+    requireProjectAiConsent?: boolean;
+    includeAuthorizedProposals?: boolean;
+    includeProvisionalSuggestions?: boolean;
   }): Promise<ReviewedDocumentField[]>;
   interpretation?(input: {
     actorUserId: string;
@@ -129,10 +144,14 @@ export interface ProjectDocumentCustomerApplication {
     versionId: string;
     runId: string;
     interpret: boolean;
+    verificationAction?: "start" | "recover";
+    verificationRecoveryToken?: string;
+    requireProjectAiConsent?: boolean;
     review?: { revision: number; entries: InterpretationReview };
   }): Promise<{
     status: string;
     proposal?: DocumentInterpretation;
+    verification?: DocumentVerificationView;
     review?: InterpretationReview;
     reviewRevision?: number;
   } | null>;
@@ -140,7 +159,12 @@ export interface ProjectDocumentCustomerApplication {
     actorUserId: string;
     projectId: string;
     limit: number;
+    offset?: number;
   }): Promise<ProjectDocumentPublicMetadata[]>;
+  uploadProjectRevision?(input: {
+    actorUserId: string;
+    projectId: string;
+  }): Promise<number>;
   createDirectUpload(input: {
     actorUserId: string;
     projectId: string;
@@ -153,6 +177,8 @@ export interface ProjectDocumentCustomerApplication {
     sha256: string;
     bytes: Uint8Array;
     localConsent?: true;
+    projectAiConsent?: true;
+    ownerDownloadConsent?: true;
   }): Promise<ProjectDocumentOperationResponse>;
   issueImportConsentAcknowledgement(input: {
     actorUserId: string;
@@ -209,6 +235,21 @@ export interface ProjectDocumentCustomerApplication {
     securityStatus: "pending" | "clean" | "rejected" | "failed";
     projectRevision: number;
   }>;
+  processDocument?(input: {
+    actorUserId: string;
+    projectId: string;
+    assetId: string;
+    versionId: string;
+  }): Promise<{
+    securityStatus: ProjectDocumentOperationResponse["securityStatus"];
+    projectRevision: number;
+    interpretationStatus?: ProjectDocumentInterpretationState;
+    extraction?: Awaited<
+      ReturnType<
+        NonNullable<ProjectDocumentCustomerApplication["extractEvidence"]>
+      >
+    >;
+  }>;
   readExtractedContent?(input: {
     actorUserId: string;
     projectId: string;
@@ -231,6 +272,19 @@ export interface ProjectDocumentCustomerApplication {
     generation: number;
     projectRevision: number;
   }>;
+  authorizeExistingVersion?(input: {
+    actorUserId: string;
+    projectId: string;
+    assetId: string;
+    versionId: string;
+    purpose: "ai_context" | "download";
+    operationId: string;
+    expectedProjectRevision: number;
+  }): Promise<{
+    grantId: string;
+    projectRevision: number;
+    revokedAt: string | null;
+  }>;
   revokeCreatorGrant(input: {
     actorUserId: string;
     projectId: string;
@@ -250,6 +304,8 @@ export type ProjectDocumentHttpDependencies = {
   isRegisteredCustomer: (userId: string) => Promise<boolean>;
   schemaAvailable: () => Promise<boolean>;
   featureEnabled: () => boolean;
+  /** Readiness of authorized metadata, with live readiness as the default. */
+  catalogReadiness?: () => Promise<boolean>;
   /** Independent readiness gate for the selected runtime. */
   trustedLiveReadiness: () => Promise<boolean>;
   application: ProjectDocumentCustomerApplication | null;
@@ -257,6 +313,7 @@ export type ProjectDocumentHttpDependencies = {
   allowUser?: (userId: string) => boolean;
   uploadNotice?: { version: string; en: string; zh: string };
   publicOrigin?: string;
+  afterDocumentResponse?: (work: () => Promise<void>) => void;
   onInterpretationReviewed?: (input: {
     actorUserId: string;
     projectId: string;
@@ -336,7 +393,7 @@ const extractBodySchema = z
     operationId: OPERATION_ID,
     expectedProjectRevision: EXPECTED_REVISION,
     versionId: UUID,
-    action: z.enum(["scan", "extract"]).optional(),
+    action: z.enum(["scan", "extract", "process"]).optional(),
   })
   .strict();
 const contentPage = z
@@ -556,6 +613,9 @@ function safeMetadata(value: ProjectDocumentPublicMetadata) {
     assetId: value.assetId,
     versionId: value.versionId,
     versionNumber: value.versionNumber,
+    ...(typeof value.currentVersion === "boolean"
+      ? { currentVersion: value.currentVersion }
+      : {}),
     lifecycle: value.lifecycle,
     originKind: value.originKind,
     canonicalMime: value.canonicalMime,
@@ -571,6 +631,16 @@ function safeMetadata(value: ProjectDocumentPublicMetadata) {
       ? { processingAvailable: value.processingAvailable }
       : {}),
     ...(value.createdAt ? { createdAt: value.createdAt } : {}),
+    ...(value.grantControlsAvailable === true
+      ? { grantControlsAvailable: true }
+      : {}),
+    ...(value.aiGrantId && UUID.safeParse(value.aiGrantId).success
+      ? { aiGrantId: value.aiGrantId }
+      : {}),
+    ...(value.interpretationStatus
+      ? { interpretationStatus: value.interpretationStatus }
+      : {}),
+    ...(value.downloadAvailable === true ? { downloadAvailable: true } : {}),
     ...(value.processing &&
     value.processingAvailable === true &&
     value.lifecycle === "active" &&
@@ -649,7 +719,11 @@ export function createProjectDocumentHandlers(
     }
     let ready = false;
     try {
-      ready = deps.featureEnabled() && (await deps.trustedLiveReadiness());
+      const readiness =
+        action === "list"
+          ? (deps.catalogReadiness ?? deps.trustedLiveReadiness)
+          : deps.trustedLiveReadiness;
+      ready = deps.featureEnabled() && (await readiness());
     } catch {
       ready = false;
     }
@@ -705,6 +779,69 @@ export function createProjectDocumentHandlers(
     } as const;
   }
 
+  function scheduleDocumentVerification(
+    application: ProjectDocumentCustomerApplication,
+    target: Parameters<
+      NonNullable<ProjectDocumentCustomerApplication["interpretation"]>
+    >[0]
+  ) {
+    deps.afterDocumentResponse?.(async () => {
+      try {
+        await application.interpretation?.(target);
+      } catch {
+        // The exact-version reservation remains recoverable. Never log source data.
+      }
+    });
+  }
+
+  async function processStoredDocument(
+    application: ProjectDocumentCustomerApplication,
+    target: Parameters<
+      NonNullable<ProjectDocumentCustomerApplication["processDocument"]>
+    >[0]
+  ) {
+    if (!application.processDocument) {
+      throw new ProjectDocumentApplicationError("unavailable");
+    }
+    const result = await application.processDocument(target);
+    const extraction = result.extraction;
+    if (extraction && result.interpretationStatus === "verification_queued") {
+      scheduleDocumentVerification(application, {
+        ...target,
+        runId: extraction.runId,
+        interpret: false,
+        verificationAction: "start",
+      });
+    }
+    let proposedFacts:
+      | Awaited<ReturnType<NonNullable<typeof deps.onEvidenceRunCompleted>>>
+      | undefined;
+    if (
+      extraction &&
+      (extraction.status === "complete" || extraction.status === "partial")
+    ) {
+      proposedFacts = await deps
+        .onEvidenceRunCompleted?.({
+          actorUserId: target.actorUserId,
+          projectId: target.projectId,
+          runId: extraction.runId,
+          expectedProjectRevision: extraction.projectRevision,
+        })
+        .catch(() => undefined);
+    }
+    return {
+      ...result,
+      proposedFacts: proposedFacts
+        ? {
+            proposedCount: proposedFacts.proposedCount,
+            failedCount: proposedFacts.failedCount,
+            skipped: proposedFacts.skippedBecauseRunIncomplete,
+            recognition: proposedFacts.recognition,
+          }
+        : null,
+    };
+  }
+
   return {
     async readReviewedInformation(request: Request, projectId: string) {
       const auth = await access(request, projectId, "read");
@@ -752,6 +889,8 @@ export function createProjectDocumentHandlers(
         { versionId: string; runId: string }
       >;
       let review: z.infer<typeof interpretationReviewRequest> | undefined;
+      let verificationAction: "start" | "recover" | undefined;
+      let verificationRecoveryToken: string | undefined;
       if (interpret || reviewing) {
         const origin = request.headers.get("origin");
         const requestUrl = new URL(request.url);
@@ -778,16 +917,32 @@ export function createProjectDocumentHandlers(
             parsed = result;
             review = result.success ? result.data.review : undefined;
           } else {
-            parsed = target
+            const result = target
               .extend({
                 consent: z.literal(
                   deps.uploadNotice
                     ? `${DOCUMENT_INTERPRETATION_NOTICE}:${deps.uploadNotice.version}`
                     : DOCUMENT_INTERPRETATION_NOTICE
                 ),
+                verificationAction: z.enum(["start", "recover"]).optional(),
+                verificationRecoveryToken: z
+                  .union([UUID, z.literal("required")])
+                  .optional(),
               })
               .strict()
+              .refine(
+                (value) =>
+                  (value.verificationAction === "recover") ===
+                  (value.verificationRecoveryToken !== undefined)
+              )
               .safeParse(body);
+            parsed = result;
+            verificationAction = result.success
+              ? result.data.verificationAction
+              : undefined;
+            verificationRecoveryToken = result.success
+              ? result.data.verificationRecoveryToken
+              : undefined;
           }
         } catch (cause) {
           return error(
@@ -808,16 +963,28 @@ export function createProjectDocumentHandlers(
         return error("Document interpretation is unavailable.", 503);
       }
       try {
-        const result = await auth.application.interpretation({
+        const operation = {
           ...target.parse(parsed.data),
           actorUserId: auth.actorUserId,
           projectId,
           assetId,
-          interpret,
+          interpret: interpret && !verificationAction,
           review,
+        };
+        const result = await auth.application.interpretation({
+          ...operation,
+          ...(verificationAction ? { verificationAction } : {}),
+          ...(verificationRecoveryToken ? { verificationRecoveryToken } : {}),
         });
         if (!result) {
           return error("Document not found.", 404);
+        }
+        if (operation.interpret && result.verification?.status === "queued") {
+          scheduleDocumentVerification(auth.application, {
+            ...operation,
+            interpret: false,
+            verificationAction: "start",
+          });
         }
         let facts: { proposedCount: number; failedCount: number } | undefined;
         if (
@@ -861,6 +1028,9 @@ export function createProjectDocumentHandlers(
               ? {
                   proposal: documentInterpretationSchema.parse(result.proposal),
                 }
+              : {}),
+            ...(result.verification
+              ? { verification: verificationView.parse(result.verification) }
               : {}),
             ...(result.review
               ? {
@@ -935,15 +1105,39 @@ export function createProjectDocumentHandlers(
       if ("response" in auth) {
         return auth.response;
       }
+      const search = new URL(request.url).searchParams;
+      const offsetParam = search.get("offset");
+      const limit = 50;
+      const offset = offsetParam === null ? undefined : Number(offsetParam);
+      if (
+        offset !== undefined &&
+        (!Number.isSafeInteger(offset) || offset < 0)
+      ) {
+        return error("Invalid file page.", 400);
+      }
       try {
-        const rows = await auth.application.listMetadata({
-          actorUserId: auth.actorUserId,
-          projectId,
-          limit: 50,
-        });
+        const scope = { actorUserId: auth.actorUserId, projectId };
+        const [rows, uploadProjectRevision] = await Promise.all([
+          auth.application.listMetadata({
+            ...scope,
+            limit: offset === undefined ? limit : limit + 1,
+            ...(offset === undefined ? {} : { offset }),
+          }),
+          search.get("uploadRevision") === "1"
+            ? auth.application
+                .uploadProjectRevision?.(scope)
+                .catch(() => undefined)
+            : undefined,
+        ]);
         return json({
-          documents: rows.map(safeMetadata),
+          documents: rows.slice(0, limit).map(safeMetadata),
           uploadNotice: deps.uploadNotice,
+          ...(Number.isSafeInteger(uploadProjectRevision)
+            ? { uploadProjectRevision }
+            : {}),
+          ...(offset !== undefined && rows.length > limit
+            ? { nextOffset: offset + limit }
+            : {}),
         });
       } catch (cause) {
         return applicationFailureResponse(cause);
@@ -1010,16 +1204,75 @@ export function createProjectDocumentHandlers(
             sha256: sha256(bytes),
             bytes,
             ...(localConsent ? { localConsent: true as const } : {}),
+            ...(localConsent &&
+            request.headers.get("x-project-document-ai-consent") ===
+              PROJECT_DOCUMENT_AI_NOTICE_VERSION
+              ? { projectAiConsent: true as const }
+              : {}),
+            ...(localConsent &&
+            request.headers.get("x-project-document-download-consent") ===
+              PROJECT_DOCUMENT_DOWNLOAD_NOTICE_VERSION
+              ? { ownerDownloadConsent: true as const }
+              : {}),
           }),
           headers.data.operationId
         );
-        return json({ document: receipt }, receipt.replayed ? 200 : 201);
+        let automaticProcessing:
+          | {
+              storage: "stored";
+              scan?: ProjectDocumentOperationResponse["securityStatus"];
+              extraction?: ProjectDocumentProcessingSummary["status"];
+              interpretation?: ProjectDocumentInterpretationState;
+              recoveryRequired: boolean;
+            }
+          | undefined;
+        if (
+          localConsent &&
+          receipt.storageStatus === "stored" &&
+          auth.application.processDocument
+        ) {
+          try {
+            const result = await processStoredDocument(auth.application, {
+              actorUserId: auth.actorUserId,
+              projectId,
+              assetId: receipt.assetId,
+              versionId: receipt.versionId,
+            });
+            receipt.securityStatus = result.securityStatus;
+            receipt.projectRevision = result.projectRevision;
+            automaticProcessing = {
+              storage: "stored",
+              scan: result.securityStatus,
+              extraction: result.extraction?.status,
+              interpretation: result.interpretationStatus,
+              recoveryRequired: result.securityStatus === "pending",
+            };
+          } catch {
+            automaticProcessing = { storage: "stored", recoveryRequired: true };
+          }
+        }
+        return json(
+          { document: receipt, automaticProcessing },
+          receipt.replayed ? 200 : 201
+        );
       } catch (cause) {
         if (cause instanceof RangeError) {
           return error("The selected file is too large.", 413);
         }
         if (cause instanceof MatterDocumentValidationError) {
           return error(cause.message, cause.status);
+        }
+        if (
+          cause instanceof ProjectDocumentApplicationError &&
+          cause.code === "revision_conflict"
+        ) {
+          return json(
+            {
+              error: "Project document state changed. Refresh and try again.",
+              code: "revision_conflict",
+            },
+            409
+          );
         }
         return applicationFailureResponse(cause);
       }
@@ -1283,6 +1536,30 @@ export function createProjectDocumentHandlers(
       if (!body.success) {
         return error("Invalid document request.", 400);
       }
+      if (body.data.action === "process") {
+        try {
+          const result = await processStoredDocument(auth.application, {
+            actorUserId: auth.actorUserId,
+            projectId,
+            assetId,
+            versionId: body.data.versionId,
+          });
+          return json({
+            scan: {
+              securityStatus: result.securityStatus,
+              projectRevision: result.projectRevision,
+            },
+            ...(result.extraction ? { evidence: result.extraction } : {}),
+            interpretationStatus: result.interpretationStatus,
+            proposedFacts: result.proposedFacts,
+          });
+        } catch (cause) {
+          return applicationFailureResponse(
+            cause,
+            "Document processing is unavailable."
+          );
+        }
+      }
       if (body.data.action === "scan") {
         if (!auth.application.scanDocument) {
           return error("Document scanning is unavailable.", 503);
@@ -1370,6 +1647,86 @@ export function createProjectDocumentHandlers(
         },
         proposedFacts: facts,
       });
+    },
+
+    async authorizeExistingVersion(
+      request: Request,
+      projectId: string,
+      assetId: string
+    ) {
+      const auth = await access(request, projectId, "withdraw");
+      if ("response" in auth) {
+        return auth.response;
+      }
+      if (
+        request.headers.get("sec-fetch-site") === "cross-site" ||
+        !actionProposalSameOrigin(request, deps.publicOrigin)
+      ) {
+        return error("Invalid document request.", 403);
+      }
+      if (!auth.application.authorizeExistingVersion) {
+        return error("Document permission is unavailable.", 503);
+      }
+      if (!UUID.safeParse(assetId).success) {
+        return error("Document not found.", 404);
+      }
+      try {
+        const body = z
+          .object({
+            versionId: UUID,
+            purpose: z.enum(["ai_context", "download"]),
+            operationId: UUID,
+            expectedProjectRevision: EXPECTED_REVISION,
+            acceptedNotice: z.string(),
+          })
+          .strict()
+          .safeParse(await boundedJson(request));
+        if (!body.success) {
+          return error("Invalid document request.", 400);
+        }
+        const { acceptedNotice, ...grant } = body.data;
+        const notice =
+          grant.purpose === "ai_context"
+            ? PROJECT_DOCUMENT_AI_NOTICE_VERSION
+            : PROJECT_DOCUMENT_DOWNLOAD_NOTICE_VERSION;
+        if (acceptedNotice !== notice) {
+          return error("Document permission requires consent.", 400);
+        }
+        const outcome = await auth.application.authorizeExistingVersion({
+          ...grant,
+          actorUserId: auth.actorUserId,
+          projectId,
+          assetId,
+        });
+        if (outcome.revokedAt) {
+          return error(
+            "This permission was revoked. Confirm a new authorization.",
+            409
+          );
+        }
+        return json({
+          grant: {
+            id: outcome.grantId,
+            purpose: grant.purpose,
+            projectRevision: outcome.projectRevision,
+          },
+        });
+      } catch (cause) {
+        if (
+          cause instanceof SyntaxError ||
+          cause instanceof RangeError ||
+          cause instanceof TypeError
+        ) {
+          return error(
+            "Invalid document request.",
+            cause instanceof RangeError ? 413 : 400
+          );
+        }
+        return applicationFailureResponse(
+          cause,
+          "Document permission is unavailable."
+        );
+      }
     },
 
     async revokeGrant(

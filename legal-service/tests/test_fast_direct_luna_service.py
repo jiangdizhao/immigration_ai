@@ -90,6 +90,33 @@ def test_fast_explicit_max_output_tokens_override_is_accepted(monkeypatch):
     assert settings.fast_luna_max_output_tokens == 4000
 
 
+def test_private_student500_fast_sends_context_without_hosted_tools(monkeypatch):
+    calls = []
+    monkeypatch.setattr(fast_module, "get_settings", _settings)
+
+    def create(**kwargs):
+        calls.append(kwargs)
+        return _NoSearchResponse()
+
+    monkeypatch.setattr(fast_module, "OpenAI", lambda **_: SimpleNamespace(responses=SimpleNamespace(create=create)))
+    payload = QueryRequest(
+        question="Summarise the applicant research experience",
+        private_student500_turn=True,
+        project_context={
+            "schema_version": "phase13.project-context.v1", "context_origin": "project_chat",
+            "project_id": "synthetic", "private_preparation": ["Cobalt Fern Atlas"],
+        },
+    )
+    response = FastDirectLunaService().answer(payload=payload, deadline=AbsoluteTurnDeadline(started_at=0, turn_deadline_ms=40_000, clock=lambda: 1))
+    assert response.answer == "A stable answer."
+    assert len(calls) == 1
+    assert "Cobalt Fern Atlas" in calls[0]["input"]
+    assert "do not present inferred methods or experience as source-stated facts" in calls[0]["instructions"]
+    assert "keep the source's technical term alongside a translation" in calls[0]["instructions"]
+    assert calls[0]["model"] == "gpt-5.6-luna"
+    assert not {"tools", "include", "tool_choice", "max_tool_calls"}.intersection(calls[0])
+
+
 def test_fast_uses_one_luna_request_with_only_optional_native_web_search(monkeypatch):
     monkeypatch.setattr(fast_module, "get_settings", _settings)
     calls: list[dict] = []
@@ -119,6 +146,7 @@ def test_fast_uses_one_luna_request_with_only_optional_native_web_search(monkeyp
     assert len(calls) == 1
     assert calls[0]["model"] == "gpt-5.6-luna"
     assert calls[0]["reasoning"] == {"effort": "low"}
+    assert "do not present inferred methods or experience as source-stated facts" not in calls[0]["instructions"]
     assert "max_output_tokens" not in calls[0]
     assert calls[0]["tools"] == [{"type": "web_search", "search_context_size": "low"}]
     assert calls[0]["tool_choice"] == "auto"

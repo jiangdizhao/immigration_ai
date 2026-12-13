@@ -149,6 +149,7 @@ class DefaultAgentServingService:
                 customer_document_evidence_present=customer_document_evidence_present,
                 policy_topic_context=policy_topic_context,
                 project_context=render_project_context_prompt_section(payload.project_context),
+                private_student500_turn=payload.private_student500_turn,
                 project_assistant_context=(
                     render_course_turn_prompt_section(payload.course_turn)
                     if payload.course_turn is not None
@@ -681,7 +682,7 @@ class DefaultAgentServingService:
                 "max_provider_calls": settings.agent_max_provider_calls,
                 "max_retries": settings.agent_max_retries,
                 "max_flat_rag_calls": settings.agent_max_flat_rag_calls,
-                "native_web_enabled": settings.web_search_enabled,
+                "native_web_enabled": settings.web_search_enabled and not metrics.get("private_student500_turn", False),
                 "flat_rag_enabled": settings.flat_rag_tool_enabled,
                 "exact_lookup_enabled": settings.exact_legal_lookup_enabled,
                 "graph_navigation_only": True,

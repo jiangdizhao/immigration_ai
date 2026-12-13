@@ -66,6 +66,7 @@ export function createHarness(
     readonly facts?: readonly Student500FactCandidate[] | "unavailable";
     readonly admissions?: Student500AdmissionLinkResolver;
     readonly schoolApplications?: import("../service").Student500SchoolApplicationLinkResolver;
+    readonly preparationDetailsRevision?: Student500PreparationServiceOptions["preparationDetailsRevision"];
   } = {}
 ) {
   const applications = createInMemoryStudent500Store();
@@ -110,6 +111,7 @@ export function createHarness(
     schoolApplications: options.schoolApplications,
     applications,
     facts: factsPort,
+    preparationDetailsRevision: options.preparationDetailsRevision,
     screen: async (input) => {
       const application = await applications.getApplication({
         applicationId: input.applicationId,

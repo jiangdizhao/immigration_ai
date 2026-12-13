@@ -41,6 +41,14 @@ export const STAGE_CHAT_TITLES: Record<ProjectConversationStageKey, string> = {
   school_applications: "School applications",
   school_admissions: "Admissions workflow",
   student500: "Student 500 preparation",
+  student500_planning: "Student 500 · Planning",
+  student500_study: "Student 500 · Study evidence",
+  student500_english: "Student 500 · English",
+  student500_finance: "Student 500 · Finances",
+  student500_gs: "Student 500 · Genuine Student",
+  student500_other: "Student 500 · Other matters",
+  student500_review: "Student 500 · Final review",
+  student500_package: "Student 500 · Application package",
 };
 
 /**

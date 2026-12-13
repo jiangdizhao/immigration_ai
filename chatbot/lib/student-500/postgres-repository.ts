@@ -1,7 +1,7 @@
 // biome-ignore-all lint/suspicious/useAwait: this adapter implements an asynchronous persistence port.
 import "server-only";
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { guestRegex } from "@/lib/constants";
 import { getLazyDatabase } from "@/lib/db/runtime-client";
@@ -29,6 +29,11 @@ import type {
   Student500OperationStamp,
   Student500WriteResult,
 } from "./ports";
+import {
+  type Student500PreparationDetails,
+  student500PreparationDetailsSchema,
+  student500SavedProgress,
+} from "./preparation-details";
 import type { Student500SchoolApplicationLinkResolver } from "./service";
 
 type Database = ReturnType<typeof getLazyDatabase>;
@@ -394,6 +399,222 @@ async function lockProjectAuthority(
   if (project.status !== "active") {
     fail("project_closed");
   }
+}
+
+type PreparationDetailsScope = {
+  actorUserId: string;
+  projectId: string;
+  applicationId: string;
+};
+
+const preparationDetailsSchemaReady = sql`select to_regclass('public."Student500PreparationDetails"') is not null as ready`;
+
+/** Reads currentness metadata without loading preparation text or version history. */
+export async function student500PreparationDetailsRevision(
+  scope: PreparationDetailsScope
+) {
+  const db = getLazyDatabase();
+  const [schema] = await db.execute<{ ready: boolean }>(
+    preparationDetailsSchemaReady
+  );
+  if (!schema?.ready) {
+    return 0;
+  }
+  const [row] = await db.execute<{ revision: number }>(sql`
+    select coalesce(max(d."revision"), 0) as revision
+    from "Student500Application" a
+    left join "Student500PreparationDetails" d
+      on d."projectId" = a."projectId" and d."applicationId" = a.id
+    where a.id = ${scope.applicationId} and a."projectId" = ${scope.projectId}
+      and a."ownerUserId" = ${scope.actorUserId}
+  `);
+  return row?.revision ?? 0;
+}
+
+/** Project rail receives progress flags only, never identity or funding values. */
+export async function student500ProgressForOwner(scope: {
+  actorUserId: string;
+  projectId: string;
+}) {
+  const rows = await getLazyDatabase().execute<{
+    applicationId: string;
+    details: unknown;
+  }>(sql`
+    select distinct on (a.id) a.id as "applicationId", d.details
+    from "Student500Application" a
+    left join "Student500PreparationDetails" d
+      on d."projectId" = a."projectId" and d."applicationId" = a.id
+    where a."projectId" = ${scope.projectId} and a."ownerUserId" = ${scope.actorUserId}
+      and a.status <> 'archived'
+    order by a.id, d.revision desc
+  `);
+  return new Map(
+    rows.flatMap(({ applicationId, details }) => {
+      const parsed = student500PreparationDetailsSchema.safeParse(
+        details ?? {}
+      );
+      return parsed.success
+        ? [[applicationId, student500SavedProgress(parsed.data)] as const]
+        : [];
+    })
+  );
+}
+
+/** Versioned private preparation inputs use the existing Project and application locks. */
+export async function student500PreparationDetailsForOwner(
+  scope: PreparationDetailsScope,
+  change?: {
+    expectedRevision: number;
+    operationId: string;
+    details: Student500PreparationDetails;
+    evidenceDeclaration?: {
+      key:
+        | "coeStatus"
+        | "englishEvidence"
+        | "financialEvidence"
+        | "oshcEvidence";
+      value: "unknown" | "reported_held" | "reported_not_held";
+      expectedApplicationRevision: number;
+    };
+  }
+) {
+  return getLazyDatabase().transaction(async (tx) => {
+    await lockProjectAuthority(tx, scope);
+    let application = await lockApplication(tx, {
+      ...scope,
+      ownerUserId: scope.actorUserId,
+    });
+    const [schema] = await tx.execute<{ ready: boolean }>(
+      preparationDetailsSchemaReady
+    );
+    if (!schema?.ready) {
+      return null;
+    }
+    const load = () =>
+      tx.execute<{ revision: number; createdAt: string; details: unknown }>(sql`
+      select "revision", "createdAt"::text, "details" from "Student500PreparationDetails"
+      where "projectId" = ${scope.projectId} and "applicationId" = ${scope.applicationId}
+      order by "revision" desc limit 20
+    `);
+    let versions = await load();
+    if (change) {
+      if (application.status === "archived") {
+        fail("application_archived");
+      }
+      const details = student500PreparationDetailsSchema.parse(change.details);
+      const stored = JSON.stringify(details);
+      const [prior] = await tx.execute<{ matches: boolean }>(sql`
+        select ("details" = ${stored}::jsonb and "revision" = ${change.expectedRevision + 1}) as matches
+        from "Student500PreparationDetails" where "applicationId" = ${scope.applicationId}
+          and "operationId" = ${change.operationId}
+      `);
+      if (prior && !change.evidenceDeclaration) {
+        const [combinedOperation] = await tx
+          .select({ id: student500ApplicationOperation.id })
+          .from(student500ApplicationOperation)
+          .where(
+            and(
+              eq(student500ApplicationOperation.actorUserId, scope.actorUserId),
+              eq(student500ApplicationOperation.projectId, scope.projectId),
+              eq(
+                student500ApplicationOperation.applicationId,
+                scope.applicationId
+              ),
+              eq(
+                student500ApplicationOperation.operationId,
+                change.operationId
+              ),
+              eq(
+                student500ApplicationOperation.operationType,
+                "student_500_update"
+              )
+            )
+          )
+          .limit(1);
+        if (combinedOperation) {
+          fail("idempotency_conflict");
+        }
+      }
+      if (prior && !prior.matches) {
+        fail("idempotency_conflict");
+      }
+      let claim: { operationRecordId: string; replayed: boolean } | null = null;
+      if (change.evidenceDeclaration) {
+        const requestSha256 = createHash("sha256")
+          .update(
+            JSON.stringify({
+              kind: "student500_details_and_declaration_v1",
+              projectId: scope.projectId,
+              applicationId: scope.applicationId,
+              expectedRevision: change.expectedRevision,
+              details,
+              evidenceDeclaration: change.evidenceDeclaration,
+            })
+          )
+          .digest("hex");
+        claim = await claimOperation(tx, {
+          operation: {
+            actorUserId: scope.actorUserId,
+            operationId: change.operationId,
+            operationType: "student_500_update",
+            requestSha256,
+          },
+          projectId: scope.projectId,
+          resultId: scope.applicationId,
+        });
+        if (claim.replayed !== Boolean(prior)) fail("idempotency_conflict");
+      }
+      if (!prior) {
+        if (
+          change.evidenceDeclaration &&
+          application.revision !==
+            change.evidenceDeclaration.expectedApplicationRevision
+        ) {
+          fail("revision_conflict");
+        }
+        const current = versions[0]?.revision ?? 0;
+        if (change.expectedRevision !== current) {
+          fail("revision_conflict");
+        }
+        await tx.execute(sql`
+          insert into "Student500PreparationDetails" ("projectId", "applicationId", "revision", "operationId", "details")
+          values (${scope.projectId}, ${scope.applicationId}, ${current + 1}, ${change.operationId}, ${stored}::jsonb)
+        `);
+        if (change.evidenceDeclaration && claim) {
+          const declaration = change.evidenceDeclaration;
+          const [updated] = await tx
+            .update(student500Application)
+            .set({
+              [declaration.key]: declaration.value,
+              revision: application.revision + 1,
+              status: "in_progress",
+              updatedAt: new Date(),
+            })
+            .where(eq(student500Application.id, application.id))
+            .returning();
+          if (!updated) fail("integrity_conflict");
+          application = updated;
+          await appendEvent(tx, {
+            actorUserId: scope.actorUserId,
+            applicationId: application.id,
+            applicationRevision: application.revision,
+            eventType: "student_500_updated",
+            operationRecordId: claim.operationRecordId,
+            projectId: scope.projectId,
+          });
+        }
+        versions = await load();
+      }
+    }
+    return {
+      applicationRevision: application.revision,
+      context: toRecord(application).context,
+      versions: versions.map((version) => ({
+        ...version,
+        details: student500PreparationDetailsSchema.parse(version.details),
+      })),
+    };
+  });
 }
 
 async function appendEvent(

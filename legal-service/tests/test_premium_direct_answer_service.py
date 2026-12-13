@@ -169,6 +169,27 @@ def test_search_can_be_disabled_without_search_request_fields(monkeypatch) -> No
     assert "max_tool_calls" not in request
 
 
+def test_private_student500_premium_sends_context_without_hosted_tools(monkeypatch) -> None:
+    service = _service(monkeypatch)
+    calls = _capturing_client(monkeypatch, service, FakeResponse("Private answer"))
+    payload = QueryRequest(
+        question="Summarise the applicant research experience",
+        private_student500_turn=True,
+        project_context={
+            "schema_version": "phase13.project-context.v1", "context_origin": "project_chat",
+            "project_id": "synthetic", "private_preparation": ["Cobalt Fern Atlas"],
+        },
+    )
+    response = service.answer(payload=payload, original_question=payload.question, effective_question=payload.question, response_language="en", matter_id=None)
+    assert response.answer.endswith("Private answer")
+    provider_calls = [call for call in calls if "input" in call]
+    assert len(provider_calls) == 1
+    request = provider_calls[0]
+    assert "Cobalt Fern Atlas" in request["input"]
+    assert request["model"] == service.primary_model
+    assert not {"tools", "include", "tool_choice", "max_tool_calls"}.intersection(request)
+
+
 def test_max_tool_calls_is_configurable_with_safe_default(monkeypatch) -> None:
     assert _service(monkeypatch).max_tool_calls == 2
     service = _service(monkeypatch, PREMIUM_DIRECT_MAX_TOOL_CALLS="2")

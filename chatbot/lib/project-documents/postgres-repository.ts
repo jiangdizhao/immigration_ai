@@ -1,7 +1,7 @@
 import "server-only";
 
 import { createHash, randomUUID } from "node:crypto";
-import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, count, eq, gt, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import { guestRegex } from "@/lib/constants";
 import {
   hashProjectOperationRequest,
@@ -31,7 +31,11 @@ import {
 } from "@/lib/db/schema";
 import { MATTER_DOCUMENT_MIME } from "@/lib/matter-documents/formats";
 import { MAX_MATTER_DOCUMENT_BYTES } from "@/lib/matter-documents/validation";
-import type { ProjectDocumentPurpose } from "./types";
+import {
+  PROJECT_DOCUMENT_AI_NOTICE_VERSION,
+  PROJECT_DOCUMENT_DOWNLOAD_NOTICE_VERSION,
+  type ProjectDocumentPurpose,
+} from "./types";
 
 type Database = ReturnType<typeof getLazyDatabase>;
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
@@ -87,7 +91,7 @@ export type GrantConsentExpectation = {
   projectId: string;
   assetId: string;
   versionId: string;
-  purpose: ProjectDocumentPurpose;
+  purpose: ProjectDocumentPurpose | "ai_context";
 };
 
 export type VerifiedSyntheticGrantConsent = GrantConsentExpectation & {
@@ -209,7 +213,7 @@ export type ProjectDocumentGrantOutcome = {
   grantId: string;
   assetId: string;
   versionId: string;
-  purpose: ProjectDocumentPurpose;
+  purpose: ProjectDocumentPurpose | "ai_context";
   revokedAt: string | null;
   revision: number;
   projectRevision: number;
@@ -221,6 +225,7 @@ export type ProjectDocumentPostgresMetadata = {
   assetId: string;
   versionId: string;
   versionNumber: number;
+  currentVersion?: boolean;
   lifecycle: "active" | "withdrawn" | "deletion_pending" | "deleted";
   canonicalMime: string;
   displayName?: string;
@@ -1156,7 +1161,36 @@ export class PostgresProjectDocumentRepository {
           replayed: true,
         });
       }
-      assertExpectedRevision(project, input.expectedProjectRevision);
+      // First opening another step can bind its Chat while validated upload
+      // bytes are in flight. That event changes no file or Project authority.
+      // The lock, current authority and exact idempotency claim above still
+      // protect this attempt. Every other revision difference remains a 409.
+      if (project.revision !== input.expectedProjectRevision) {
+        if (
+          input.intentKind !== "direct_upload" ||
+          project.revision < input.expectedProjectRevision
+        ) {
+          return fail("revision_conflict");
+        }
+        const [newChats] = await tx
+          .select({ total: count() })
+          .from(projectEvent)
+          .where(
+            and(
+              eq(projectEvent.projectId, input.projectId),
+              gt(projectEvent.projectRevision, input.expectedProjectRevision),
+              lte(projectEvent.projectRevision, project.revision),
+              eq(projectEvent.eventType, "project_chat_created"),
+              eq(projectEvent.actorUserId, input.actorUserId)
+            )
+          );
+        if (
+          newChats?.total !==
+          project.revision - input.expectedProjectRevision
+        ) {
+          return fail("revision_conflict");
+        }
+      }
       if (input.source) {
         await assertSourceChatDocumentOwned(tx, {
           actorUserId: input.actorUserId,
@@ -1729,6 +1763,12 @@ export class PostgresProjectDocumentRepository {
     expectedProjectRevision: number;
     purpose: string;
     acknowledgement: unknown;
+    enableAiContext?: true;
+    existingCleanVersion?: {
+      sha256: string;
+      objectVersionId: string | null;
+      generation: number;
+    };
   }): Promise<ProjectDocumentGrantOutcome> {
     const actorUserId = requireUuid(input.actorUserId);
     const projectId = requireUuid(input.projectId);
@@ -1737,7 +1777,8 @@ export class PostgresProjectDocumentRepository {
     const operationId = requireOperationId(input.operationId);
     const purpose = input.purpose;
     if (
-      !isGrantPurpose(purpose) ||
+      (!isGrantPurpose(purpose) &&
+        !(purpose === "ai_context" && input.enableAiContext)) ||
       !Number.isSafeInteger(input.expectedProjectRevision) ||
       input.expectedProjectRevision < 1
     ) {
@@ -1759,6 +1800,12 @@ export class PostgresProjectDocumentRepository {
       expected
     );
     const grantId = randomUUID();
+    if (
+      purpose === "ai_context" &&
+      consent.noticeVersion !== PROJECT_DOCUMENT_AI_NOTICE_VERSION
+    ) {
+      return fail("consent_unverified");
+    }
     const requestHash = hashProjectOperationRequest({
       operationType: "project_document_grant_create",
       actorUserId,
@@ -1769,7 +1816,9 @@ export class PostgresProjectDocumentRepository {
       consent: {
         accepted: consent.accepted,
         noticeVersion: consent.noticeVersion,
-        acceptedAt: consent.acceptedAt,
+        ...(input.existingCleanVersion
+          ? {}
+          : { acceptedAt: consent.acceptedAt }),
       },
     });
     return this.inTransaction(async (tx) => {
@@ -1824,10 +1873,35 @@ export class PostgresProjectDocumentRepository {
       ) {
         return fail("project_forbidden");
       }
+      if (input.existingCleanVersion) {
+        const source = input.existingCleanVersion;
+        const [newer] = await tx.execute(sql`
+          select 1 from "ProjectDocumentVersion" where "projectId" = ${projectId}
+            and "assetId" = ${assetId} and "versionNumber" > ${version.versionNumber}
+          limit 1
+        `);
+        if (
+          newer ||
+          version.uploadedByUserId !== actorUserId ||
+          version.storageStatus !== "stored" ||
+          version.securityStatus !== "clean" ||
+          version.sha256 !== source.sha256 ||
+          !source.objectVersionId ||
+          version.storageObjectVersionId !== source.objectVersionId ||
+          version.processingGeneration !== source.generation
+        ) {
+          return fail("state_conflict");
+        }
+      }
       if (
         (purpose === "content_read" || purpose === "download") &&
         (version.storageStatus !== "stored" ||
-          version.securityStatus !== "clean")
+          (version.securityStatus !== "clean" &&
+            !(
+              version.securityStatus === "pending" &&
+              purpose === "download" &&
+              consent.noticeVersion === PROJECT_DOCUMENT_DOWNLOAD_NOTICE_VERSION
+            )))
       ) {
         return fail("state_conflict");
       }
@@ -1976,7 +2050,7 @@ export class PostgresProjectDocumentRepository {
       }
       const purpose = grant.purpose;
       if (
-        !isGrantPurpose(purpose) ||
+        (!isGrantPurpose(purpose) && purpose !== "ai_context") ||
         grant.granteeKind !== "user" ||
         grant.granteeUserId !== actorUserId ||
         grant.grantorUserId !== actorUserId
@@ -2200,6 +2274,7 @@ export class PostgresProjectDocumentRepository {
   async listGrantedMetadata(input: {
     actorUserId: string;
     projectId: string;
+    includeCurrentVersion?: boolean;
   }): Promise<ProjectDocumentPostgresMetadata[]> {
     const actorUserId = requireUuid(input.actorUserId);
     const projectId = requireUuid(input.projectId);
@@ -2213,6 +2288,16 @@ export class PostgresProjectDocumentRepository {
           assetId: projectDocumentAsset.id,
           versionId: projectDocumentVersion.versionId,
           versionNumber: projectDocumentVersion.versionNumber,
+          ...(input.includeCurrentVersion
+            ? {
+                currentVersion: sql<boolean>`not exists (
+                  select 1 from "ProjectDocumentVersion" as newer
+                  where newer."projectId" = ${projectDocumentVersion.projectId}
+                    and newer."assetId" = ${projectDocumentVersion.assetId}
+                    and newer."versionNumber" > ${projectDocumentVersion.versionNumber}
+                )`,
+              }
+            : {}),
           lifecycle: projectDocumentAsset.lifecycle,
           canonicalMime: projectDocumentVersion.canonicalMime,
           displayName: namesAvailable

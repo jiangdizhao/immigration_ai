@@ -81,6 +81,7 @@ export function ProjectEntryPanel({
   projectConversationAction,
   workflowNavigation,
   projectToolsNavigation,
+  showProjectToolsExpanded = false,
 }: {
   copy: ProjectEntryCopy;
   locale: string;
@@ -123,6 +124,7 @@ export function ProjectEntryPanel({
   projectConversationAction?: ReactNode;
   workflowNavigation?: ReactNode;
   projectToolsNavigation?: ReactNode;
+  showProjectToolsExpanded?: boolean;
 }) {
   const initialSelectedProjectId = selectedProjectIdProp ?? null;
   const [controller] = useState(() => createProjectEntryController({ copy }));
@@ -569,21 +571,29 @@ export function ProjectEntryPanel({
             data-testid="project-navigation-panel-workflows"
           >
             {workflowNavigation}
-            <details
-              className="overflow-hidden rounded-xl border border-slate-200 bg-white"
-              data-testid="project-tools-disclosure"
-            >
-              <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-xs font-semibold text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700">
-                <span>{workflowCopy.navigation.projectTools}</span>
-                <ChevronDown aria-hidden="true" className="size-4 shrink-0" />
-              </summary>
-              <div
-                className="border-t border-slate-100 p-2"
-                data-testid="project-tools-content"
-              >
-                {projectToolsNavigation}
-              </div>
-            </details>
+            {projectToolsNavigation &&
+              (showProjectToolsExpanded ? (
+                projectToolsNavigation
+              ) : (
+                <details
+                  className="overflow-hidden rounded-xl border border-slate-200 bg-white"
+                  data-testid="project-tools-disclosure"
+                >
+                  <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-xs font-semibold text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700">
+                    <span>{workflowCopy.navigation.projectTools}</span>
+                    <ChevronDown
+                      aria-hidden="true"
+                      className="size-4 shrink-0"
+                    />
+                  </summary>
+                  <div
+                    className="border-t border-slate-100 p-2"
+                    data-testid="project-tools-content"
+                  >
+                    {projectToolsNavigation}
+                  </div>
+                </details>
+              ))}
           </section>
 
           <details

@@ -126,16 +126,30 @@ export function createPostgresProjectDocumentApplication(input: {
     async listMetadata({
       actorUserId,
       projectId,
+      limit,
+      offset,
     }): Promise<ProjectDocumentPublicMetadata[]> {
       try {
         const rows = await input.repository.listGrantedMetadata({
           actorUserId,
           projectId,
+          ...(offset === undefined ? {} : { includeCurrentVersion: true }),
         });
-        return rows.map((row) => ({
+        const page =
+          offset === undefined
+            ? rows
+            : rows
+                .sort(
+                  (a, b) =>
+                    a.assetId.localeCompare(b.assetId) ||
+                    b.versionNumber - a.versionNumber
+                )
+                .slice(offset, offset + limit);
+        return page.map((row) => ({
           assetId: row.assetId,
           versionId: row.versionId,
           versionNumber: row.versionNumber,
+          currentVersion: row.currentVersion,
           lifecycle: row.lifecycle,
           originKind: row.originKind,
           canonicalMime: row.canonicalMime,
@@ -283,7 +297,9 @@ export function createPostgresProjectDocumentApplication(input: {
           actorUserId,
           projectId,
         });
-        const row = rows.find((candidate) => candidate.assetId === assetId);
+        const row = rows
+          .filter((candidate) => candidate.assetId === assetId)
+          .sort((left, right) => right.versionNumber - left.versionNumber)[0];
         return row
           ? {
               assetId: row.assetId,
@@ -355,8 +371,19 @@ export function createPostgresProjectDocumentApplication(input: {
           versionId,
           purpose: "download",
         });
+        const mime = descriptor.canonicalMime;
+        const suffix =
+          mime === "application/pdf"
+            ? ".pdf"
+            : mime === "image/jpeg"
+              ? ".jpg"
+              : mime === "image/png"
+                ? ".png"
+                : mime.endsWith("wordprocessingml.document")
+                  ? ".docx"
+                  : "";
         return {
-          filename: "project-document",
+          filename: `project-document${suffix}`,
           canonicalMime: descriptor.canonicalMime,
           bytes: object.bytes,
           expectedSha256: descriptor.sha256,

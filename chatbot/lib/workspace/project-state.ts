@@ -1,3 +1,4 @@
+import type { Student500SavedProgress } from "../student-500/preparation-details";
 import type { Student500ApplicationPlace } from "@/lib/student-500/contracts";
 import type { ProjectGoal, ProjectPurpose } from "../projects/project-goal";
 
@@ -297,6 +298,7 @@ export type ProjectStateSchoolApplication = {
 };
 
 export type ProjectStateStudent500 = {
+  savedProgress?: Student500SavedProgress;
   applicationId: string;
   stage: "student500";
   status: string;
@@ -463,6 +465,7 @@ export type ProjectStateAdmissionInput = {
 };
 
 export type ProjectStateStudent500Input = {
+  savedProgress?: Student500SavedProgress;
   applicationId: string;
   projectId: string;
   status: string;
@@ -839,6 +842,9 @@ function buildStudent500(input: {
     commercial: application.commercial ?? unavailableCommercialTarget(),
     coeStatus: application.context.coeStatus,
     oshcEvidence: application.context.oshcEvidence,
+    ...(application.savedProgress
+      ? { savedProgress: application.savedProgress }
+      : {}),
     entryRoute: route,
     missingInformationCodes: [...application.screening.missingFactCodes],
     preparation: preparation

@@ -11,6 +11,7 @@ import type {
   ProjectJourneyNode,
 } from "@/lib/workspace/project-journey";
 import type { WorkflowTaskProjectionV1 } from "@/lib/workspace/project-workflows";
+import type { student500TaskGuidance } from "@/lib/workspace/student-500-task-guidance";
 
 export function ProjectGuidanceCard({
   journey,
@@ -20,6 +21,7 @@ export function ProjectGuidanceCard({
   busy,
   saved,
   interaction,
+  studentGuide,
   onNavigate,
 }: {
   journey: ProjectJourney;
@@ -29,9 +31,74 @@ export function ProjectGuidanceCard({
   busy: boolean;
   saved?: BusinessSave | null;
   interaction?: GuidanceInteraction;
+  studentGuide?: ReturnType<typeof student500TaskGuidance>;
   onNavigate: (destination: GuidanceDestination) => void;
 }) {
   const language = locale.startsWith("zh") ? 1 : 0;
+  if (studentGuide) {
+    const primary = studentGuide.current;
+    const secondary = studentGuide.next;
+    return (
+      <section
+        aria-label={language ? "行动指南" : "Action Guide"}
+        className="mb-3 space-y-2 rounded-lg border border-sky-200 bg-sky-50 p-3 text-sm text-slate-900 focus:outline-2 focus:outline-blue-700"
+        data-testid="project-action-guide"
+        tabIndex={-1}
+      >
+        <h3 className="text-xs font-semibold">
+          {language ? "当前任务" : "Current task"}
+        </h3>
+        {!primary.destination ? (
+          <p className="font-semibold">{primary.title[language]}</p>
+        ) : null}
+        <p>{primary.reason[language]}</p>
+        {primary.destination ? (
+          <button
+            className="min-h-9 rounded-md bg-blue-900 px-3 py-1.5 text-left font-semibold text-white disabled:opacity-50"
+            disabled={busy}
+            onClick={() =>
+              primary.destination && onNavigate(primary.destination)
+            }
+            type="button"
+          >
+            {primary.title[language]}
+          </button>
+        ) : null}
+        {primary.upload ? (
+          <button
+            className="block min-h-8 text-left font-medium text-blue-900 underline disabled:opacity-50"
+            disabled={busy}
+            onClick={() =>
+              primary.upload && onNavigate(primary.upload.destination)
+            }
+            type="button"
+          >
+            {primary.upload.label[language]}
+          </button>
+        ) : null}
+        {secondary?.destination ? (
+          <div
+            className="flex flex-wrap items-baseline gap-x-2 border-t border-sky-200 pt-1.5"
+            data-testid="project-next-action"
+          >
+            <span className="text-xs font-medium">
+              {language ? "项目下一步" : "Project next task"}
+            </span>
+            <button
+              className="min-h-8 text-left font-semibold text-blue-900 underline disabled:opacity-50"
+              disabled={busy}
+              onClick={() =>
+                secondary.destination && onNavigate(secondary.destination)
+              }
+              type="button"
+            >
+              {secondary.title[language]}
+            </button>
+          </div>
+        ) : null}
+      </section>
+    );
+  }
   const matchingSave = currentBusinessSave(journey, node, saved);
   const guidance = projectGuidance(journey, node, task, saved, interaction);
   const recommended =

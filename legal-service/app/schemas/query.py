@@ -132,7 +132,7 @@ class ProjectContextDocumentEvidence(BaseSchema):
     run_id: str = Field(min_length=1, max_length=80)
     mime_type: str = Field(min_length=1, max_length=120)
     locator: dict[str, str | int] = Field(max_length=8)
-    excerpt: str = Field(min_length=1, max_length=1500)
+    excerpt: str = Field(min_length=1, max_length=2000)
     content_untrusted: Literal[True]
 
     @field_validator("locator")
@@ -152,11 +152,15 @@ class ProjectContextPacket(BaseSchema):
     context_origin: Literal["project_chat"]
     project_id: str = Field(min_length=1, max_length=80)
     confirmed_project_facts: list[ProjectContextFact] = Field(default_factory=list, max_length=20)
-    document_evidence: list[ProjectContextDocumentEvidence] = Field(default_factory=list, max_length=4)
+    document_evidence: list[ProjectContextDocumentEvidence] = Field(default_factory=list, max_length=8)
+    private_preparation: list[str] = Field(default_factory=list, max_length=8)
+    private_sources_limited: bool = False
 
     @model_validator(mode="after")
     def bounded_payload(self):
         import json
+        if any(len(item) > 1300 for item in self.private_preparation):
+            raise ValueError("Project preparation item exceeds its bound")
         if len(json.dumps(self.model_dump(mode="json"), ensure_ascii=False).encode("utf-8")) > 12_000:
             raise ValueError("Project context packet exceeds its byte bound")
         return self
@@ -199,9 +203,10 @@ class ActiveStepContextPacket(BaseSchema):
         "school_discovery", "academic_readiness", "language_preparation",
         "finance_documents", "statements_materials", "pre_submission",
         "admissions_planning", "admissions_requirements", "offer_coe_evidence",
-        "external_handoff", "visa_planning", "study_evidence_coe",
-        "genuine_student_preparation", "financial_capacity",
-        "conditional_supporting_requirements", "pre_lodgement", "lodgement_events",
+        "external_handoff", "visa_planning", "identity_contact_family",
+        "study_evidence_coe", "education_employment_history",
+        "genuine_student_preparation", "english_evidence", "financial_capacity",
+        "conditional_supporting_requirements", "pre_lodgement", "preparation_package", "lodgement_events",
     ]
     targetKind: Literal[
         "project", "school_application", "school_admission_case", "student500_application"
@@ -540,6 +545,21 @@ class QueryRequest(BaseSchema):
     project_context: ProjectContextPacket | None = None
     project_assistant_context: ProjectAssistantContextPacket | None = None
     course_turn: CourseTurnPacket | None = None
+    private_student500_turn: bool = False
+
+    @model_validator(mode="after")
+    def separate_private_preparation_from_public_research(self):
+        if self.private_student500_turn and self.course_turn is not None:
+            raise ValueError("A private Student 500 turn cannot run public course research")
+        if self.project_context and len(self.project_context.document_evidence) > 4 and not self.private_student500_turn:
+            raise ValueError("Expanded document coverage requires the private Student 500 serving path")
+        if self.project_context and not self.private_student500_turn and any(
+            len(item.excerpt) > 1500 for item in self.project_context.document_evidence
+        ):
+            raise ValueError("Expanded document excerpts require the private Student 500 serving path")
+        if self.project_context and (self.project_context.private_preparation or self.project_context.private_sources_limited) and not self.private_student500_turn:
+            raise ValueError("Expanded Student 500 context requires the private serving path")
+        return self
 
     @field_validator("question")
     @classmethod

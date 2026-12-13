@@ -401,6 +401,23 @@ def test_active_step_context_is_typed_bounded_and_shared_by_fast_default_and_pre
         assert "school-a" in model_input and "school-b" in model_input
         assert "continue to answer whole-Project" in model_input
 
+    from app.schemas.query import ActiveStepContextPacket
+
+    for key in ("identity_contact_family", "education_employment_history"):
+        student_packet = {
+            **packet["activeStep"],
+            "taskId": f"student:{key}",
+            "workflowKind": "student_500",
+            "stepKey": key,
+            "targetKind": "student500_application",
+            "targetId": "student-synthetic",
+            "sourceRevisions": [
+                {"targetKind": "student500_application", "targetId": "student-synthetic", "revision": 3}
+            ],
+            "matter": None,
+        }
+        assert ActiveStepContextPacket.model_validate(student_packet).stepKey == key
+
     packet["activeStep"]["projectId"] = "project-other"
     with pytest.raises(ValidationError):
         QueryRequest(question="foreign active step", project_assistant_context=packet)
@@ -682,3 +699,18 @@ def test_r2_project_navigation_reaches_fast_and_premium_without_a_locator():
         assert "Complete missing visa circumstances" in prompt
         assert "[[project-action:NUMBER]]" in prompt
         assert "student500-edit-open" not in prompt
+
+
+def test_private_short_document_excerpt_survives_without_changing_general_scope():
+    import pytest
+    from pydantic import ValidationError
+
+    packet = _packet()
+    packet["document_evidence"][0]["excerpt"] = "Synthetic source " + "x" * 1800 + " END"
+    with pytest.raises(ValidationError):
+        QueryRequest(question="Question", project_context=packet)
+    payload = QueryRequest(
+        question="Question", project_context=packet, private_student500_turn=True
+    )
+    rendered = render_project_context_prompt_section(payload.project_context)
+    assert packet["document_evidence"][0]["excerpt"] in rendered

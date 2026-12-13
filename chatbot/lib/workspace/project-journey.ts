@@ -337,6 +337,17 @@ const schoolApplicationSchema = z
 
 const student500Schema = z
   .object({
+    savedProgress: z
+      .object({
+        identity: z.boolean(),
+        education: z.boolean(),
+        study: z.boolean(),
+        english: z.boolean(),
+        funding: z.boolean(),
+        insurance: z.boolean(),
+        detailGaps: stringList.optional(),
+      })
+      .optional(),
     applicationId: nonEmptyString,
     stage: z.literal("student500"),
     status: nonEmptyString,
@@ -640,7 +651,7 @@ export function projectJourneyStateRequest(
 export function projectJourneyFailureForStatus(
   status: number
 ): ProjectStateLoadFailure {
-  if (status === 401) {
+  if (status === 401 || status === 403) {
     return "unauthorized";
   }
   if (status === 404) {
@@ -655,6 +666,8 @@ export type ProjectJourneyLoadState =
       projectId: string;
       requestId: number;
       status: "ready";
+      refreshing?: true;
+      refreshFailed?: true;
       state: ProjectState;
       journey: ProjectJourney;
     }
@@ -712,6 +725,9 @@ export function projectJourneyLoadReducer(
   action: ProjectJourneyLoadAction
 ): ProjectJourneyLoadState {
   if (action.type === "started") {
+    if (current?.status === "ready" && current.projectId === action.projectId) {
+      return { ...current, requestId: action.requestId, refreshing: true };
+    }
     return {
       projectId: action.projectId,
       requestId: action.requestId,
@@ -722,7 +738,8 @@ export function projectJourneyLoadReducer(
     !current ||
     current.projectId !== action.projectId ||
     current.requestId !== action.requestId ||
-    current.status !== "loading"
+    (current.status !== "loading" &&
+      !(current.status === "ready" && current.refreshing))
   ) {
     return (
       current ?? {
@@ -740,6 +757,12 @@ export function projectJourneyLoadReducer(
       state: action.state,
       journey: action.journey,
     };
+  }
+  if (
+    current.status === "ready" &&
+    (action.reason === "unavailable" || action.reason === "network_error")
+  ) {
+    return { ...current, refreshing: undefined, refreshFailed: true };
   }
   return {
     projectId: action.projectId,

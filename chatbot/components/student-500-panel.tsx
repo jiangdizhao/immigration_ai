@@ -8,6 +8,7 @@ import {
   Plus,
   RefreshCw,
 } from "lucide-react";
+import { useSession } from "next-auth/react";
 import {
   type Dispatch,
   type SetStateAction,
@@ -23,6 +24,7 @@ import { SubmissionAuthorizationSection } from "@/components/submission-authoriz
 import { SubmissionPackageSection } from "@/components/submission-package-section";
 import type { ReviewedDocumentField } from "@/lib/project-documents/interpretation";
 import { parseDocumentDate } from "@/lib/project-facts/extraction";
+import type { Student500WorkspaceStep } from "@/lib/projects/stage-keys";
 import { projectApplicationPanelKey } from "@/lib/workspace/application-panel-key";
 import type { BusinessSave } from "@/lib/workspace/project-guidance";
 import {
@@ -38,6 +40,11 @@ import {
   type Student500RequirementView,
 } from "@/lib/workspace/student-500";
 import type { WorkspaceCopy } from "@/lib/workspace-copy";
+import {
+  type Student500FileUpload,
+  type Student500StepRead,
+  Student500StepWorkspace,
+} from "./student-500-step-workspace";
 
 function ageBandOnDate(birthDate: string, asOfDate: string | null) {
   const birth = parseDocumentDate(birthDate);
@@ -247,6 +254,33 @@ function SelectField({
   );
 }
 
+const student500WorkingForms = new Map<
+  string,
+  {
+    creating: boolean;
+    createDraft: Student500Draft;
+    editing: boolean;
+    editDraft: Student500Draft;
+    editApplicationId: string | null;
+    editRevision: number | null;
+    editStep: Student500WorkspaceStep | undefined;
+  }
+>();
+
+const scopedCircumstanceDrafts = new Map<
+  string,
+  { draft: Student500Draft; revision: number }
+>();
+function scopedCircumstanceKey(
+  owner: string | null,
+  applicationId: string | null,
+  step: Student500WorkspaceStep | undefined
+) {
+  return owner && applicationId && step
+    ? JSON.stringify([owner, applicationId, step])
+    : null;
+}
+
 export function Student500Panel({
   copy,
   projectId,
@@ -257,6 +291,10 @@ export function Student500Panel({
   onSelectedTargetChange,
   onSaved,
   customerStatements,
+  workflowStep,
+  onOpenFiles,
+  onOpenTask,
+  fileUpload,
   locale = "en",
 }: {
   copy: PanelCopy;
@@ -268,6 +306,10 @@ export function Student500Panel({
   onSelectedTargetChange?: (id: string | null) => boolean | undefined;
   onSaved?: (save: BusinessSave) => void;
   customerStatements?: readonly CustomerStatement[];
+  workflowStep?: Student500WorkspaceStep;
+  onOpenFiles?: () => void;
+  onOpenTask?: (step: Student500WorkspaceStep, applicationId: string) => void;
+  fileUpload?: Student500FileUpload;
   locale?: string;
 }) {
   const key = `${projectId}:${enabled ? "on" : "off"}:${initialTargetId ?? "new"}`;
@@ -276,14 +318,18 @@ export function Student500Panel({
       copy={copy}
       customerStatements={customerStatements}
       enabled={enabled}
+      fileUpload={fileUpload}
       initialTargetId={initialTargetId}
       key={key}
       locale={locale}
       onChanged={onChanged}
       onDirtyChange={onDirtyChange}
+      onOpenFiles={onOpenFiles}
+      onOpenTask={onOpenTask}
       onSaved={onSaved}
       onSelectedTargetChange={onSelectedTargetChange}
       projectId={projectId}
+      workflowStep={workflowStep}
     />
   );
 }
@@ -409,7 +455,9 @@ export function Student500DraftForm({
   links,
   onChange,
   onLoadLinks,
+  scope = "all",
 }: {
+  scope?: "all" | "entry" | "planning" | "identity";
   copy: PanelCopy;
   draft: Student500Draft;
   idPrefix: string;
@@ -430,193 +478,217 @@ export function Student500DraftForm({
 
   return (
     <div className="grid gap-2 sm:grid-cols-2">
-      <SelectField
-        label={copy.entryRouteLabel}
-        onChange={(value) =>
-          onChange({
-            ...draft,
-            entryRoute:
-              value === "" ? null : (value as Student500Draft["entryRoute"]),
-          })
-        }
-        options={{ "": copy.optionalHint, ...copy.entryRoute }}
-        testId={`${idPrefix}-entry-route`}
-        value={draft.entryRoute ?? ""}
-      />
-      {/*
+      {scope === "all" || scope === "entry" ? (
+        <>
+          <SelectField
+            label={copy.entryRouteLabel}
+            onChange={(value) =>
+              onChange({
+                ...draft,
+                entryRoute:
+                  value === ""
+                    ? null
+                    : (value as Student500Draft["entryRoute"]),
+              })
+            }
+            options={{ "": copy.optionalHint, ...copy.entryRoute }}
+            testId={`${idPrefix}-entry-route`}
+            value={draft.entryRoute ?? ""}
+          />
+          {/*
         Phase 13 M9-A final UX correction 2 — the authorized M5.1 School Application
         selector, mounted in both the create and edit form. It only appears for the
         in-progress study route (or when a link is already saved), offers only records
         this actor may already see in this Project, and the server re-authorizes the
         chosen id on save. No second association store, and no Offer/CoE claim.
       */}
-      <SchoolApplicationLinkField
-        copy={copy}
-        draft={draft}
-        idPrefix={idPrefix}
-        linkState={linkState}
-        links={links}
-        onChange={onChange}
-        onLoadLinks={onLoadLinks}
-      />
-      <SelectField
-        label={copy.applicationPlaceLabel}
-        onChange={(value) =>
-          onChange({
-            ...draft,
-            applicationPlace: value as Student500Draft["applicationPlace"],
-          })
-        }
-        options={copy.applicationPlace}
-        testId={`${idPrefix}-application-place`}
-        value={draft.applicationPlace}
-      />
-      <SelectField
-        label={copy.coeStatusLabel}
-        onChange={(value) =>
-          onChange({
-            ...draft,
-            coeStatus: value as Student500Draft["coeStatus"],
-          })
-        }
-        options={copy.coeStatus}
-        testId={`${idPrefix}-coe-status`}
-        value={draft.coeStatus}
-      />
-      <SelectField
-        label={copy.ageBandLabel}
-        onChange={(value) =>
-          onChange({
-            ...draft,
-            applicantAgeBand: value as Student500Draft["applicantAgeBand"],
-          })
-        }
-        options={copy.ageBand}
-        testId={`${idPrefix}-age-band`}
-        value={draft.applicantAgeBand}
-      />
-      <SelectField
-        label={copy.dependantsLabel}
-        onChange={(value) =>
-          onChange({
-            ...draft,
-            dependants: value as Student500Draft["dependants"],
-          })
-        }
-        options={copy.dependants}
-        testId={`${idPrefix}-dependants`}
-        value={draft.dependants}
-      />
-      <SelectField
-        label={copy.englishLabel}
-        onChange={(value) =>
-          onChange({
-            ...draft,
-            englishEvidence: value as Student500Draft["englishEvidence"],
-          })
-        }
-        options={copy.evidenceStatus}
-        testId={`${idPrefix}-english`}
-        value={draft.englishEvidence}
-      />
-      <SelectField
-        label={copy.financialLabel}
-        onChange={(value) =>
-          onChange({
-            ...draft,
-            financialEvidence: value as Student500Draft["financialEvidence"],
-          })
-        }
-        options={copy.evidenceStatus}
-        testId={`${idPrefix}-financial`}
-        value={draft.financialEvidence}
-      />
-      <SelectField
-        label={copy.oshcLabel}
-        onChange={(value) =>
-          onChange({
-            ...draft,
-            oshcEvidence: value as Student500Draft["oshcEvidence"],
-          })
-        }
-        options={copy.evidenceStatus}
-        testId={`${idPrefix}-oshc`}
-        value={draft.oshcEvidence}
-      />
-      <label className="block text-sm font-medium text-slate-600">
-        {copy.asOfDateLabel}
-        <input
-          className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 text-[15px] text-slate-900"
-          data-testid={`${idPrefix}-as-of-date`}
-          onChange={(event) =>
-            onChange({ ...draft, asOfDate: event.target.value || null })
-          }
-          type="date"
-          value={draft.asOfDate ?? ""}
-        />
-        <span className="mt-1 block text-sm text-slate-500">
-          {copy.asOfDateHint}
-        </span>
-      </label>
-      <label className="block text-sm font-medium text-slate-600">
-        {copy.currentVisaLabel}
-        <input
-          className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 text-[15px] text-slate-900"
-          data-testid={`${idPrefix}-current-visa`}
-          maxLength={128}
-          onChange={(event) =>
-            onChange({
-              ...draft,
-              currentVisaSubclass: event.target.value || null,
-            })
-          }
-          value={draft.currentVisaSubclass ?? ""}
-        />
-        <span className="mt-1 block text-sm text-slate-500">
-          {copy.currentVisaHint}
-        </span>
-      </label>
-      <div className="space-y-1 rounded-lg border border-slate-200 p-2 sm:col-span-2">
+          <SchoolApplicationLinkField
+            copy={copy}
+            draft={draft}
+            idPrefix={idPrefix}
+            linkState={linkState}
+            links={links}
+            onChange={onChange}
+            onLoadLinks={onLoadLinks}
+          />
+        </>
+      ) : null}
+      {scope === "all" || scope === "planning" ? (
         <SelectField
-          label={copy.historyDeclarationLabel}
+          label={copy.applicationPlaceLabel}
           onChange={(value) =>
             onChange({
               ...draft,
-              historyDeclaration:
-                value as Student500Draft["historyDeclaration"],
-              historyFlags: value === "declared_some" ? draft.historyFlags : [],
+              applicationPlace: value as Student500Draft["applicationPlace"],
             })
           }
-          options={copy.historyDeclaration}
-          testId={`${idPrefix}-history-declaration`}
-          value={draft.historyDeclaration}
+          options={copy.applicationPlace}
+          testId={`${idPrefix}-application-place`}
+          value={draft.applicationPlace}
         />
-        {draft.historyDeclaration === "declared_some" ? (
-          <fieldset className="mt-1">
-            <legend className="text-sm font-medium text-slate-600">
-              {copy.historyFlagsLabel}
-            </legend>
-            <div className="mt-1 flex flex-wrap gap-2">
-              {Object.entries(copy.historyFlag).map(([flag, label]) => (
-                <label
-                  className="flex items-center gap-1 text-sm text-slate-700"
-                  key={flag}
-                >
-                  <input
-                    checked={draft.historyFlags.some(
-                      (entry) => entry.flag === flag
-                    )}
-                    data-testid={`${idPrefix}-history-flag-${flag}`}
-                    onChange={() => toggleFlag(flag)}
-                    type="checkbox"
-                  />
-                  {label}
-                </label>
-              ))}
-            </div>
-          </fieldset>
-        ) : null}
-      </div>
+      ) : null}
+      {scope === "all" ? (
+        <SelectField
+          label={copy.coeStatusLabel}
+          onChange={(value) =>
+            onChange({
+              ...draft,
+              coeStatus: value as Student500Draft["coeStatus"],
+            })
+          }
+          options={copy.coeStatus}
+          testId={`${idPrefix}-coe-status`}
+          value={draft.coeStatus}
+        />
+      ) : null}
+      {scope === "all" || scope === "identity" ? (
+        <>
+          <SelectField
+            label={copy.ageBandLabel}
+            onChange={(value) =>
+              onChange({
+                ...draft,
+                applicantAgeBand: value as Student500Draft["applicantAgeBand"],
+              })
+            }
+            options={copy.ageBand}
+            testId={`${idPrefix}-age-band`}
+            value={draft.applicantAgeBand}
+          />
+          <SelectField
+            label={copy.dependantsLabel}
+            onChange={(value) =>
+              onChange({
+                ...draft,
+                dependants: value as Student500Draft["dependants"],
+              })
+            }
+            options={copy.dependants}
+            testId={`${idPrefix}-dependants`}
+            value={draft.dependants}
+          />
+        </>
+      ) : null}
+      {scope === "all" ? (
+        <>
+          <SelectField
+            label={copy.englishLabel}
+            onChange={(value) =>
+              onChange({
+                ...draft,
+                englishEvidence: value as Student500Draft["englishEvidence"],
+              })
+            }
+            options={copy.evidenceStatus}
+            testId={`${idPrefix}-english`}
+            value={draft.englishEvidence}
+          />
+          <SelectField
+            label={copy.financialLabel}
+            onChange={(value) =>
+              onChange({
+                ...draft,
+                financialEvidence:
+                  value as Student500Draft["financialEvidence"],
+              })
+            }
+            options={copy.evidenceStatus}
+            testId={`${idPrefix}-financial`}
+            value={draft.financialEvidence}
+          />
+          <SelectField
+            label={copy.oshcLabel}
+            onChange={(value) =>
+              onChange({
+                ...draft,
+                oshcEvidence: value as Student500Draft["oshcEvidence"],
+              })
+            }
+            options={copy.evidenceStatus}
+            testId={`${idPrefix}-oshc`}
+            value={draft.oshcEvidence}
+          />
+        </>
+      ) : null}
+      {scope === "all" || scope === "planning" ? (
+        <>
+          <label className="block text-sm font-medium text-slate-600">
+            {copy.asOfDateLabel}
+            <input
+              className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 text-[15px] text-slate-900"
+              data-testid={`${idPrefix}-as-of-date`}
+              onChange={(event) =>
+                onChange({ ...draft, asOfDate: event.target.value || null })
+              }
+              type="date"
+              value={draft.asOfDate ?? ""}
+            />
+            <span className="mt-1 block text-sm text-slate-500">
+              {copy.asOfDateHint}
+            </span>
+          </label>
+          <label className="block text-sm font-medium text-slate-600">
+            {copy.currentVisaLabel}
+            <input
+              className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 text-[15px] text-slate-900"
+              data-testid={`${idPrefix}-current-visa`}
+              maxLength={128}
+              onChange={(event) =>
+                onChange({
+                  ...draft,
+                  currentVisaSubclass: event.target.value || null,
+                })
+              }
+              value={draft.currentVisaSubclass ?? ""}
+            />
+            <span className="mt-1 block text-sm text-slate-500">
+              {copy.currentVisaHint}
+            </span>
+          </label>
+          <div className="space-y-1 rounded-lg border border-slate-200 p-2 sm:col-span-2">
+            <SelectField
+              label={copy.historyDeclarationLabel}
+              onChange={(value) =>
+                onChange({
+                  ...draft,
+                  historyDeclaration:
+                    value as Student500Draft["historyDeclaration"],
+                  historyFlags:
+                    value === "declared_some" ? draft.historyFlags : [],
+                })
+              }
+              options={copy.historyDeclaration}
+              testId={`${idPrefix}-history-declaration`}
+              value={draft.historyDeclaration}
+            />
+            {draft.historyDeclaration === "declared_some" ? (
+              <fieldset className="mt-1">
+                <legend className="text-sm font-medium text-slate-600">
+                  {copy.historyFlagsLabel}
+                </legend>
+                <div className="mt-1 flex flex-wrap gap-2">
+                  {Object.entries(copy.historyFlag).map(([flag, label]) => (
+                    <label
+                      className="flex items-center gap-1 text-sm text-slate-700"
+                      key={flag}
+                    >
+                      <input
+                        checked={draft.historyFlags.some(
+                          (entry) => entry.flag === flag
+                        )}
+                        data-testid={`${idPrefix}-history-flag-${flag}`}
+                        onChange={() => toggleFlag(flag)}
+                        type="checkbox"
+                      />
+                      {label}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            ) : null}
+          </div>
+        </>
+      ) : null}
     </div>
   );
 }
@@ -900,6 +972,10 @@ function Student500PanelInstance({
   onSelectedTargetChange,
   onSaved,
   locale,
+  workflowStep,
+  onOpenFiles,
+  onOpenTask,
+  fileUpload,
 }: {
   copy: PanelCopy;
   customerStatements?: readonly CustomerStatement[];
@@ -911,25 +987,43 @@ function Student500PanelInstance({
   onSelectedTargetChange?: (id: string | null) => boolean | undefined;
   onSaved?: (save: BusinessSave) => void;
   locale: string;
+  workflowStep?: Student500WorkspaceStep;
+  onOpenFiles?: () => void;
+  onOpenTask?: (step: Student500WorkspaceStep, applicationId: string) => void;
+  fileUpload?: Student500FileUpload;
 }) {
+  const { data: session } = useSession();
+  const workingKey = session?.user?.id
+    ? JSON.stringify([session.user.id, projectId])
+    : null;
+  const working = workingKey
+    ? student500WorkingForms.get(workingKey)
+    : undefined;
   const [controller] = useState(() => createStudent500Controller());
   const snapshot = useSyncExternalStore(
     controller.subscribe,
     controller.getSnapshot,
     controller.getSnapshot
   );
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState(working?.creating ?? false);
   const [createDraft, setCreateDraft] = useState<Student500Draft>(
-    EMPTY_STUDENT_500_DRAFT
+    working?.createDraft ?? EMPTY_STUDENT_500_DRAFT
   );
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(working?.editing ?? false);
+  const editIdentity = useRef({
+    applicationId: working?.editApplicationId ?? null,
+    revision: working?.editRevision ?? null,
+  });
   const editForm = useRef<HTMLDivElement>(null);
+  const settledStepRead = useRef<Student500StepRead | null>(null);
+  const [editStep, setEditStep] = useState(working?.editStep);
   const [editFocus, setEditFocus] = useState<"circumstances" | "financial">(
     "circumstances"
   );
   const [preparationDirty, setPreparationDirty] = useState(false);
+  const [detailsDirty, setDetailsDirty] = useState(false);
   const [editDraft, setEditDraft] = useState<Student500Draft>(
-    EMPTY_STUDENT_500_DRAFT
+    working?.editDraft ?? EMPTY_STUDENT_500_DRAFT
   );
   /**
    * Authorized School Application options, loaded on demand from the existing M5.1
@@ -962,26 +1056,98 @@ function Student500PanelInstance({
     controller
       .load(projectId)
       .then((error) => {
-        if (error === null && initialTargetId) {
-          return controller.open(projectId, initialTargetId);
+        const fallback = workflowStep
+          ? controller
+              .getSnapshot()
+              .applications.find((entry) => entry.status !== "archived")
+              ?.applicationId
+          : null;
+        const selected = initialTargetId ?? fallback;
+        if (error === null && selected) {
+          return controller.open(projectId, selected);
         }
         return null;
       })
       .catch(() => undefined);
-  }, [controller, enabled, initialTargetId, projectId]);
+  }, [controller, enabled, initialTargetId, projectId, workflowStep]);
+
+  useEffect(() => {
+    if (!workingKey) return;
+    if (creating || editing) {
+      student500WorkingForms.set(workingKey, {
+        creating,
+        createDraft,
+        editing,
+        editDraft,
+        editApplicationId: editIdentity.current.applicationId,
+        editRevision: editIdentity.current.revision,
+        editStep,
+      });
+    } else {
+      student500WorkingForms.delete(workingKey);
+    }
+  }, [workingKey, creating, createDraft, editing, editDraft, editStep]);
+
+  useEffect(() => {
+    if (!editing || editIdentity.current.revision === null) {
+      return;
+    }
+    const key = scopedCircumstanceKey(
+      workingKey,
+      editIdentity.current.applicationId,
+      editStep
+    );
+    if (!key) {
+      return;
+    }
+    scopedCircumstanceDrafts.set(key, {
+      draft: editDraft,
+      revision: editIdentity.current.revision,
+    });
+    if (scopedCircumstanceDrafts.size > 30) {
+      const oldest = scopedCircumstanceDrafts.keys().next().value;
+      if (oldest) {
+        scopedCircumstanceDrafts.delete(oldest);
+      }
+    }
+  }, [workingKey, editing, editStep, editDraft]);
+
+  function closeCircumstances() {
+    const key = scopedCircumstanceKey(
+      workingKey,
+      editIdentity.current.applicationId,
+      editStep
+    );
+    if (key) {
+      scopedCircumstanceDrafts.delete(key);
+    }
+    setEditing(false);
+  }
+
+  useEffect(() => {
+    const createChanged =
+      creating &&
+      JSON.stringify(createDraft) !== JSON.stringify(EMPTY_STUDENT_500_DRAFT);
+    const editChanged =
+      editing &&
+      snapshot.detail?.applicationId === editIdentity.current.applicationId &&
+      JSON.stringify(editDraft) !==
+        JSON.stringify(draftFromStudent500Context(snapshot.detail.context));
+    if (!createChanged && !editChanged) return;
+    function warnOnLeave(event: BeforeUnloadEvent) {
+      event.preventDefault();
+      event.returnValue = "";
+    }
+    window.addEventListener("beforeunload", warnOnLeave);
+    return () => window.removeEventListener("beforeunload", warnOnLeave);
+  }, [creating, createDraft, editing, editDraft, snapshot.detail]);
 
   useEffect(() => {
     onDirtyChange?.(
-      creating || editing || preparationDirty || snapshot.pendingAction !== null
+      preparationDirty || detailsDirty || snapshot.pendingAction !== null
     );
     return () => onDirtyChange?.(false);
-  }, [
-    onDirtyChange,
-    creating,
-    editing,
-    preparationDirty,
-    snapshot.pendingAction,
-  ]);
+  }, [onDirtyChange, preparationDirty, detailsDirty, snapshot.pendingAction]);
 
   const [savedCircumstances, setSavedCircumstances] = useState<{
     applicationId: string;
@@ -1069,7 +1235,11 @@ function Student500PanelInstance({
   }
 
   async function submitUpdate() {
-    if (!detail) {
+    if (
+      !detail ||
+      detail.applicationId !== editIdentity.current.applicationId ||
+      detail.revision !== editIdentity.current.revision
+    ) {
       return;
     }
     const error = await controller.update(projectId, detail, editDraft);
@@ -1090,7 +1260,7 @@ function Student500PanelInstance({
           onChanged?.();
         }
       }
-      setEditing(false);
+      closeCircumstances();
     }
   }
 
@@ -1098,11 +1268,28 @@ function Student500PanelInstance({
     current: Student500ApplicationSummary,
     focus: "circumstances" | "financial" = "circumstances"
   ) {
-    const draft = editing
+    const key = scopedCircumstanceKey(
+      workingKey,
+      current.applicationId,
+      workflowStep
+    );
+    const cached = key ? scopedCircumstanceDrafts.get(key) : undefined;
+    const editingThisStep =
+      editing &&
+      editStep === workflowStep &&
+      editIdentity.current.applicationId === current.applicationId;
+    const draft = editingThisStep
       ? editDraft
-      : draftFromStudent500Context(current.context);
+      : (cached?.draft ?? draftFromStudent500Context(current.context));
+    if (!editingThisStep) {
+      editIdentity.current = {
+        applicationId: current.applicationId,
+        revision: cached?.revision ?? current.revision,
+      };
+    }
     setEditDraft(draft);
     setEditFocus(focus);
+    setEditStep(workflowStep);
     setEditing(true);
     /**
      * Correction 2: restoring a saved link must not present it as "unavailable" just
@@ -1118,25 +1305,100 @@ function Student500PanelInstance({
     }
   }
 
+  const contextEditor =
+    editing &&
+    editStep === workflowStep &&
+    detail &&
+    detail.applicationId === editIdentity.current.applicationId ? (
+      <div
+        className="space-y-2 rounded-lg border border-blue-200 bg-white p-3"
+        data-testid="student500-edit-form"
+        ref={editForm}
+        tabIndex={-1}
+      >
+        <h4 className="text-sm font-semibold text-slate-900">
+          {workflowStep
+            ? locale.startsWith("zh")
+              ? "申请情况"
+              : "Application circumstances"
+            : copy.edit}
+        </h4>
+        <Student500DraftForm
+          copy={copy}
+          draft={editDraft}
+          idPrefix="student500-edit"
+          linkState={linkState}
+          links={links}
+          onChange={(next) => applyDraft(next, setEditDraft)}
+          onLoadLinks={loadLinks}
+          scope={
+            workflowStep === "student500_identity"
+              ? "identity"
+              : workflowStep === "student500_planning"
+                ? "planning"
+                : workflowStep === "student500_study"
+                  ? "entry"
+                  : "all"
+          }
+        />
+        {workflowStep ? null : (
+          <Student500ReviewedInformation
+            draft={editDraft}
+            locale={locale}
+            onChange={setEditDraft}
+            projectId={projectId}
+            statements={customerStatements}
+          />
+        )}
+        {detail.revision !== editIdentity.current.revision ? (
+          <p className="text-sm text-amber-900" role="alert">
+            {locale.startsWith("zh")
+              ? "已保存的资料已更改。请保留当前文字并核对最新版本。"
+              : "Saved information changed. Keep your current text while you review the latest version."}
+          </p>
+        ) : null}
+        <div className="flex gap-2">
+          <button
+            className="rounded-lg bg-[#001736] px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-50"
+            data-testid="student500-edit-submit"
+            disabled={busy || detail.revision !== editIdentity.current.revision}
+            onClick={() => submitUpdate().catch(() => undefined)}
+            type="button"
+          >
+            {busy ? copy.saving : copy.save}
+          </button>
+          <button
+            className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold text-slate-700"
+            onClick={closeCircumstances}
+            type="button"
+          >
+            {copy.cancel}
+          </button>
+        </div>
+      </div>
+    ) : null;
+
   return (
     <section
       aria-label={copy.title}
       className="mt-3 space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3"
       data-testid="student500-panel"
     >
-      <header className="space-y-1">
-        <h3 className="flex items-center gap-2 text-[15px] font-semibold text-slate-950">
-          <BookOpenCheck aria-hidden="true" className="size-4" />
-          {copy.title}
-        </h3>
-        <p className="text-sm leading-5 text-slate-600">{copy.subtitle}</p>
-        <p className="rounded-lg bg-amber-50 px-2 py-1.5 text-sm leading-4 text-amber-900">
-          {copy.notice}
-        </p>
-        <p className="rounded-lg bg-slate-100 px-2 py-1.5 text-sm leading-4 text-slate-700">
-          {copy.sourceNotice}
-        </p>
-      </header>
+      {workflowStep ? null : (
+        <header className="space-y-1">
+          <h3 className="flex items-center gap-2 text-[15px] font-semibold text-slate-950">
+            <BookOpenCheck aria-hidden="true" className="size-4" />
+            {copy.title}
+          </h3>
+          <p className="text-sm leading-5 text-slate-600">{copy.subtitle}</p>
+          <p className="rounded-lg bg-amber-50 px-2 py-1.5 text-sm leading-4 text-amber-900">
+            {copy.notice}
+          </p>
+          <p className="rounded-lg bg-slate-100 px-2 py-1.5 text-sm leading-4 text-slate-700">
+            {copy.sourceNotice}
+          </p>
+        </header>
+      )}
 
       {message ? (
         <p className="text-sm text-red-700" role="alert">
@@ -1144,32 +1406,34 @@ function Student500PanelInstance({
         </p>
       ) : null}
 
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          className="flex items-center gap-1 rounded-lg bg-[#001736] px-2.5 py-1.5 text-sm font-semibold text-white disabled:opacity-50"
-          data-testid="student500-create-open"
-          disabled={busy}
-          onClick={() => {
-            onSelectedTargetChange?.(
-              creating ? (detail?.applicationId ?? null) : null
-            );
-            setCreating((current) => !current);
-          }}
-          type="button"
-        >
-          <Plus aria-hidden="true" className="size-3.5" />
-          {copy.create}
-        </button>
-        <button
-          className="flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm font-semibold text-slate-700 disabled:opacity-50"
-          disabled={snapshot.loading}
-          onClick={() => controller.load(projectId).catch(() => undefined)}
-          type="button"
-        >
-          <RefreshCw aria-hidden="true" className="size-3.5" />
-          {snapshot.loading ? copy.loading : copy.refresh}
-        </button>
-      </div>
+      {!workflowStep || creating ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            className="flex items-center gap-1 rounded-lg bg-[#001736] px-2.5 py-1.5 text-sm font-semibold text-white disabled:opacity-50"
+            data-testid="student500-create-open"
+            disabled={busy}
+            onClick={() => {
+              onSelectedTargetChange?.(
+                creating ? (detail?.applicationId ?? null) : null
+              );
+              setCreating((current) => !current);
+            }}
+            type="button"
+          >
+            <Plus aria-hidden="true" className="size-3.5" />
+            {copy.create}
+          </button>
+          <button
+            className="flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm font-semibold text-slate-700 disabled:opacity-50"
+            disabled={snapshot.loading}
+            onClick={() => controller.load(projectId).catch(() => undefined)}
+            type="button"
+          >
+            <RefreshCw aria-hidden="true" className="size-3.5" />
+            {snapshot.loading ? copy.loading : copy.refresh}
+          </button>
+        </div>
+      ) : null}
 
       {creating ? (
         <div
@@ -1186,17 +1450,11 @@ function Student500PanelInstance({
             copy={copy}
             draft={createDraft}
             idPrefix="student500-create"
+            scope="entry"
             linkState={linkState}
             links={links}
             onChange={(next) => applyDraft(next, setCreateDraft)}
             onLoadLinks={loadLinks}
-          />
-          <Student500ReviewedInformation
-            draft={createDraft}
-            locale={locale}
-            onChange={setCreateDraft}
-            projectId={projectId}
-            statements={customerStatements}
           />
           <div className="flex gap-2">
             <button
@@ -1236,50 +1494,7 @@ function Student500PanelInstance({
         </output>
       ) : null}
 
-      {editing && detail ? (
-        <div
-          className="space-y-2 rounded-lg border border-blue-200 bg-white p-3"
-          data-testid="student500-edit-form"
-          ref={editForm}
-          tabIndex={-1}
-        >
-          <h4 className="text-sm font-semibold text-slate-900">{copy.edit}</h4>
-          <Student500DraftForm
-            copy={copy}
-            draft={editDraft}
-            idPrefix="student500-edit"
-            linkState={linkState}
-            links={links}
-            onChange={(next) => applyDraft(next, setEditDraft)}
-            onLoadLinks={loadLinks}
-          />
-          <Student500ReviewedInformation
-            draft={editDraft}
-            locale={locale}
-            onChange={setEditDraft}
-            projectId={projectId}
-            statements={customerStatements}
-          />
-          <div className="flex gap-2">
-            <button
-              className="rounded-lg bg-[#001736] px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-50"
-              data-testid="student500-edit-submit"
-              disabled={busy}
-              onClick={() => submitUpdate().catch(() => undefined)}
-              type="button"
-            >
-              {busy ? copy.saving : copy.save}
-            </button>
-            <button
-              className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold text-slate-700"
-              onClick={() => setEditing(false)}
-              type="button"
-            >
-              {copy.cancel}
-            </button>
-          </div>
-        </div>
-      ) : null}
+      {workflowStep ? null : contextEditor}
 
       {snapshot.loading ? (
         <p className="flex items-center gap-2 text-sm text-slate-500">
@@ -1294,7 +1509,7 @@ function Student500PanelInstance({
         </p>
       ) : null}
 
-      {snapshot.applications.length > 0 ? (
+      {snapshot.applications.length > 0 && !workflowStep ? (
         <ul className="space-y-1" data-testid="student500-list">
           {snapshot.applications.map((application) => (
             <li key={application.applicationId}>
@@ -1310,7 +1525,8 @@ function Student500PanelInstance({
                   snapshot.loading ||
                   editing ||
                   creating ||
-                  preparationDirty
+                  preparationDirty ||
+                  detailsDirty
                 }
                 onClick={() => openApplication(application.applicationId)}
                 type="button"
@@ -1351,10 +1567,69 @@ function Student500PanelInstance({
         </p>
       ) : null}
 
-      {detail && detail.applicationId === snapshot.selectedApplicationId ? (
+      {detail && workflowStep ? (
+        <Student500StepWorkspace
+          application={detail}
+          settledRead={settledStepRead}
+          contextEditor={
+            !archived &&
+            [
+              "student500_planning",
+              "student500_identity",
+              "student500_study",
+            ].includes(workflowStep)
+              ? (contextEditor ?? (
+                  <button
+                    className="text-sm text-blue-800 underline"
+                    data-testid="student500-edit-open"
+                    onClick={() => beginEdit(detail)}
+                    type="button"
+                  >
+                    {workflowStep === "student500_identity"
+                      ? locale.startsWith("zh")
+                        ? "编辑年龄与随行情况"
+                        : "Edit age and accompanying family"
+                      : workflowStep === "student500_study"
+                        ? locale.startsWith("zh")
+                          ? "编辑学习证明路径"
+                          : "Edit study evidence route"
+                        : locale.startsWith("zh")
+                          ? "编辑签证申请情况"
+                          : "Edit visa circumstances"}
+                  </button>
+                ))
+              : undefined
+          }
+          fileUpload={fileUpload}
+          key={`${detail.applicationId}:${workflowStep}`}
+          locale={locale}
+          onApplicationChanged={() => {
+            controller
+              .open(projectId, detail.applicationId)
+              .catch(() => undefined);
+            onChanged?.();
+          }}
+          onDirty={setDetailsDirty}
+          onOpenFiles={onOpenFiles}
+          onOpenTask={
+            onOpenTask
+              ? (step) => onOpenTask(step, detail.applicationId)
+              : undefined
+          }
+          onSaved={onSaved}
+          step={workflowStep}
+        />
+      ) : null}
+
+      {detail &&
+      detail.applicationId === snapshot.selectedApplicationId &&
+      (!workflowStep ||
+        workflowStep === "student500_gs" ||
+        workflowStep === "student500_review") ? (
         <Student500PreparationSection
           applicationId={detail.applicationId}
           applicationRevision={detail.revision}
+          compact={Boolean(workflowStep)}
           copy={copy}
           key={projectApplicationPanelKey(
             "student-500-preparation",
@@ -1369,7 +1644,7 @@ function Student500PanelInstance({
         />
       ) : null}
 
-      {detail ? (
+      {detail && !workflowStep ? (
         <Student500DeepPreparationSection
           applicationId={detail.applicationId}
           key={projectApplicationPanelKey(
@@ -1382,7 +1657,7 @@ function Student500PanelInstance({
         />
       ) : null}
 
-      {detail ? (
+      {detail && !workflowStep ? (
         <SubmissionPackageSection
           key={projectApplicationPanelKey(
             "student-500-submission-package",
@@ -1404,7 +1679,7 @@ function Student500PanelInstance({
         />
       ) : null}
 
-      {detail ? (
+      {detail && !workflowStep ? (
         <SubmissionAuthorizationSection
           key={projectApplicationPanelKey(
             "student-500-submission-authorization",
@@ -1426,7 +1701,7 @@ function Student500PanelInstance({
         />
       ) : null}
 
-      {detail ? (
+      {detail && !workflowStep ? (
         <div
           className="space-y-3 rounded-lg border border-slate-300 bg-white p-3"
           data-testid="student500-detail"

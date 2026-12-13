@@ -67,6 +67,16 @@ for (const [name, response, event] of [
       log: (e) => logs.push(e),
     });
     assert.equal(result.ok, false);
+    if (!result.ok) {
+      assert.equal(
+        result.failure,
+        name === "4xx"
+          ? "request_rejected"
+          : name === "rate limit" || name === "5xx"
+            ? "upstream_unavailable"
+            : "invalid_response"
+      );
+    }
     assert.equal((logs.at(-1) as { event: string }).event, event);
     assert.doesNotMatch(JSON.stringify(logs), /private-|secret-sentinel/);
   });

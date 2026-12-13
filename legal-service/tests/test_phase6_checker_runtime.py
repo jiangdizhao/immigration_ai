@@ -249,7 +249,7 @@ class DependencyShadowCheckerProvider(ShadowCheckerProvider):
 
 
 def _run(provider: ShadowCheckerProvider, *, arm: str = "L", deadline=None,
-         answer_class: str = "substantive_legal"):
+         answer_class: str = "substantive_legal", private_turn: bool = False):
     settings = Settings(
         DATABASE_URL="postgresql://test",
         OPENAI_API_KEY="test",
@@ -264,12 +264,26 @@ def _run(provider: ShadowCheckerProvider, *, arm: str = "L", deadline=None,
         with patch("app.services.agent_policy_service.get_settings", return_value=settings), \
              patch("app.services.agent_runtime_service.get_settings", return_value=settings):
             return await AgentRuntimeService(provider=provider).run_shadow(
-                _request(arm=arm, answer_class=answer_class),
+                _request(arm=arm, answer_class=answer_class).model_copy(update={
+                    "private_student500_turn": private_turn,
+                    "project_context": "Synthetic Cobalt Fern Atlas excerpt" if private_turn else "",
+                }),
                 deadline=deadline or AbsoluteTurnDeadline(time.perf_counter(), 60000),
                 registry=create_registry("runtime-checker-request"),
             )
 
     return asyncio.run(execute())
+
+
+def test_private_student500_legal_check_keeps_local_tools_and_checker():
+    provider = ShadowCheckerProvider(verdict="KEEP", with_evidence=True)
+    result = _run(provider, arm="N", private_turn=True)
+    assert result.submission is not None
+    answer_call = provider.calls[0]
+    assert any("Cobalt Fern Atlas" in row.get("content", "") for row in answer_call["messages_history"])
+    assert {tool.get("name") for tool in answer_call["tools"]} >= {"submit_answer", "exact_legal_lookup"}
+    assert all(tool.get("type") != "web_search" for call in provider.calls for tool in call["tools"])
+    assert len(provider.calls) == 2
 
 
 @pytest.mark.parametrize("arm", ["L", "N"])

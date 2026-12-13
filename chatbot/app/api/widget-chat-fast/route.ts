@@ -171,13 +171,15 @@ function emptyResponse(
   responseLanguage: ResponseLanguage,
   matterId: string | null = null,
   retrievalDebug: Record<string, unknown> | null = null,
-  persistence: WidgetTurnPersistence | null = null
+  persistence: WidgetTurnPersistence | null = null,
+  assistanceFailure?: string
 ) {
   return Response.json({
     text,
     customerDocumentEvidenceUsed: false,
     responseLanguage,
-    researchStatus: "incomplete",
+    researchStatus: "not_required",
+    ...(assistanceFailure ? { assistanceFailure } : {}),
     citations: [],
     compactSources: [],
     userDisplayMode: "general_with_warning",
@@ -197,7 +199,12 @@ function emptyResponse(
   });
 }
 
-function fallbackText(language: ResponseLanguage) {
+function fallbackText(language: ResponseLanguage, timedOut = false) {
+  if (timedOut) {
+    return language === "zh"
+      ? "快速答复未能在时限内完成。请重试。"
+      : "Quick Answer did not finish in time. Please try again.";
+  }
   return language === "zh"
     ? "快速答复暂时不可用。请稍后重试；如需更深入的来源核对，请登录后切换到 Legal Check，或安排律师咨询。"
     : "Quick Answer is temporarily unavailable. Please try again shortly. If you need deeper source checking, sign in and switch to Legal Check, or arrange a lawyer consultation.";
@@ -450,6 +457,7 @@ export async function POST(request: Request) {
       question,
       chatId: ownedConversation?.chatId ?? null,
       clientPolicySlug: parsed.policySlug,
+      publicCourseTurn: Boolean(courseTurn),
       activeStepSelection: parsed.activeStepSelection ?? null,
     });
     customerDocumentEvidence = workspaceContext.documents.evidence;
@@ -501,7 +509,11 @@ export async function POST(request: Request) {
           intake_facts: parsed.intakeFacts,
           current_intake_facts: parsed.currentIntakeFacts ?? null,
           frontend_messages: [
-            ...serializeMessages(safeMessages),
+            ...serializeMessages(
+              currentProjectContext?.privateStudent500
+                ? safeMessages.filter((entry) => entry.role === "user")
+                : safeMessages
+            ),
             ...(policyTopicContext ? [policyTopicContext] : []),
           ],
           customer_document_evidence: customerDocumentEvidence,
@@ -517,23 +529,54 @@ export async function POST(request: Request) {
       },
     });
 
-    if (!result.ok) {
+    async function unavailable(failure: string, timedOut = false) {
+      if (failedTurn && turnStart.status === "proceed") {
+        await failWidgetTurn({ ...failedTurn, errorCode: failure });
+      }
       return finish(
         emptyResponse(
-          fallbackText(responseLanguage),
+          fallbackText(responseLanguage, timedOut),
           responseLanguage,
           matterId,
           {
             fastDirectLuna: {
-              completion_status: "transport_error",
+              completion_status: failure,
               elapsed_ms: Math.round(performance.now() - started),
             },
-          }
+          },
+          null,
+          failure
         )
       );
     }
 
+    if (!result.ok) {
+      return unavailable(
+        result.failure,
+        result.failure === "transport_timeout"
+      );
+    }
+
     const data = result.data as LegalServiceResponse;
+    const fast = data.retrieval_debug?.fast_direct_luna as
+      | { completion_status?: unknown; stream_end_reason?: unknown }
+      | undefined;
+    if (!courseTurn && fast) {
+      const timedOut =
+        fast.completion_status === "timeout" ||
+        (fast.completion_status === "incomplete" &&
+          fast.stream_end_reason === "local_deadline");
+      if (
+        timedOut ||
+        fast.completion_status === "error" ||
+        fast.completion_status === "incomplete"
+      ) {
+        return unavailable(
+          timedOut ? "provider_timeout" : "provider_unavailable",
+          timedOut
+        );
+      }
+    }
     const backendAnswerPreserved = Boolean(data.answer?.trim());
     const documentProvenance = acknowledgedCustomerDocumentProvenance(
       customerDocumentManifest,

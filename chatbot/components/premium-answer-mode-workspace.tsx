@@ -65,6 +65,8 @@ export function PremiumAnswerModeWorkspace({
 }) {
   const { locale } = useSiteLocale();
   const copy = getWorkspaceCopy(locale).mode;
+  const [privateStudentProject, setPrivateStudentProject] = useState(false);
+  const [fileCentreVisible, setFileCentreVisible] = useState(false);
   const [assistantMode, setAssistantMode] = useState<AssistantMode>("fast");
   const [modeHydrated, setModeHydrated] = useState(false);
   const [accessPolicy, setAccessPolicy] =
@@ -125,6 +127,15 @@ export function PremiumAnswerModeWorkspace({
         ? hydratedAccessPolicy.slowAllowed
         : hydratedAccessPolicy.premiumAllowed;
 
+  const modeDescription = privateStudentProject
+    ? locale.startsWith("zh")
+      ? "根据已授权的项目资料提供申请准备指导。"
+      : "Preparation guidance using authorized Project information."
+    : assistantMode === "fast"
+      ? copy.fastDescription
+      : assistantMode === "default"
+        ? copy.legalCheckDescription
+        : copy.premiumDescription;
   return (
     <div className="flex min-h-0 flex-1 flex-col xl:h-full">
       {/*
@@ -136,17 +147,16 @@ export function PremiumAnswerModeWorkspace({
         column (which mis-aligned it against the now full-width workspace) and its
         vertical padding is reduced. Every mode, restriction and disclosure is kept.
       */}
-      <section className="w-full shrink-0 px-3 pt-1.5 sm:px-4 lg:px-6">
+      <section
+        className="w-full shrink-0 px-3 pt-1.5 sm:px-4 lg:px-6"
+        hidden={fileCentreVisible}
+      >
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl bg-white/90 px-3 py-1.5 shadow-sm backdrop-blur">
           <span className="shrink-0 text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">
             {copy.title}
           </span>
           <p className="hidden min-w-0 flex-1 truncate text-xs leading-5 text-slate-600 lg:block">
-            {assistantMode === "fast"
-              ? copy.fastDescription
-              : assistantMode === "default"
-                ? copy.legalCheckDescription
-                : copy.premiumDescription}
+            {modeDescription}
           </p>
           <div className="min-w-0 flex-1 sm:flex-none sm:min-w-[220px]">
             <label className="sr-only" htmlFor="assistant-mode-select">
@@ -199,10 +209,16 @@ export function PremiumAnswerModeWorkspace({
                 <span>{copy.registeredVipRequired}</span>
               )}
               {hydratedAccessPolicy.premiumAllowed ? null : (
-                <span>{copy.premiumDescription}</span>
+                <span>
+                  {privateStudentProject
+                    ? locale.startsWith("zh")
+                      ? "高级模式暂不可用"
+                      : "Premium is unavailable"
+                    : copy.premiumDescription}
+                </span>
               )}
             </div>
-          ) : assistantMode === "premium" ? (
+          ) : assistantMode === "premium" && !privateStudentProject ? (
             <span className="text-[11px] leading-5 text-amber-700">
               {copy.premiumDescription}
             </span>
@@ -214,6 +230,8 @@ export function PremiumAnswerModeWorkspace({
         assistantMode={assistantMode}
         catalogueViewerId={catalogueViewerId}
         initialChatId={initialChatId}
+        onFileCentreVisibleChange={setFileCentreVisible}
+        onPrivateStudentProjectChange={setPrivateStudentProject}
         policyLaunch={policyLaunch}
         policyLaunchState={policyLaunchState}
         policyReference={policyReference}

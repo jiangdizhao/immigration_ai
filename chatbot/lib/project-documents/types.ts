@@ -11,6 +11,10 @@ export const PROJECT_DOCUMENT_PURPOSES = [
 export const PROJECT_DOCUMENT_IMPORT_NOTICE_VERSION =
   "project-document-import-v1" as const;
 
+export const PROJECT_DOCUMENT_AI_NOTICE_VERSION = "project-document-ai-use-v1";
+export const PROJECT_DOCUMENT_DOWNLOAD_NOTICE_VERSION =
+  "project-document-owner-download-v1";
+
 export type ProjectDocumentPurpose = (typeof PROJECT_DOCUMENT_PURPOSES)[number];
 
 export type ProjectDocumentProcessingSummary = {

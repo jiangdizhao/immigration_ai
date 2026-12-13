@@ -585,6 +585,76 @@ test("J3 load and selection reducers reject stale responses and reset removed no
   );
 });
 
+test("a same-Project refresh preserves the ready view and clears it on authorization loss", () => {
+  const source = state({});
+  const projectId = source.project.id;
+  const journey = buildProjectJourney(source);
+  const initial = projectJourneyLoadReducer(null, {
+    type: "started",
+    projectId,
+    requestId: 1,
+  });
+  const ready = projectJourneyLoadReducer(initial, {
+    type: "loaded",
+    projectId,
+    requestId: 1,
+    state: source,
+    journey,
+  });
+  const refreshing = projectJourneyLoadReducer(ready, {
+    type: "started",
+    projectId,
+    requestId: 2,
+  });
+  assert.equal(refreshing.status, "ready");
+  if (refreshing.status === "ready") {
+    assert.equal(refreshing.journey, journey);
+    assert.equal(refreshing.refreshing, true);
+  }
+  assert.equal(
+    projectJourneyLoadReducer(refreshing, {
+      type: "failed",
+      projectId,
+      requestId: 1,
+      reason: "network_error",
+    }),
+    refreshing
+  );
+  const temporary = projectJourneyLoadReducer(refreshing, {
+    type: "failed",
+    projectId,
+    requestId: 2,
+    reason: "unavailable",
+  });
+  assert.equal(temporary.status, "ready");
+  if (temporary.status === "ready") {
+    assert.equal(temporary.refreshFailed, true);
+    assert.equal(temporary.journey, journey);
+  }
+  assert.deepEqual(
+    projectJourneyLoadReducer(refreshing, {
+      type: "failed",
+      projectId,
+      requestId: 2,
+      reason: "unauthorized",
+    }),
+    {
+      projectId,
+      requestId: 2,
+      status: "failed",
+      reason: "unauthorized",
+    }
+  );
+  assert.equal(
+    projectJourneyLoadReducer(refreshing, {
+      type: "started",
+      projectId: "different-project",
+      requestId: 3,
+    }).status,
+    "loading"
+  );
+});
+
 test("J1/J2 central journey markup is localized, accessible and explicit about provenance limits", () => {
   const linked = admission({
     id: "admissions-a",

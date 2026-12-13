@@ -132,6 +132,7 @@ export type PreparationView = {
   readonly applicationId: string;
   readonly applicationStatus: string;
   readonly applicationRevision: number;
+  readonly preparationDetailsRevision?: number;
   readonly context: Student500Context;
   readonly screeningSubmissionStatus: "not_submission_ready";
   /** Legal-source revision currently governing this preparation view. */
@@ -180,6 +181,11 @@ export type Student500PreparationServiceOptions = {
   }) => Promise<Student500Screening>;
   readonly schoolApplications?: Student500SchoolApplicationLinkResolver;
   readonly admissions?: Student500AdmissionLinkResolver;
+  readonly preparationDetailsRevision?: (input: {
+    readonly actorUserId: string;
+    readonly projectId: string;
+    readonly applicationId: string;
+  }) => Promise<number>;
 };
 
 /**
@@ -602,15 +608,23 @@ export function createStudent500PreparationService(
   }) {
     const application = await requireApplication(input);
     const archived = application.status === "archived";
-    const [screening, references, context, schoolContext, drafts, snapshots] =
-      await Promise.all([
-        screen({ ...input }),
-        store.listFactReferences({ applicationId: input.applicationId }),
-        factContext(input),
-        store.getSchoolContext({ applicationId: input.applicationId }),
-        store.listDrafts({ applicationId: input.applicationId }),
-        store.listSnapshots({ applicationId: input.applicationId }),
-      ]);
+    const [
+      screening,
+      references,
+      context,
+      schoolContext,
+      drafts,
+      snapshots,
+      preparationDetailsRevision,
+    ] = await Promise.all([
+      screen({ ...input }),
+      store.listFactReferences({ applicationId: input.applicationId }),
+      factContext(input),
+      store.getSchoolContext({ applicationId: input.applicationId }),
+      store.listDrafts({ applicationId: input.applicationId }),
+      store.listSnapshots({ applicationId: input.applicationId }),
+      options.preparationDetailsRevision?.(input) ?? 0,
+    ]);
     const candidates = liveCandidates(context);
     const candidateById = new Map(
       candidates.map((candidate) => [candidate.factAssertionId, candidate])
@@ -683,6 +697,7 @@ export function createStudent500PreparationService(
       asOfDate: application.context.asOfDate,
       contextDigest: currentContextDigest,
       factDigests: currentFactDigests,
+      preparationDetailsRevision,
       schoolContextDigest: currentSchoolDigest,
     });
     const referenceById = new Map(references.map((entry) => [entry.id, entry]));
@@ -741,6 +756,7 @@ export function createStudent500PreparationService(
         readonly schoolContextDigest?: string;
         readonly factDigests?: readonly string[];
         readonly factReferenceIds?: readonly string[];
+        readonly preparationDetailsRevision?: number;
       };
       // Legal currentness is a read-time signal, separate from applicant-fact
       // staleness. Historical content and hashes are never rewritten.
@@ -762,7 +778,9 @@ export function createStudent500PreparationService(
             : [],
           candidates,
           currentFactReferenceIds: currentIds,
-          inputDigestMatches: true,
+          inputDigestMatches:
+            (content.preparationDetailsRevision ?? 0) ===
+            preparationDetailsRevision,
           references,
           schoolContextDigestMatches:
             content.schoolContextDigest === currentSchoolDigest,
@@ -828,6 +846,7 @@ export function createStudent500PreparationService(
       application,
       archived,
       availableFacts,
+      drafts,
       draftViews,
       factsAvailable: context.status === "available",
       readableFactReferenceIds,
@@ -838,10 +857,12 @@ export function createStudent500PreparationService(
         readableFactReferenceIds.has(entry.factReferenceId)
       ),
       snapshotViews,
+      snapshots,
       context,
       currentInputDigest: recomputedInputDigest,
       currentSchoolDigest,
       currentFactDigests,
+      preparationDetailsRevision,
       candidates,
       references,
       screening,
@@ -1027,6 +1048,7 @@ export function createStudent500PreparationService(
     return {
       applicationId: input.applicationId,
       applicationRevision: state.application.revision,
+      preparationDetailsRevision: state.preparationDetailsRevision,
       applicationStatus: state.application.status,
       availableFacts: state.availableFacts,
       context: state.application.context,
@@ -1071,22 +1093,26 @@ export function createStudent500PreparationService(
       readonly draftId: string;
     }) {
       await authorize(input);
-      await requireApplication(input);
       if (!isStudent500Uuid(input.draftId)) {
         throw new Student500PreparationError("invalid_request");
       }
-      const draft = await store.getDraft(input);
-      if (!draft) {
+      const state = await composeState(input);
+      const draft = state.draftViews.find(
+        ({ draftId }) => draftId === input.draftId
+      );
+      const stored = state.drafts.find(({ id }) => id === input.draftId);
+      if (!draft || !stored) {
         throw new Student500PreparationError("draft_not_found");
       }
       // The independent draft read applies exactly the same present-time
       // disclosure control as the preparation view: a stored version is immutable
       // in the database, but source-derived text is only served while the current
       // actor may still read the underlying fact.
-      return projectDraftForResponse(
-        draft,
-        await currentReadableFactReferenceIds(input)
-      );
+      return {
+        ...projectDraftForResponse(stored, state.readableFactReferenceIds),
+        stale: draft.stale,
+        staleReasons: draft.staleReasons,
+      };
     },
 
     async getSnapshot(input: {
@@ -1096,20 +1122,24 @@ export function createStudent500PreparationService(
       readonly snapshotId: string;
     }) {
       await authorize(input);
-      await requireApplication(input);
       if (!isStudent500Uuid(input.snapshotId)) {
         throw new Student500PreparationError("invalid_request");
       }
-      const snapshot = await store.getSnapshot(input);
-      if (!snapshot) {
+      const state = await composeState(input);
+      const snapshot = state.snapshotViews.find(
+        ({ snapshotId }) => snapshotId === input.snapshotId
+      );
+      const stored = state.snapshots.find(({ id }) => id === input.snapshotId);
+      if (!snapshot || !stored) {
         throw new Student500PreparationError("snapshot_not_found");
       }
       // Snapshot metadata names fact identities, so it is narrowed with the same
       // present-time rule. The stored row is not modified.
-      return projectSnapshotForResponse(
-        snapshot,
-        await currentReadableFactReferenceIds(input)
-      );
+      return {
+        ...projectSnapshotForResponse(stored, state.readableFactReferenceIds),
+        stale: snapshot.stale,
+        staleReasons: snapshot.staleReasons,
+      };
     },
 
     async selectFact(input: {
@@ -1689,7 +1719,9 @@ export function createStudent500PreparationService(
         throw new Student500PreparationError("limit_exceeded");
       }
       const state = await composeState(input);
-      const latestDraft = state.draftViews.at(-1) ?? null;
+      const draft = state.draftViews.at(-1);
+      const latestDraft =
+        draft && !draft.stale && !draft.redactedSectionCount ? draft : null;
       const content = {
         applicationRevision: state.application.revision,
         contextDigest: preparationDigest(state.application.context),
@@ -1723,6 +1755,9 @@ export function createStudent500PreparationService(
         // simply lack it; they are reported as unestablished rather than guessed.
         legalSourceRevision: state.screening.legalSourceRevision,
         nextActions: state.reconciliation.nextActions,
+        ...(state.preparationDetailsRevision
+          ? { preparationDetailsRevision: state.preparationDetailsRevision }
+          : {}),
         requirementCoverage: state.reconciliation.requirements.map((entry) => ({
           applicability: entry.applicability,
           coverage: entry.coverage,

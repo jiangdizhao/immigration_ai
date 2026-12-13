@@ -10,6 +10,7 @@ import {
   projectDocumentAsset,
   projectDocumentProcessingRun,
 } from "@/lib/db/schema";
+import type { ProjectDocumentInterpretationState } from "@/lib/workspace/project-documents-view";
 import {
   type AuthenticatedScanVerifier,
   createProjectDocumentEvidenceService,
@@ -20,11 +21,18 @@ import {
   type ProjectDocumentCustomerApplication,
 } from "./http";
 import {
-  canReviewInterpretationField,
   type ReviewedDocumentField,
   validateInterpretation,
 } from "./interpretation";
 import { interpretSelectedDocument } from "./interpretation-provider";
+import {
+  applyDocumentVerdicts,
+  type DocumentVerificationView,
+  reviewedInterpretationFields,
+  verificationInput,
+  verifierResponse,
+} from "./semantic-verification";
+import { verifyDocumentCandidates } from "./semantic-verification-provider";
 import {
   createLocalProjectDocumentStore,
   LOCAL_DOCUMENT_NOTICE,
@@ -40,10 +48,15 @@ import { PostgresProjectDocumentEvidencePersistence } from "./postgres-evidence-
 import {
   type GrantConsentExpectation,
   PostgresProjectDocumentRepository,
+  ProjectDocumentPersistenceError,
   type ScanAttestationExpectation,
   type StorageResultExpectation,
   type VerifiedSyntheticGrantConsent,
 } from "./postgres-repository";
+import {
+  PROJECT_DOCUMENT_AI_NOTICE_VERSION,
+  PROJECT_DOCUMENT_DOWNLOAD_NOTICE_VERSION,
+} from "./types";
 
 export const LOCAL_DOCUMENT_DATABASE = "immigration_ai_phase15_product_test";
 export const LOCAL_DOCUMENT_SOCKET =
@@ -112,6 +125,7 @@ export type RuntimeBackend = {
   allowUser?: (userId: string) => boolean;
   store: ExactProjectDocumentObjectStore;
   readiness: () => Promise<Readiness>;
+  catalogReadiness?: () => Promise<Readiness>;
   scan: (bytes: Uint8Array) => Promise<"clean" | "rejected" | "failed">;
   providerCode: string;
   noticeVersion: string;
@@ -133,7 +147,7 @@ function createLocalBackend(
   const directory = () => privateDocumentDirectory(config.root, repoRoot);
   const store = createLocalProjectDocumentStore(directory);
 
-  async function checkReadiness(): Promise<Readiness> {
+  async function catalogReadiness(): Promise<Readiness> {
     try {
       const [identity] = await database.execute<{
         name: string;
@@ -162,6 +176,11 @@ function createLocalBackend(
               or (count(*) = 61 and max(created_at) = 1796356800000
                 and to_regclass('public."ProjectDocumentDisplayName"') is not null
                 and to_regclass('public."ProjectDocumentInterpretation"') is not null)
+              or (count(*) = 62 and max(created_at) = 1796947200000
+                and bool_or(created_at = 1796947200000 and hash = '7071dea5051b186de076aa3a203a0520382809de22fc8b8af8b5284f2ca4c67f')
+                and to_regclass('public."ProjectDocumentDisplayName"') is not null
+                and to_regclass('public."ProjectDocumentInterpretation"') is not null
+                and to_regclass('public."Student500PreparationDetails"') is not null)
             from drizzle.__drizzle_migrations)
           and to_regclass('public."ProjectDocumentAsset"') is not null
           and to_regclass('public."ProjectDocumentVersion"') is not null
@@ -185,6 +204,14 @@ function createLocalBackend(
       );
     } catch {
       return "storage_unavailable";
+    }
+    return "available";
+  }
+
+  async function checkReadiness(): Promise<Readiness> {
+    const catalog = await catalogReadiness();
+    if (catalog !== "available") {
+      return catalog;
     }
     try {
       await access(config.executable, constants.X_OK);
@@ -243,6 +270,7 @@ function createLocalBackend(
   return {
     store,
     readiness: localReadiness,
+    catalogReadiness,
     scan: async (bytes) =>
       scanLocalDocument({ ...config, bytes, directory: await directory() }),
     providerCode: LOCAL_SCAN_PROVIDER,
@@ -253,9 +281,49 @@ function createLocalBackend(
   };
 }
 
+function interpretationState(
+  result:
+    | { status: string; verification?: DocumentVerificationView }
+    | null
+    | undefined
+): ProjectDocumentInterpretationState {
+  switch (result?.status) {
+    case "ready":
+      switch (result.verification?.status) {
+        case "required":
+          return "verification_required";
+        case "queued":
+          return "verification_queued";
+        case "pending":
+          return "verification_pending";
+        case "completed":
+          return "verified";
+        case "incomplete":
+          return "verification_incomplete";
+        case "interrupted":
+          return "verification_interrupted";
+        case "unavailable":
+          return "verification_unavailable";
+        default:
+          return "ready";
+      }
+    case "failed":
+    case "pending":
+    case "not_started":
+      return result.status;
+    default:
+      return "unavailable";
+  }
+}
+
 export function createProjectDocumentRuntime(backend: RuntimeBackend) {
   const database = getLazyDatabase();
-  const { readiness, store, allowUser = () => true } = backend;
+  const {
+    readiness,
+    catalogReadiness = readiness,
+    store,
+    allowUser = () => true,
+  } = backend;
 
   // Capabilities created by this closure travel only to the repository. HTTP
   // requests cannot supply a storage result, scan verdict or grant proof.
@@ -295,7 +363,7 @@ export function createProjectDocumentRuntime(backend: RuntimeBackend) {
   });
 
   async function privatePreparationAvailable() {
-    if ((await readiness()) !== "available") {
+    if ((await catalogReadiness()) !== "available") {
       return false;
     }
     const [schema] = await database.execute<{ available: boolean }>(sql`
@@ -307,7 +375,9 @@ export function createProjectDocumentRuntime(backend: RuntimeBackend) {
 
   const verifyScan: AuthenticatedScanVerifier = async ({ source }) => {
     if (
-      (await readiness()) !== "available" ||
+      // A completed scan is authenticated by its exact stored proof. New scans
+      // and byte-export operations still have their own live readiness gate.
+      (await catalogReadiness()) !== "available" ||
       source.lifecycle !== "active" ||
       source.securityStatus !== "clean" ||
       source.storageStatus !== "stored" ||
@@ -387,6 +457,9 @@ export function createProjectDocumentRuntime(backend: RuntimeBackend) {
   const scanDocument: NonNullable<
     ProjectDocumentCustomerApplication["scanDocument"]
   > = async (input) => {
+    if ((await readiness()) !== "available") {
+      throw new ProjectDocumentApplicationError("unavailable");
+    }
     if (!(await persistence.canExtract(input))) {
       throw new ProjectDocumentApplicationError("grant_required");
     }
@@ -514,24 +587,50 @@ export function createProjectDocumentRuntime(backend: RuntimeBackend) {
         request.actorUserId,
         request.projectId
       );
-      for (const purpose of ["metadata_read", "extract"] as const) {
+      const choices = [
+        { purpose: "metadata_read", notice: backend.noticeVersion },
+        { purpose: "extract", notice: backend.noticeVersion },
+        ...(request.projectAiConsent
+          ? [
+              {
+                purpose: "ai_context" as const,
+                notice: PROJECT_DOCUMENT_AI_NOTICE_VERSION,
+              },
+            ]
+          : []),
+        ...(request.ownerDownloadConsent
+          ? [
+              {
+                purpose: "download",
+                notice: PROJECT_DOCUMENT_DOWNLOAD_NOTICE_VERSION,
+              },
+            ]
+          : []),
+      ];
+      for (const { purpose, notice } of choices) {
         const consent = {
           accepted: true as const,
-          purpose,
+          purpose: purpose as VerifiedSyntheticGrantConsent["purpose"],
           actorUserId: request.actorUserId,
           projectId: request.projectId,
           assetId: receipt.assetId,
           versionId: receipt.versionId,
           acceptedAt: asset.createdAt.toISOString(),
-          noticeVersion: backend.noticeVersion,
+          noticeVersion: notice,
         };
         const granted = await repository.createCreatorGrant({
           ...consent,
           acknowledgement: issue(consentProofs, consent),
-          operationId: `local-grant:${receipt.assetId}:${purpose}`,
+          operationId:
+            notice === backend.noticeVersion
+              ? `local-grant:${receipt.assetId}:${purpose}`
+              : `${notice}:${receipt.versionId}`,
           expectedProjectRevision: revision,
+          ...(purpose === "ai_context"
+            ? { enableAiContext: true as const }
+            : {}),
         });
-        if (granted.revokedAt) {
+        if (granted.revokedAt && notice === backend.noticeVersion) {
           throw new ProjectDocumentApplicationError("grant_required");
         }
         revision = granted.replayed
@@ -543,6 +642,86 @@ export function createProjectDocumentRuntime(backend: RuntimeBackend) {
   });
   const readableApplication: ProjectDocumentCustomerApplication = {
     ...application,
+    async authorizeExistingVersion(input) {
+      const source = await persistence.existingGrantSource(input);
+      if (!source) {
+        throw new ProjectDocumentApplicationError("project_forbidden");
+      }
+      const noticeVersion =
+        input.purpose === "ai_context"
+          ? PROJECT_DOCUMENT_AI_NOTICE_VERSION
+          : PROJECT_DOCUMENT_DOWNLOAD_NOTICE_VERSION;
+      const consent: VerifiedSyntheticGrantConsent = {
+        accepted: true,
+        actorUserId: input.actorUserId,
+        projectId: input.projectId,
+        assetId: input.assetId,
+        versionId: input.versionId,
+        purpose: input.purpose,
+        acceptedAt: new Date().toISOString(),
+        noticeVersion,
+      };
+      try {
+        return await repository.createCreatorGrant({
+          ...consent,
+          operationId: `${noticeVersion}:${input.versionId}:${input.operationId}`,
+          expectedProjectRevision: input.expectedProjectRevision,
+          acknowledgement: issue(consentProofs, consent),
+          existingCleanVersion: source,
+          ...(input.purpose === "ai_context"
+            ? { enableAiContext: true as const }
+            : {}),
+        });
+      } catch (error) {
+        if (error instanceof ProjectDocumentPersistenceError) {
+          const { code } = error;
+          if (
+            code === "project_forbidden" ||
+            code === "project_closed" ||
+            code === "revision_conflict" ||
+            code === "state_conflict" ||
+            code === "idempotency_conflict" ||
+            code === "consent_unverified"
+          ) {
+            throw new ProjectDocumentApplicationError(code);
+          }
+        }
+        throw error;
+      }
+    },
+    async processDocument(input) {
+      const scan = await scanDocument(input);
+      if (scan.securityStatus !== "clean" || !application.extractEvidence) {
+        return scan;
+      }
+      const extraction = await application.extractEvidence({
+        ...input,
+        operationId: `auto-extract:${input.versionId}`,
+        expectedProjectRevision: scan.projectRevision,
+      });
+      let interpretationStatus: ProjectDocumentInterpretationState | undefined;
+      if (extraction.candidateCount > 0) {
+        if (await persistence.canUseProjectAi(input)) {
+          const result = await readableApplication
+            .interpretation?.({
+              ...input,
+              runId: extraction.runId,
+              interpret: true,
+              requireProjectAiConsent: true,
+            })
+            .catch(() => ({ status: "failed" }));
+          interpretationStatus = interpretationState(result);
+        } else {
+          interpretationStatus = "not_authorized";
+        }
+      }
+      return {
+        securityStatus: scan.securityStatus,
+        projectRevision: extraction.projectRevision,
+        extraction,
+        interpretationStatus,
+      };
+    },
     readExtractedContent: persistence.readExtractedContent.bind(persistence),
     async reviewedInformation(input) {
       if (
@@ -555,10 +734,22 @@ export function createProjectDocumentRuntime(backend: RuntimeBackend) {
         versionId: string;
         runId: string;
       }>(sql`
-        select "versionId", "runId" from "ProjectDocumentInterpretation"
-        where "projectId" = ${input.projectId} and "actorUserId" = ${input.actorUserId}
-          and "status" = 'ready' and "reviewRevision" > 0 and jsonb_array_length("review") > 0
-        order by "requestedAt" desc limit 8
+        select "versionId", "runId" from (
+          select i."versionId", i."runId", i."requestedAt",
+            row_number() over (partition by i.proposal::jsonb->>'documentType'
+              order by i."requestedAt" desc, i."versionId") as kind_position
+          from "ProjectDocumentInterpretation" i
+          where i."projectId" = ${input.projectId} and i."actorUserId" = ${input.actorUserId}
+            and i."status" = 'ready' and (${input.includeAuthorizedProposals === true || input.includeProvisionalSuggestions === true} or (i."reviewRevision" > 0 and jsonb_array_length(i."review") > 0))
+            and (${!(input.includeAuthorizedProposals || input.includeProvisionalSuggestions)} or exists (
+              select 1 from "ProjectDocumentGrant" g
+              where g."projectId" = i."projectId" and g."versionId" = i."versionId"
+                and g."granteeKind" = 'user' and g."granteeUserId" = i."actorUserId"
+                and g.purpose = 'ai_context' and g."revokedAt" is null
+            ))
+        ) candidates
+        order by case when ${Boolean(input.includeAuthorizedProposals || input.includeProvisionalSuggestions)} then kind_position else 0 end,
+          "requestedAt" desc, "versionId" limit 8
       `);
       const documents = targets.length
         ? await repository.listGrantedMetadata(input)
@@ -575,33 +766,33 @@ export function createProjectDocumentRuntime(backend: RuntimeBackend) {
           ...input,
           ...target,
           assetId: document.assetId,
+          requireCurrentVersion: true,
+          requireProjectAiConsent:
+            input.includeAuthorizedProposals ||
+            input.includeProvisionalSuggestions ||
+            input.requireProjectAiConsent,
         });
-        if (
-          result?.status !== "ready" ||
-          result.proposal.subject === "other_or_unclear"
-        ) {
+        if (result?.status !== "ready") {
           continue;
         }
-        for (const entry of result.review) {
-          const field = result.proposal.fields[entry.index];
-          if (
-            entry.decision === "accept" &&
-            field?.sources[0] &&
-            canReviewInterpretationField(result.proposal, field.key)
-          ) {
-            fields.push({
-              key: field.key,
-              value: entry.value,
-              corrected: entry.value !== field.value,
-              document: {
-                ...target,
-                assetId: document.assetId,
-                versionNumber: document.versionNumber,
-                displayName: document.displayName ?? null,
-                ordinal: field.sources[0].ordinal,
-              },
-            });
-          }
+        for (const { ordinal, ...field } of reviewedInterpretationFields(
+          result.proposal,
+          result.review,
+          result.verification,
+          input.includeAuthorizedProposals === true ||
+            input.includeProvisionalSuggestions === true,
+          input.includeProvisionalSuggestions === true
+        )) {
+          fields.push({
+            ...field,
+            document: {
+              ...target,
+              assetId: document.assetId,
+              versionNumber: document.versionNumber,
+              displayName: document.displayName ?? null,
+              ordinal,
+            },
+          });
         }
       }
       return fields;
@@ -615,6 +806,50 @@ export function createProjectDocumentRuntime(backend: RuntimeBackend) {
       }
       if (input.review) {
         return persistence.reviewInterpretation({ ...input, ...input.review });
+      }
+      if (input.verificationAction) {
+        const reserved = await persistence.reserveVerification({
+          ...input,
+          recoveryToken:
+            input.verificationAction === "recover"
+              ? input.verificationRecoveryToken
+              : undefined,
+        });
+        if (reserved) {
+          const { proposal, sections, pending } = reserved;
+          const response = process.env.OPENAI_API_KEY?.trim()
+            ? await verifyDocumentCandidates(
+                verificationInput(proposal, sections)
+              )
+            : { failure: "provider_unavailable" as const };
+          const parsed = verifierResponse.safeParse(response.output);
+          const binding = {
+            version: pending.version,
+            grantId: pending.grantId,
+            candidateDigest: pending.candidateDigest,
+          };
+          await persistence.finishVerification({
+            ...input,
+            pending,
+            result: parsed.success
+              ? {
+                  ...binding,
+                  sectionsDigest: pending.sectionsDigest,
+                  state: "resolved",
+                  ...applyDocumentVerdicts(proposal, sections, parsed.data),
+                }
+              : {
+                  ...binding,
+                  state: "unavailable",
+                  attemptId: pending.attemptId,
+                  failure: response.failure ?? "malformed_response",
+                },
+          });
+        }
+        return persistence.readInterpretation({
+          ...input,
+          requireProjectAiConsent: true,
+        });
       }
       if (!input.interpret) {
         return persistence.readInterpretation(input);
@@ -649,12 +884,10 @@ export function createProjectDocumentRuntime(backend: RuntimeBackend) {
         attemptId: reservation.attemptId,
         proposal,
       });
-      return stored
-        ? proposal
-          ? { status: "ready", proposal, review: [], reviewRevision: 0 }
-          : { status: "failed" }
-        : null;
+      return stored ? persistence.readInterpretation(input) : null;
     },
+    uploadProjectRevision: ({ actorUserId, projectId }) =>
+      currentRevision(actorUserId, projectId),
     async listMetadata(input) {
       const rows = await application.listMetadata(input);
       const safeRows: typeof rows = [];
@@ -677,9 +910,48 @@ export function createProjectDocumentRuntime(backend: RuntimeBackend) {
           (processing !== null ||
             (row.securityStatus === "pending" &&
               (await persistence.canExtract(target))));
+        const aiGrantId =
+          row.lifecycle === "active"
+            ? await persistence.aiGrantId(target)
+            : null;
+        let interpretationStatus:
+          | ProjectDocumentInterpretationState
+          | undefined;
+        if (processing?.runId && processing.candidateCount > 0) {
+          if (aiGrantId) {
+            const existing = await persistence.readInterpretation({
+              ...target,
+              runId: processing.runId,
+              requireProjectAiConsent: true,
+            });
+            interpretationStatus = existing
+              ? interpretationState(existing)
+              : process.env.OPENAI_API_KEY?.trim()
+                ? "not_started"
+                : "unavailable";
+          } else {
+            interpretationStatus = "not_authorized";
+          }
+        }
         safeRows.push({
           ...row,
           processingAvailable,
+          grantControlsAvailable: Boolean(
+            row.securityStatus === "clean" &&
+              (await persistence.existingGrantSource(target))
+          ),
+          aiGrantId: aiGrantId ?? undefined,
+          interpretationStatus,
+          ...(row.securityStatus === "clean"
+            ? {
+                downloadAvailable: await repository
+                  .authorizeExactVersionRead({ ...target, purpose: "download" })
+                  .then(
+                    () => true,
+                    () => false
+                  ),
+              }
+            : {}),
           ...(processing ? { processing } : {}),
         });
       }
@@ -696,6 +968,7 @@ export function createProjectDocumentRuntime(backend: RuntimeBackend) {
         ? repository.listGrantedMetadata(input)
         : Promise.resolve([]),
     privatePreparationAvailable,
+    catalogReadiness,
     readiness,
     verifyScan,
   };

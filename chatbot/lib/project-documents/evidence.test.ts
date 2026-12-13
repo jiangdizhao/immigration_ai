@@ -109,6 +109,30 @@ const request = {
   expectedProjectRevision: 1,
 };
 
+test("long evidence retains every bounded source span and the trailing content", async () => {
+  const text = `${"Well-documented engineering work ".repeat(93)}Planned study at Harbour Institute`;
+  const readBytes = Buffer.from(text);
+  const scopedSource = {
+    ...source,
+    sha256: createHash("sha256").update(readBytes).digest("hex"),
+    byteSize: readBytes.length,
+  };
+  const { persistence, service } = setup({
+    readBytes,
+    proof: { ...scopedSource, authenticated: true, verdict: "clean" },
+  });
+  persistence.source = scopedSource;
+  const run = await service.extract(request);
+  assert.equal(run.status, "complete");
+  assert.ok(run.candidates.length > 1);
+  assert.equal(run.candidates.map(({ excerpt }) => excerpt).join(""), text);
+  for (const { excerpt, locator } of run.candidates) {
+    assert.ok(excerpt.length <= 2000);
+    assert.equal(excerpt, text.slice(locator.textStart, locator.textEnd));
+  }
+  assert.match(run.candidates.at(-1)?.excerpt ?? "", /Harbour Institute$/);
+});
+
 test("extracts bounded candidates from an exact scanned immutable version and issues opaque refs", async () => {
   const { service } = setup();
   const run = await service.extract(request);
@@ -185,8 +209,8 @@ test("requires a distinct extraction permission and exact byte hash/size", async
 
 test("unsupported input yields an explicit unsupported run without fabricated units", async () => {
   const { persistence, service } = setup();
-  // Phase 14-B supports PDF/DOCX/TXT natively, so an image format is the unsupported case.
-  persistence.source = { ...source, canonicalMime: "image/png" };
+  // GIF remains outside the Project format coverage.
+  persistence.source = { ...source, canonicalMime: "image/gif" };
   const run = await service.extract(request);
   assert.equal(run.status, "unsupported");
   assert.deepEqual(run.candidates, []);

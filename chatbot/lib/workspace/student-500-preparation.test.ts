@@ -1,6 +1,7 @@
 // biome-ignore-all lint/suspicious/useAwait: injected fetch mocks implement an asynchronous interface.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { SessionProvider } from "next-auth/react";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
@@ -10,11 +11,22 @@ import {
 import { getWorkspaceCopy } from "@/lib/workspace-copy";
 import {
   createStudent500PreparationController,
+  needsLinkableStudyEvidence,
   type PreparationView,
   preparationPath,
   resolveSchoolKindIntent,
   schoolContextRequestFromRecord,
 } from "./student-500-preparation";
+
+function renderWithSession(element: React.ReactElement) {
+  return renderToStaticMarkup(
+    React.createElement(
+      SessionProvider,
+      { session: null } as React.ComponentProps<typeof SessionProvider>,
+      element
+    )
+  );
+}
 
 const PROJECT = "22222222-2222-4222-8222-222222222301";
 const SCHOOL_APPLICATION = "44444444-4444-4444-8444-444444444401";
@@ -260,7 +272,7 @@ test("the preparation view renders bilingually with honest labels", () => {
       selectedFacts: [],
       snapshots: [],
     } as unknown as PreparationView;
-    return renderToStaticMarkup(
+    return renderWithSession(
       React.createElement(Student500PreparationView, {
         copy: getWorkspaceCopy(locale).student500,
         handlers: {
@@ -334,7 +346,7 @@ test("the study-evidence panel renders the authorized selector and binding", () 
       unavailableReason: null,
     },
   } as unknown as PreparationView;
-  const markup = renderToStaticMarkup(
+  const markup = renderWithSession(
     React.createElement(Student500PreparationView, {
       copy,
       evidence: [
@@ -473,7 +485,7 @@ test("a pending kind shows the selector before any binding exists", () => {
     label: "Example University",
   } as const;
   const render = (proposed: boolean, saving = false) =>
-    renderToStaticMarkup(
+    renderWithSession(
       React.createElement(Student500PreparationView, {
         copy,
         evidence: [option],
@@ -534,4 +546,16 @@ test("restored GS wording and untouched placeholders leave navigation unlocked",
     hasUnsavedPreparationEdits(sections, { future: "My plans" }),
     true
   );
+});
+
+test("school evidence lists load only when a link is selected or already saved", () => {
+  assert.equal(needsLinkableStudyEvidence(null, null), false);
+  assert.equal(
+    needsLinkableStudyEvidence(null, "customer_reported_coe"),
+    false
+  );
+  assert.equal(needsLinkableStudyEvidence("school_application", null), true);
+  assert.equal(needsLinkableStudyEvidence("admission_case", "none"), true);
+  assert.equal(needsLinkableStudyEvidence(null, "school_application"), true);
+  assert.equal(needsLinkableStudyEvidence(null, "admission_case"), true);
 });

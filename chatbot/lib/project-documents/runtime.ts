@@ -1,3 +1,4 @@
+import { after } from "next/server";
 import "server-only";
 
 import { auth } from "@/app/(auth)/auth";
@@ -8,6 +9,7 @@ import { projectFactServices } from "@/lib/project-facts/runtime";
 import { checkIpRateLimit } from "@/lib/ratelimit";
 import {
   isProjectDocumentActorAllowed,
+  projectDocumentCatalogReadiness,
   projectDocumentPublicOrigin,
   projectDocumentReadiness,
   projectDocuments,
@@ -52,6 +54,7 @@ const onEvidenceRunCompleted = createEvidenceRunCompletedHook({
 });
 
 export const projectDocumentHandlers = createProjectDocumentHandlers({
+  afterDocumentResponse: after,
   async authenticate() {
     const session = await auth();
     if (!session?.user?.id) {
@@ -64,6 +67,8 @@ export const projectDocumentHandlers = createProjectDocumentHandlers({
   featureEnabled: () =>
     process.env.PHASE13_PROJECT_DOCUMENTS_ENABLED?.trim().toLowerCase() ===
     "true",
+  catalogReadiness: async () =>
+    (await projectDocumentCatalogReadiness()) === "available",
   trustedLiveReadiness: async () =>
     (await projectDocumentReadiness()) === "available",
   application: projectDocuments?.application ?? null,

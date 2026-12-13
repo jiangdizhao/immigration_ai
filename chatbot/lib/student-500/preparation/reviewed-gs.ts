@@ -1,6 +1,7 @@
+import { copyReadyGsText } from "./gs-questions";
 import { z } from "zod";
 import type { ReviewedDocumentField } from "@/lib/project-documents/interpretation";
-import { STUDENT_500_GS_SECTION_KEYS } from "./contracts";
+import { STUDENT_500_GS_SECTION_KEYS } from "./gs-section-keys";
 
 export const REVIEWED_GS_NOTICE = "student500-reviewed-draft-ai.v1";
 export const reviewedGsFieldKeys = [
@@ -33,13 +34,17 @@ export const reviewedGsRequest = z
     draftId: z.string().uuid(),
     sources: z
       .array(z.string().max(550))
-      .min(1)
       .max(12)
       .refine((entries) => new Set(entries).size === entries.length),
     locale: z.enum(["en", "zh-CN"]),
     consent: z.literal(REVIEWED_GS_NOTICE),
+    includeProjectSources: z.literal(true).optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (request) =>
+      request.sources.length > 0 || request.includeProjectSources === true
+  );
 
 export const reviewedGsOutput = z
   .object({
@@ -88,5 +93,10 @@ export function validateReviewedGsOutput(output: unknown, count: number) {
   ) {
     return null;
   }
-  return value;
+  return {
+    sections: value.sections.map((section) => ({
+      ...section,
+      text: copyReadyGsText(section.text),
+    })),
+  };
 }

@@ -1,6 +1,6 @@
 import {
   isProjectDocumentActorAllowed,
-  projectDocumentReadiness,
+  projectDocumentCatalogReadiness,
   projectDocuments,
 } from "@/lib/project-documents/configured-runtime";
 import "server-only";
@@ -76,7 +76,7 @@ async function documentsCapability(input: {
   actorType: "guest" | "regular";
   projectId: string;
 }): Promise<WorkspaceCapability<ProjectDocumentsSummary>> {
-  const status = await projectDocumentReadiness();
+  const status = await projectDocumentCatalogReadiness();
   if (status === "disabled") {
     return blocked("disabled");
   }

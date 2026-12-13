@@ -231,6 +231,7 @@ class AgentRuntimeRequest(StrictContract):
     # conclusion. Absent/empty for conversations without a policy binding.
     policy_topic_context: str = Field(default="", max_length=4_000)
     project_context: str = Field(default="", max_length=16_000)
+    private_student500_turn: bool = False
     project_assistant_context: str = Field(default="", max_length=25_500)
     # Only Default AgentRuntime may expose one target-specific, non-executing
     # Project suggestion field. A missing value keeps the schema absent.
@@ -350,6 +351,7 @@ class ToolCallObservation(StrictContract):
 
 
 class AgentExecutionMetrics(StrictContract):
+    private_student500_turn: bool = False
     applicability_protocol_enabled: bool = True
     # Course discovery is a conditional sidecar on the existing Default answer
     # stage. These booleans are observed from the built policy, not inferred

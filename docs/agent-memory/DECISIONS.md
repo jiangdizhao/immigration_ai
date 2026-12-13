@@ -1,3 +1,29 @@
+<!-- BEGIN D_P16_004_2026_12_12 -->
+## D-P16-004 — Provisional preparation and automatic document relevance
+
+**12 December 2026 (Australia/Sydney), owner approved.** Make compatible deterministic document interpretations visible as editable AI suggestions before the existing semantic check completes. Source-check status travels with the presentation. Explicit customer confirmation or correction is customer-reported information. Unverified suggestions do not enter automatic knowledge admission, confirmed facts or saved application values through routine navigation. D-P16-003 remains the independent admission boundary.
+
+Relevant clean originals are suggested for existing preparation evidence categories using the existing interpretation type and fields. Exact-version authorization and download checks remain required. The customer can exclude or relink an original. Student 500 step and GS edits are kept in browser memory during same-Project navigation, with existing saved-version conflict checks. The selected models and provider settings remain unchanged. `LIVE_PRODUCTION_NO_GO` continues.
+
+<!-- END D_P16_004_2026_12_12 -->
+
+<!-- BEGIN D_P16_003_2026_12_12 -->
+## D-P16-003 — Document semantic admission for Student 500 preparation
+
+**12 December 2026 (Australia/Sydney), owner approved.** Use the existing GPT-4o-mini flat-field interpreter and one independent GPT-5.6 Luna High documentary check with the frozen DIRE-02 contract. The local selection evidence intercepted all six observed Mini errors, retained 39/40 baseline correct claims and retained all eight correct baseline prefill targets. The Sol flat-field combination missed the all-attempt retention and prefill thresholds after two client timeouts. Mini still omits source-stated employment and intended study in some captures.
+
+Reserve the check for the exact authorized document version and interpretation. Automatic prefill may reuse only supported original fields that also pass the existing scope, uncertainty and conflict rules. Keep genuine customer confirmations and the authorized raw source available. Optional additional proposals remain suggestions in document review. A customer can enter or correct relevant details through the existing application forms. Document processing can continue after the upload response, with a recorded reservation and explicit recovery for unavailable or interrupted checks. The selected architecture preserves the private Student 500 serving decision D-P16-002. `LIVE_PRODUCTION_NO_GO` continues.
+
+<!-- END D_P16_003_2026_12_12 -->
+
+<!-- BEGIN D_P16_002_2026_12_11 -->
+## D-P16-002 — Private Student 500 serving boundary
+
+**2026-12-11 (Australia/Sydney), owner approved.** Private Student 500 Project turns use the existing Fast, Legal Check and Premium models and entitlements with hosted native web search removed from their provider tool lists. The exception preserves checker behavior, call budgets and Standalone research. Public-only course research continues through its isolated provider input. Expanded private Project context is exclusively available in the private turn. Reuse available public knowledge and verified official requirements, and identify missing current authority explicitly. No new research platform or LLM stage was authorized.
+
+The owner separately approved migration 0061 on the existing isolated synthetic database at the named Unix socket on port 55432. Historical records and ledger entries are preserved. This approval is confined to that instance.
+<!-- END D_P16_002_2026_12_11 -->
+
 <!-- BEGIN D_P16_001_2026_12_11 -->
 ## D-P16-001 — Student 500 first; flexible subsequent Agent and professional workstreams
 

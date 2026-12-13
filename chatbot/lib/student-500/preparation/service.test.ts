@@ -530,6 +530,70 @@ test("a material fact change invalidates dependent versions only", async () => {
   );
 });
 
+test("saving preparation details requires draft and snapshot review while preserving history", async () => {
+  let revision = 0;
+  const harness = createHarness({
+    preparationDetailsRevision: async () => revision,
+  });
+  const application = await harness.seedApplication();
+  const scope = {
+    actorUserId: OWNER,
+    projectId: PROJECT,
+    applicationId: application.id,
+  };
+  const { draft } = await harness.service.createDraft({
+    ...scope,
+    operationId: "op-details-starter",
+  });
+  const { draft: saved } = await harness.service.saveDraft({
+    ...scope,
+    baseDraftId: draft.id,
+    edits: [
+      { sectionKey: "applicant_background", text: "Earlier reviewed wording." },
+    ],
+    operationId: "op-details-previous",
+  });
+  const { snapshot } = await harness.service.createSnapshot({
+    ...scope,
+    operationId: "op-details-previous-snapshot",
+  });
+  assert.equal((await harness.service.get(scope)).latestDraft?.stale, false);
+  revision = 1;
+  const historicDraft = await harness.service.getDraft({
+    ...scope,
+    draftId: saved.id,
+  });
+  assert.ok(historicDraft.staleReasons.includes("application_context_changed"));
+  assert.equal(historicDraft.contentSha256, saved.contentSha256);
+  const historicSnapshot = await harness.service.getSnapshot({
+    ...scope,
+    snapshotId: snapshot.id,
+  });
+  assert.ok(
+    historicSnapshot.staleReasons.includes("application_context_changed")
+  );
+  assert.equal(historicSnapshot.contentSha256, snapshot.contentSha256);
+  const interim = await harness.service.createSnapshot({
+    ...scope,
+    operationId: "op-details-interim-snapshot",
+  });
+  assert.equal(interim.snapshot.gsDraftId, null);
+  const { draft: reviewed } = await harness.service.saveDraft({
+    ...scope,
+    baseDraftId: saved.id,
+    edits: [],
+    reviewedUnchanged: true,
+    operationId: "op-details-rereview",
+  });
+  assert.equal(reviewed.version, saved.version + 1);
+  const refreshed = await harness.service.createSnapshot({
+    ...scope,
+    operationId: "op-details-reviewed-snapshot",
+  });
+  assert.equal(refreshed.snapshot.gsDraftId, reviewed.id);
+  assert.equal((await harness.service.get(scope)).latestDraft?.stale, false);
+});
+
 test("preparation snapshots are versioned and keep their source identities", async () => {
   const harness = createHarness({ facts: [] });
   const application = await harness.seedApplication();

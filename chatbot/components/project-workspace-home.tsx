@@ -2,6 +2,7 @@
 
 import { FolderLock } from "lucide-react";
 import { useCallback, useState } from "react";
+import type { Student500WorkspaceStep } from "@/lib/projects/stage-keys";
 import type { SiteLocale } from "@/lib/site-locale";
 import type {
   ProjectArtifactReference,
@@ -85,6 +86,8 @@ export function ProjectWorkspaceHome({
   documentReviewVersionId,
   materialSelection,
   customerStatements,
+  student500Step,
+  onOpenStudentTask,
 }: {
   copy: ProjectHomeCopy;
   locale: string;
@@ -159,6 +162,11 @@ export function ProjectWorkspaceHome({
   returnToMaterialOrigin?: GuidanceDestination;
   documentReviewVersionId?: string;
   customerStatements?: readonly { id: string; text: string }[];
+  student500Step?: Student500WorkspaceStep;
+  onOpenStudentTask?: (
+    step: Student500WorkspaceStep,
+    applicationId: string
+  ) => void;
   materialSelection?: {
     applicationId: string;
     assetId: string;
@@ -344,6 +352,14 @@ export function ProjectWorkspaceHome({
                 copy={student500Copy}
                 customerStatements={customerStatements}
                 enabled={student500Enabled}
+                fileUpload={
+                  projectDocumentsEnabled
+                    ? {
+                        projectRevision: project.revision,
+                        copy: copy.documents,
+                      }
+                    : undefined
+                }
                 initialTargetId={
                   initialTarget?.kind === "student500_application"
                     ? initialTarget.id
@@ -352,11 +368,14 @@ export function ProjectWorkspaceHome({
                 locale={locale}
                 onChanged={onBusinessChanged}
                 onDirtyChange={onBusinessDirtyChange}
+                onOpenFiles={() => onSelectView("documents")}
+                onOpenTask={onOpenStudentTask}
                 onSaved={onBusinessSaved}
                 onSelectedTargetChange={(id) =>
                   onBusinessTargetChange?.("student500_application", id)
                 }
                 projectId={project.id}
+                workflowStep={student500Step}
               />
             ) : (
               <p className="rounded-xl border border-slate-200 bg-white p-4 text-[15px] leading-6 text-slate-600">

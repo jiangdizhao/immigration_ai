@@ -428,6 +428,13 @@
       "when": 1796356800000,
       "tag": "0060_phase15_private_preparation",
       "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1796947200000,
+      "tag": "0061_phase16_student500_preparation",
+      "breakpoints": true
     }
   ]
 }

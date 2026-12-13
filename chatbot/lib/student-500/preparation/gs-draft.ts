@@ -1,3 +1,4 @@
+import { STUDENT_500_GS_EXTRA_SECTIONS } from "./gs-section-keys";
 import {
   factKeyMatches,
   normalizeGsSectionText,
@@ -161,11 +162,13 @@ export function normalizeEditedSections(input: {
   ) {
     throw new Student500PreparationError("invalid_request");
   }
+  const acceptedKeys = [
+    ...STUDENT_500_GS_SECTION_KEYS,
+    ...STUDENT_500_GS_EXTRA_SECTIONS.map(({ sectionKey }) => sectionKey),
+  ];
   const byKey = new Map<Student500GsSectionKey, string>();
   for (const edit of input.edits) {
-    const key = STUDENT_500_GS_SECTION_KEYS.find(
-      (value) => value === edit.sectionKey
-    );
+    const key = acceptedKeys.find((value) => value === edit.sectionKey);
     if (!key || byKey.has(key)) {
       throw new Student500PreparationError("invalid_request");
     }
@@ -173,8 +176,20 @@ export function normalizeEditedSections(input: {
   }
   const sections: Student500GsSection[] = [];
   let total = 0;
-  for (const previous of input.previous) {
-    const sectionKey = STUDENT_500_GS_SECTION_KEYS.find(
+  const newOptional = STUDENT_500_GS_EXTRA_SECTIONS.filter(
+    ({ sectionKey }) =>
+      byKey.has(sectionKey) &&
+      !input.previous.some((section) => section.sectionKey === sectionKey)
+  ).map(({ sectionKey, heading }) => ({
+    sectionKey,
+    heading,
+    text: "",
+    source: "missing" as const,
+    factReferenceIds: [],
+    missingInformation: [],
+  }));
+  for (const previous of [...input.previous, ...newOptional]) {
+    const sectionKey = acceptedKeys.find(
       (value) => value === previous.sectionKey
     );
     if (!sectionKey) {
@@ -313,6 +328,7 @@ export function draftInputDigest(input: {
   readonly contextDigest: string;
   readonly schoolContextDigest: string;
   readonly factDigests: readonly string[];
+  readonly preparationDetailsRevision?: number;
 }): string {
   return preparationDigest({
     applicationId: input.applicationId,
@@ -320,6 +336,9 @@ export function draftInputDigest(input: {
     asOfDate: input.asOfDate,
     context: input.contextDigest,
     facts: [...input.factDigests].sort(),
+    ...(input.preparationDetailsRevision
+      ? { preparationDetailsRevision: input.preparationDetailsRevision }
+      : {}),
     school: input.schoolContextDigest,
     starterPolicy: STUDENT_500_GS_STARTER_POLICY,
   });

@@ -58,10 +58,15 @@ export default async function AIWorkspacePage({
     );
   }
 
-  const showStaffCopilot =
-    session.user.type === "regular" &&
-    session.user.role === "user" &&
-    (await hasCurrentStaffCopilotAssignment(session.user.id));
+  // These read-only capability checks are independent once the session is known.
+  const [showStaffCopilot, schemaStatus] = await Promise.all([
+    session.user.type === "regular" && session.user.role === "user"
+      ? hasCurrentStaffCopilotAssignment(session.user.id)
+      : Promise.resolve(false),
+    projectFoundationSchemaStatus().catch(
+      (): ProjectFoundationSchemaState => "unknown"
+    ),
+  ]);
   const staffCopilotCopy = showStaffCopilot
     ? getWorkspaceCopy(
         normalizeSiteLocale((await cookies()).get(SITE_LOCALE_COOKIE)?.value)
@@ -75,12 +80,6 @@ export default async function AIWorkspacePage({
    * lookup or a client-supplied role. A failed probe is reported as an honest
    * unavailable state instead of silently hiding the whole Project surface.
    */
-  let schemaStatus: ProjectFoundationSchemaState = "unknown";
-  try {
-    schemaStatus = await projectFoundationSchemaStatus();
-  } catch {
-    schemaStatus = "unknown";
-  }
   const personalProject = resolvePersonalProjectCapability({
     role: session.user.role,
     schemaStatus,
@@ -147,6 +146,7 @@ export default async function AIWorkspacePage({
             schoolPreparation.applicationsEnabled ? session.user.id : undefined
           }
           initialChatId={validChatId}
+          key={session.user.id}
           policyLaunch={policyLaunchRequested}
           policyLaunchState={policyLaunchState}
           policyReference={policyReference}

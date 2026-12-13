@@ -9,7 +9,7 @@ from openai import OpenAI
 
 from app.core.config import get_settings
 from app.schemas.query import QueryRequest, QueryResponse
-from app.services.project_context import render_course_turn_prompt_section, render_project_assistant_context_prompt_section, render_project_context_prompt_section
+from app.services.project_context import PRIVATE_STUDENT500_INSTRUCTIONS, render_course_turn_prompt_section, render_project_assistant_context_prompt_section, render_project_context_prompt_section
 from app.schemas.source import CitationOut
 from app.services.agent_observability_service import AbsoluteTurnDeadline
 from app.services.customer_document_context import (
@@ -64,6 +64,9 @@ class FastDirectLunaService:
         question = payload.question.strip()
         model_input = self._model_input(payload, question)
         project_instructions = project_output_instructions(payload)
+        private_turn = payload.private_student500_turn
+        if private_turn:
+            project_instructions += PRIVATE_STUDENT500_INSTRUCTIONS
         course_format = project_course_answer_format(payload)
         native_web_used = False
         source_count = 0
@@ -112,7 +115,7 @@ class FastDirectLunaService:
                 "max_tool_calls": self.max_tool_calls,
                 "stream": True,
             }
-            if payload.course_turn is not None and payload.course_turn.operation == "analyze":
+            if private_turn or (payload.course_turn is not None and payload.course_turn.operation == "analyze"):
                 for key in ("tools", "tool_choice", "include", "max_tool_calls"):
                     request_kwargs.pop(key)
             if course_format:
@@ -334,6 +337,7 @@ class FastDirectLunaService:
                 web_action_open_page_count=web_action_open_page_count,
                 web_action_find_in_page_count=web_action_find_in_page_count,
                 web_search_query_count=web_search_query_count,
+                private_student500_turn=payload.private_student500_turn,
             ),
         )
 
@@ -409,6 +413,7 @@ class FastDirectLunaService:
                 web_action_open_page_count=web_action_open_page_count,
                 web_action_find_in_page_count=web_action_find_in_page_count,
                 web_search_query_count=web_search_query_count,
+                private_student500_turn=payload.private_student500_turn,
             ) | ({"course_research": course_diagnostics} if course_diagnostics else {}),
         )
 
@@ -594,6 +599,7 @@ class FastDirectLunaService:
         web_action_open_page_count: int,
         web_action_find_in_page_count: int,
         web_search_query_count: int,
+        private_student500_turn: bool = False,
     ) -> dict[str, Any]:
         return {
             "fast_direct_luna": {
@@ -617,13 +623,14 @@ class FastDirectLunaService:
                 "response_incomplete_observed": response_incomplete_observed,
                 "response_failed_observed": response_failed_observed,
                 "max_output_tokens": max_output_tokens,
-                "native_web_max_tool_calls": self.max_tool_calls,
+                "native_web_max_tool_calls": None if private_student500_turn else self.max_tool_calls,
                 "native_web_search_call_count": native_web_search_call_count,
                 "web_action_search_count": web_action_search_count,
                 "web_action_open_page_count": web_action_open_page_count,
                 "web_action_find_in_page_count": web_action_find_in_page_count,
                 "web_search_query_count": web_search_query_count,
-                "tool_contract": ["web_search"],
+                "tool_contract": [] if private_student500_turn else ["web_search"],
+                "private_student500_turn": private_student500_turn,
                 "application_research_loop": False,
                 "skipped_pipeline": [
                     "default_agent_runtime",

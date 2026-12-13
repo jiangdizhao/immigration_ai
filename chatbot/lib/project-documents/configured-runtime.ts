@@ -12,7 +12,11 @@ export const projectDocuments = aws
   ? createProjectDocumentRuntime(aws)
   : localProjectDocuments;
 
-export const projectDocumentPublicOrigin = aws?.publicOrigin;
+export const projectDocumentPublicOrigin =
+  aws?.publicOrigin ??
+  (localProjectDocuments
+    ? process.env.AUTH_URL || process.env.NEXTAUTH_URL
+    : undefined);
 
 export const projectDocumentUploadNotice = aws
   ? { version: aws.noticeVersion, en: aws.noticeEn, zh: aws.noticeZh }
@@ -28,6 +32,17 @@ export function projectDocumentReadiness() {
   }
   return (
     projectDocuments?.readiness() ??
+    Promise.resolve("configuration_unavailable" as const)
+  );
+}
+
+/** Availability of the authorized document catalogue, independent of live scanning. */
+export function projectDocumentCatalogReadiness() {
+  if (process.env.PHASE13_PROJECT_DOCUMENTS_ENABLED !== "true") {
+    return Promise.resolve("disabled" as const);
+  }
+  return (
+    projectDocuments?.catalogReadiness() ??
     Promise.resolve("configuration_unavailable" as const)
   );
 }

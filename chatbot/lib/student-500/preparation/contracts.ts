@@ -3,6 +3,10 @@ import {
   STUDENT_500_REQUIREMENT_KEYS,
   type Student500RequirementKey,
 } from "../contracts";
+import {
+  STUDENT_500_GS_EXTRA_SECTIONS,
+  STUDENT_500_GS_SECTION_KEYS,
+} from "./gs-section-keys";
 
 /**
  * Phase 13 M6.2 - Student 500 application preparation contracts.
@@ -32,7 +36,7 @@ export const STUDENT_500_PREPARATION_MAX_FACT_REFERENCES = 32;
 export const STUDENT_500_PREPARATION_MAX_DRAFT_VERSIONS = 20;
 export const STUDENT_500_PREPARATION_MAX_SNAPSHOT_VERSIONS = 20;
 export const STUDENT_500_PREPARATION_MAX_REVOKE_HISTORY = 200;
-export const STUDENT_500_GS_MAX_SECTIONS = 5;
+export const STUDENT_500_GS_MAX_SECTIONS = 7;
 export const STUDENT_500_GS_MAX_SECTION_TEXT = 1200;
 export const STUDENT_500_GS_MAX_TOTAL_TEXT = 4800;
 export const STUDENT_500_GS_MAX_HEADING = 80;
@@ -181,16 +185,10 @@ export const STUDENT_500_PREPARATION_DISCLOSURES = [
 export type Student500PreparationDisclosure =
   (typeof STUDENT_500_PREPARATION_DISCLOSURES)[number];
 
-/** GS narrative buckets. Content organization only - not official wording. */
-export const STUDENT_500_GS_SECTION_KEYS = [
-  "applicant_background",
-  "course_and_reasons",
-  "understanding_of_study",
-  "study_employment_history",
-  "future_plans",
-] as const;
+export { STUDENT_500_GS_SECTION_KEYS } from "./gs-section-keys";
 export type Student500GsSectionKey =
-  (typeof STUDENT_500_GS_SECTION_KEYS)[number];
+  | (typeof STUDENT_500_GS_SECTION_KEYS)[number]
+  | (typeof STUDENT_500_GS_EXTRA_SECTIONS)[number]["sectionKey"];
 
 export type Student500GsSectionSource =
   | "authorized_fact"
@@ -240,6 +238,8 @@ export const STUDENT_500_GS_SECTION_FACT_KEYS: Record<
   Student500GsSectionKey,
   readonly string[]
 > = {
+  other_relevant_information: [],
+  additional_student_visa_history: [],
   applicant_background: ["identity.", "personal.", "family.", "immigration."],
   course_and_reasons: ["study.", "course.", "career.", "motivation."],
   future_plans: ["career.", "future.", "goal."],
@@ -251,6 +251,8 @@ export const STUDENT_500_GS_SECTION_HEADINGS: Record<
   Student500GsSectionKey,
   string
 > = {
+  other_relevant_information: "Other relevant information",
+  additional_student_visa_history: "Additional visa history (if applicable)",
   applicant_background: "Applicant background and circumstances",
   course_and_reasons: "Course choice and reasons for study",
   future_plans: "Future plans and expected value",
@@ -369,7 +371,8 @@ function isOneOf<T extends string>(
 export const isStudent500GsSectionKey = (
   value: unknown
 ): value is Student500GsSectionKey =>
-  isOneOf(STUDENT_500_GS_SECTION_KEYS, value);
+  isOneOf(STUDENT_500_GS_SECTION_KEYS, value) ||
+  STUDENT_500_GS_EXTRA_SECTIONS.some(({ sectionKey }) => sectionKey === value);
 
 export const isStudent500SchoolContextKind = (
   value: unknown

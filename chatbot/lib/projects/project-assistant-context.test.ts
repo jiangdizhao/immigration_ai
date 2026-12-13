@@ -12,6 +12,11 @@ import {
 } from "@/lib/conversations/message-parts";
 import { defaultAgentRuntimeDebug } from "@/lib/default-agent-runtime-debug";
 import { preservePublicAnswer } from "@/lib/public-answer-preservation";
+import { EMPTY_STUDENT_500_CONTEXT } from "@/lib/student-500/contracts";
+import {
+  financeContextFundingLines,
+  student500PreparationComparison,
+} from "@/lib/student-500/preparation-comparison";
 import {
   bindCourseResearchResultWithDiagnostics,
   courseResearchDiagnosticsForTask,
@@ -930,6 +935,158 @@ test("R5: real TypeScript active-task request survives the mocked Responses runt
     workspaceSelection.selection.sourceRevisions,
     task.sourceRevisions
   );
+});
+
+test("the Project Context switch and public research both bypass the expanded private loader", async () => {
+  for (const publicCourseTurn of [false, true]) {
+    let calls = 0;
+    const result = await refreshProjectAssistantContext({
+      actorUserId: "owner",
+      actorType: "regular",
+      publicCourseTurn,
+      resolved: {
+        projectId: "project-a",
+        privateStudent500: true,
+        contextEnabled: () => publicCourseTurn,
+        packet: null,
+        diagnostic: "feature_disabled",
+        refreshBeforeProvider: async () => null,
+      },
+      loadState: async () => ({ kind: "unavailable" }),
+      privateKnowledge: async () => {
+        calls += 1;
+        return {
+          excerpts: [],
+          preparation: ["private"],
+          validateBeforeDispatch: async () => true,
+        };
+      },
+    });
+    assert.equal(calls, 0);
+    assert.equal(Boolean(result?.privateStudent500), !publicCourseTurn);
+    assert.deepEqual(result?.privatePreparation ?? [], []);
+  }
+});
+
+test("expanded private data is dropped if its authority changes during the final Project refresh", async () => {
+  for (const revoked of [false, true]) {
+    let current = true;
+    const result = await refreshProjectAssistantContext({
+      actorUserId: "owner",
+      actorType: "regular",
+      resolved: {
+        projectId: "project-a",
+        privateStudent500: true,
+        contextEnabled: () => true,
+        packet: null,
+        diagnostic: "no_authorized_content",
+        refreshBeforeProvider: async () => {
+          current = !revoked;
+          return null;
+        },
+      },
+      loadState: async () => ({ kind: "unavailable" }),
+      privateKnowledge: async () => ({
+        excerpts: [],
+        preparation: ["private before refresh"],
+        validateBeforeDispatch: async () => current,
+      }),
+    });
+    assert.equal(result?.privateStudent500, true);
+    assert.deepEqual(
+      result?.privatePreparation,
+      revoked ? [] : ["private before refresh"]
+    );
+  }
+});
+
+test("the first Finance packet survives bounded dispatch while other content is trimmed", async () => {
+  const saved = { tuitionDueAud: "15750", travelAud: "975" };
+  const comparison = student500PreparationComparison(
+    saved,
+    EMPTY_STUDENT_500_CONTEXT
+  );
+  const finance = financeContextFundingLines(comparison, saved).join("\n");
+  const result = await refreshProjectAssistantContext({
+    actorUserId: "owner",
+    actorType: "regular",
+    resolved: {
+      projectId: "project-a",
+      privateStudent500: true,
+      contextEnabled: () => true,
+      packet: null,
+      diagnostic: "no_authorized_content",
+      refreshBeforeProvider: async () => null,
+    },
+    loadState: async () => ({ kind: "unavailable" }),
+    privateKnowledge: async () => ({
+      preparation: [
+        finance,
+        ...Array.from({ length: 7 }, () => "资料".repeat(600)),
+      ],
+      excerpts: Array.from({ length: 8 }, (_, index) => ({
+        evidenceRef: `source-${index}`,
+        versionId: `version-${index}`,
+        runId: `run-${index}`,
+        mimeType: "application/pdf",
+        locator: { kind: "page", page: index + 1 },
+        excerpt: "材料".repeat(1000),
+        contentUntrusted: true,
+      })),
+      validateBeforeDispatch: async () => true,
+    }),
+  });
+  assert.ok(result);
+  const request = projectContextRequestPayload(result) as {
+    project_context: {
+      private_preparation: string[];
+      private_sources_limited: boolean;
+    };
+  };
+  assert.deepEqual(request.project_context.private_preparation, [finance]);
+  assert.match(finance, /AUD 15,750; estimated travel expenses AUD 975/);
+  assert.equal(request.project_context.private_sources_limited, true);
+  assert.ok(result.documentEvidence.length < 8);
+  assert.ok(
+    new TextEncoder().encode(
+      JSON.stringify({
+        facts: result.confirmedProjectFacts,
+        excerpts: result.documentEvidence,
+        preparation: result.privatePreparation,
+      })
+    ).length <= 10_500
+  );
+});
+
+test("a mismatched Project cannot load private Finance amounts", async () => {
+  const wrong = state();
+  wrong.project.id = "project-b";
+  let reads = 0;
+  await assert.rejects(
+    refreshProjectAssistantContext({
+      actorUserId: "owner",
+      actorType: "regular",
+      resolved: {
+        projectId: "project-a",
+        privateStudent500: true,
+        contextEnabled: () => true,
+        packet: null,
+        diagnostic: "no_authorized_content",
+        refreshBeforeProvider: async () => null,
+      },
+      loadState: async () => ({ kind: "ok", state: wrong }),
+      privateKnowledge: async () => {
+        reads += 1;
+        return {
+          preparation: ["wrong-project expenses"],
+          excerpts: [],
+          validateBeforeDispatch: async () => true,
+        };
+      },
+    }),
+    /project_context_unavailable/
+  );
+  assert.equal(reads, 0);
 });
 
 test("unavailable state is explicit and is not presented as empty complete data", async () => {

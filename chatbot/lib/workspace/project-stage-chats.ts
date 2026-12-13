@@ -19,6 +19,7 @@ type FetchLike = (
 
 export type ProjectStageChatErrorKind =
   | "authentication_required"
+  | "forbidden"
   | "not_found"
   | "state_changed"
   | "unavailable"
@@ -38,6 +39,9 @@ function classify(status: number): ProjectStageChatErrorKind {
   switch (status) {
     case 401: {
       return "authentication_required";
+    }
+    case 403: {
+      return "forbidden";
     }
     case 404: {
       return "not_found";

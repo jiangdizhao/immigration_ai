@@ -1300,7 +1300,6 @@ function JourneyDetails({
             {copy.studentPreparation}
           </h5>
           <p>{copy.preparationState[student.preparation.state]}</p>
-          <p>{copy.preparationNotApproval}</p>
           {student.preparation.state === "available" ? (
             <>
               <p>

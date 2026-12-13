@@ -74,6 +74,7 @@ import { CourseResearchWorkspace } from "./course-research-workspace";
 import { ProjectActionProposalPanel } from "./project-action-proposal-panel";
 import { ProjectGoalPanel } from "./project-goal-panel";
 import { ProjectGuidanceCard } from "./project-guidance-card";
+import { student500TaskGuidance } from "@/lib/workspace/student-500-task-guidance";
 import {
   ProjectWorkflowProgressDetails,
   ProjectWorkflowProgressSummary,
@@ -1297,9 +1298,6 @@ function TargetRecordDetails({
                 {journeyCopy.packageStale}
               </p>
             ) : null}
-            <p className="text-xs leading-5 text-slate-600">
-              {journeyCopy.preparationNotApproval}
-            </p>
           </>
         ) : null}
         {routes.map((route) => (
@@ -1581,6 +1579,7 @@ export function ProjectTaskWorkspacePanel({
   locale,
   navigationBusy,
   businessTargetId,
+  dedicatedStudentTask = false,
   openedCourseResultId,
   onBusinessSaved,
   onGuidanceNavigate,
@@ -1618,6 +1617,7 @@ export function ProjectTaskWorkspacePanel({
   locale: string;
   navigationBusy: boolean;
   businessTargetId?: string | null;
+  dedicatedStudentTask?: boolean;
   openedCourseResultId?: string | null;
   onBusinessSaved?: (save: BusinessSave) => void;
   onGuidanceNavigate?: (destination: GuidanceDestination) => void;
@@ -1649,6 +1649,11 @@ export function ProjectTaskWorkspacePanel({
     journeyLoad.journey.project.id === projectId
   ) {
     lastJourney.current = journeyLoad.journey;
+  } else if (
+    journeyLoad.status === "failed" ||
+    lastJourney.current?.project.id !== projectId
+  ) {
+    lastJourney.current = null;
   }
   const journey =
     journeyLoad.status === "ready"
@@ -1671,6 +1676,9 @@ export function ProjectTaskWorkspacePanel({
       !region ||
       controlFocus?.view !== projectView ||
       !controlFocus.control ||
+      (dedicatedStudentTask &&
+        controlFocus.taskId &&
+        controlFocus.taskId !== selectedWorkflowTaskId) ||
       (controlFocus.nodeId && controlFocus.nodeId !== selectedNodeId)
     ) {
       return;
@@ -1696,7 +1704,7 @@ export function ProjectTaskWorkspacePanel({
       }
     });
     const deadline = window.setTimeout(() => {
-      observer.disconnect();
+      if (!dedicatedStudentTask) observer.disconnect();
       setLocated({ destination: controlFocus, found: false });
     }, 8000);
     if (applyFocus()) {
@@ -1704,7 +1712,7 @@ export function ProjectTaskWorkspacePanel({
     } else {
       observer.observe(region, {
         attributes: true,
-        attributeFilter: ["disabled"],
+        attributeFilter: ["disabled", "data-guidance-control"],
         childList: true,
         subtree: true,
       });
@@ -1714,7 +1722,13 @@ export function ProjectTaskWorkspacePanel({
       window.clearTimeout(deadline);
       removeHighlight?.();
     };
-  }, [controlFocus, projectView, selectedNodeId]);
+  }, [
+    controlFocus,
+    dedicatedStudentTask,
+    projectView,
+    selectedNodeId,
+    selectedWorkflowTaskId,
+  ]);
   const navigationFeedback = controlFocus?.control ? (
     <output className="block text-xs font-medium text-slate-700">
       {located?.destination === controlFocus
@@ -1899,10 +1913,18 @@ export function ProjectTaskWorkspacePanel({
           : "Saved. Checking what comes next."}
       </output>
     ) : null;
+  const studentGuide =
+    dedicatedStudentTask && journey
+      ? student500TaskGuidance(journey, selectedNode, selectedWorkflowTask)
+      : null;
   const guidance =
     journeyLoad.status === "ready" &&
     journey?.project.id === projectId &&
     onGuidanceNavigate &&
+    (!dedicatedStudentTask ||
+      (studentGuide !== null &&
+        (businessTargetId === undefined ||
+          businessTargetId === selectedNode?.targetId))) &&
     (projectView !== "home" ||
       selectedWorkflowTaskId === null ||
       effectiveTask?.status === "available") ? (
@@ -1934,6 +1956,7 @@ export function ProjectTaskWorkspacePanel({
           }
         }}
         saved={businessSave}
+        studentGuide={studentGuide}
         task={selectedWorkflowTask}
       />
     ) : null;
@@ -1945,19 +1968,25 @@ export function ProjectTaskWorkspacePanel({
       data-testid="project-task-workspace"
     >
       <header className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 px-3 py-2.5">
-        <h2 className="min-w-0 truncate text-sm font-semibold text-slate-950">
-          {projectView === "home"
-            ? workbenchCopy.panelTitle
-            : workbenchCopy.selectedTarget}
+        <h2 className="min-w-0 text-sm font-semibold text-slate-950">
+          {dedicatedStudentTask
+            ? locale.startsWith("zh")
+              ? "申请资料"
+              : "Application details"
+            : projectView === "home"
+              ? workbenchCopy.panelTitle
+              : workbenchCopy.selectedTarget}
         </h2>
-        <button
-          className="shrink-0 rounded-md border border-slate-300 px-2 py-1 text-sm font-semibold text-slate-900 disabled:opacity-50"
-          disabled={navigationBusy}
-          onClick={() => onOpenWorkspace("documents")}
-          type="button"
-        >
-          {locale.startsWith("zh") ? "项目文件" : "Project files"}
-        </button>
+        {dedicatedStudentTask ? null : (
+          <button
+            className="shrink-0 rounded-md border border-slate-300 px-2 py-1 text-sm font-semibold text-slate-900 disabled:opacity-50"
+            disabled={navigationBusy}
+            onClick={() => onOpenWorkspace("documents")}
+            type="button"
+          >
+            {locale.startsWith("zh") ? "项目文件" : "Project files"}
+          </button>
+        )}
         {guidance ? (
           <button
             className="ml-auto shrink-0 rounded-md border border-sky-300 px-2 py-1 text-sm font-semibold text-sky-950"
@@ -1987,6 +2016,18 @@ export function ProjectTaskWorkspacePanel({
           <RefreshCw aria-hidden="true" className="size-4" />
         </button>
       </header>
+      {journeyLoad.status === "ready" && journeyLoad.refreshFailed ? (
+        <div className="px-3 py-2 text-sm text-amber-900">
+          <output>
+            {locale.startsWith("zh")
+              ? "项目进度暂时无法更新。"
+              : "Project progress could not be refreshed."}{" "}
+          </output>
+          <button className="underline" onClick={onRefresh} type="button">
+            {locale.startsWith("zh") ? "重试" : "Try again"}
+          </button>
+        </div>
+      ) : null}
       {projectView !== "home" && journey ? (
         <div
           className="min-h-0 flex-1 overflow-y-auto p-3 xl:overscroll-y-contain"
@@ -2012,19 +2053,22 @@ export function ProjectTaskWorkspacePanel({
               businessTargetId === selectedNode?.targetId
                 ? guidance
                 : null}
-              <button
-                className="mb-3 inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-300 px-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
-                disabled={navigationBusy}
-                onClick={onReturnToTarget}
-                type="button"
-              >
-                <ArrowRight
-                  aria-hidden="true"
-                  className="size-3.5 rotate-180"
-                />
-                {workbenchCopy.selectedTarget}
-              </button>
-              {selectedNode &&
+              {dedicatedStudentTask ? null : (
+                <button
+                  className="mb-3 inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-300 px-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                  disabled={navigationBusy}
+                  onClick={onReturnToTarget}
+                  type="button"
+                >
+                  <ArrowRight
+                    aria-hidden="true"
+                    className="size-3.5 rotate-180"
+                  />
+                  {workbenchCopy.selectedTarget}
+                </button>
+              )}
+              {!dedicatedStudentTask &&
+              selectedNode &&
               (businessTargetId === undefined ||
                 businessTargetId === selectedNode.targetId) &&
               ((selectedNode.kind === "school_application" &&

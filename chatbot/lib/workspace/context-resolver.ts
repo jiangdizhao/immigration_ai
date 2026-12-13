@@ -115,6 +115,7 @@ export async function resolveWorkspaceContext(input: {
   clientPolicySlug?: unknown;
   activeStepSelection?: ActiveStepSelectionV1 | null;
   historyLimit?: number;
+  publicCourseTurn?: boolean;
 }): Promise<WorkspaceContext> {
   const conversationId = input.chatId;
   const scope: WorkspaceContextScope = {
@@ -202,6 +203,21 @@ export async function resolveWorkspaceContext(input: {
         chatId: conversationId,
         question: input.question,
         activeStepSelection: input.activeStepSelection,
+        publicCourseTurn: input.publicCourseTurn,
+        privateKnowledge:
+          !input.publicCourseTurn && projectContext.projectId
+            ? async () => {
+                const { readStudent500Knowledge } = await import(
+                  "@/lib/projects/student500-knowledge"
+                );
+                return readStudent500Knowledge({
+                  projectId: projectContext.projectId as string,
+                  actorUserId: input.userId,
+                  chatId: conversationId,
+                  question: input.question,
+                });
+              }
+            : undefined,
         loadState: async (stateInput) => {
           const { loadProjectStateForActor } = await import(
             "@/lib/workspace/project-state-server"

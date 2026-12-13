@@ -195,9 +195,11 @@ function makeHandlers(
     uploadNotice?: ProjectDocumentHttpDependencies["uploadNotice"];
     publicOrigin?: string;
     trust?: boolean;
+    catalog?: boolean;
     schema?: boolean;
     application?: ProjectDocumentCustomerApplication | null;
     onEvidenceRunCompleted?: ProjectDocumentHttpDependencies["onEvidenceRunCompleted"];
+    afterDocumentResponse?: ProjectDocumentHttpDependencies["afterDocumentResponse"];
     rateLimit?: () => Promise<boolean>;
   } = {}
 ) {
@@ -221,9 +223,14 @@ function makeHandlers(
     allowUser: options.allowUser,
     uploadNotice: options.uploadNotice,
     publicOrigin: options.publicOrigin,
+    catalogReadiness:
+      options.catalog === undefined
+        ? undefined
+        : async () => options.catalog === true,
     trustedLiveReadiness: async () => options.trust ?? true,
     application: options.application ?? makeApplication().app,
     onEvidenceRunCompleted: options.onEvidenceRunCompleted,
+    afterDocumentResponse: options.afterDocumentResponse,
     rateLimit: options.rateLimit
       ? async () => options.rateLimit?.() ?? false
       : undefined,
@@ -243,6 +250,69 @@ function jsonRequest(url: string, value: unknown, method = "POST") {
   });
 }
 
+test("schedules the exact authorized verification after interpretation and requires observed recovery state", async () => {
+  const work: (() => Promise<void>)[] = [];
+  const operations: Parameters<
+    NonNullable<ProjectDocumentCustomerApplication["interpretation"]>
+  >[0][] = [];
+  const { app } = makeApplication({
+    async interpretation(input) {
+      operations.push(input);
+      return { status: "ready", verification: { status: "queued" } };
+    },
+  });
+  const { handlers } = makeHandlers({
+    application: app,
+    afterDocumentResponse: (callback) => {
+      work.push(callback);
+    },
+  });
+  const input = {
+    versionId: VERSION_ID,
+    runId: SOURCE_ID,
+    consent: DOCUMENT_INTERPRETATION_NOTICE,
+  };
+  const post = (body: object) =>
+    handlers.interpretDocument(
+      new Request(
+        `http://127.0.0.1:3000/api/projects/${PROJECT_ID}/documents/${ASSET_ID}/interpretation`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }
+      ),
+      PROJECT_ID,
+      ASSET_ID
+    );
+  const response = await post(input);
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).verification, { status: "queued" });
+  assert.equal(operations.length, 1);
+  assert.equal(operations[0].interpret, true);
+  assert.equal(work.length, 1);
+  await work[0]();
+  assert.equal(operations[1].interpret, false);
+  assert.equal(operations[1].verificationAction, "start");
+  assert.equal(operations[1].runId, SOURCE_ID);
+  assert.equal(operations[1].actorUserId, ACTOR_ID);
+  assert.equal(
+    (await post({ ...input, verificationAction: "recover" })).status,
+    400
+  );
+  assert.equal(
+    (
+      await post({
+        ...input,
+        verificationAction: "recover",
+        verificationRecoveryToken: "required",
+      })
+    ).status,
+    200
+  );
+  assert.equal(operations.at(-1)?.verificationRecoveryToken, "required");
+});
+
 test("disabled flag or absent trusted readiness fails closed before customer/schema access", async () => {
   for (const options of [{ feature: false }, { feature: true, trust: false }]) {
     const { app, calls } = makeApplication();
@@ -257,6 +327,45 @@ test("disabled flag or absent trusted readiness fails closed before customer/sch
     assert.equal(calls.length, 0);
     assert.match(response.headers.get("cache-control") ?? "", /no-store/u);
   }
+});
+
+test("catalogue metadata authorization is independent of the live byte-operation gate", async () => {
+  const { app, calls } = makeApplication();
+  const { handlers } = makeHandlers({
+    trust: false,
+    catalog: true,
+    application: app,
+  });
+  assert.equal(
+    (await handlers.list(request("https://local.test"), PROJECT_ID)).status,
+    200
+  );
+  const count = calls.length;
+  assert.equal(
+    (
+      await handlers.download(
+        request(`https://local.test?versionId=${SOURCE_ID}`),
+        PROJECT_ID,
+        ASSET_ID
+      )
+    ).status,
+    503
+  );
+  assert.equal(calls.length, count);
+  const unauthorized = makeHandlers({
+    trust: false,
+    catalog: true,
+    session: null,
+  });
+  assert.equal(
+    (
+      await unauthorized.handlers.list(
+        request("https://local.test"),
+        PROJECT_ID
+      )
+    ).status,
+    401
+  );
 });
 
 test("successful extraction reports Fact proposal failures without claiming the drafts were written", async () => {
@@ -342,6 +451,42 @@ test("metadata list is actor-scoped, bounded, private, and strips storage identi
     name: "listMetadata",
     input: { actorUserId: ACTOR_ID, projectId: PROJECT_ID, limit: 50 },
   });
+});
+
+test("metadata pages preserve actor scope and expose a continuation only when more rows exist", async () => {
+  const { app } = makeApplication({
+    async listMetadata(input) {
+      assert.equal(input.actorUserId, ACTOR_ID);
+      assert.equal(input.projectId, PROJECT_ID);
+      assert.equal(input.limit, 51);
+      return Array.from({ length: input.offset === 0 ? 51 : 1 }, () => ({
+        ...metadata,
+        currentVersion: input.offset === 0,
+      }));
+    },
+  });
+  const { handlers } = makeHandlers({ application: app });
+  const first = await handlers.list(
+    request("https://local.test?offset=0"),
+    PROJECT_ID
+  );
+  const firstPage = await first.json();
+  assert.equal(firstPage.documents.length, 50);
+  assert.equal(firstPage.nextOffset, 50);
+  assert.equal(first.headers.get("cache-control"), "private, no-store");
+  const last = await handlers.list(
+    request("https://local.test?offset=50"),
+    PROJECT_ID
+  );
+  const lastPage = await last.json();
+  assert.equal(lastPage.documents.length, 1);
+  assert.equal(lastPage.documents[0].currentVersion, false);
+  assert.equal(lastPage.nextOffset, undefined);
+  const invalid = await handlers.list(
+    request("https://local.test?offset=-1"),
+    PROJECT_ID
+  );
+  assert.equal(invalid.status, 400);
 });
 
 test("processing metadata projects counts for a usable version and excludes excerpts and revoked summaries", async () => {

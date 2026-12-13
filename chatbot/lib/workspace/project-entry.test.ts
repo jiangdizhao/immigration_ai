@@ -1039,9 +1039,13 @@ test("Project Tools retain the guarded business routes alongside an independent 
   assert.ok(projectNavSource.length > 0);
   const guards =
     projectNavSource.match(
-      /runProjectNavigationAction\(\{\s*isBusy: \(\) => projectNavigationBusyRef\.current,/gu
+      /runProjectNavigationAction\(\{\s*isBusy: \(\) => workflowNavigationBusyRef\.current,/gu
     ) ?? [];
   assert.equal(guards.length, 1);
+  assert.match(
+    workspaceSource,
+    /const workflowNavigationBusy = isProjectNavigationBusy\(\s*status,\s*conversationLoading && !selectedProjectId/u
+  );
   assert.doesNotMatch(projectNavSource, /resetProjectConversation/u);
   assert.match(
     workspaceSource,

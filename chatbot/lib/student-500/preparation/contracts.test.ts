@@ -101,7 +101,7 @@ test("the starter emits all sections and never invents content", () => {
     assert.deepEqual(section.missingInformation, [
       "no_authorized_fact_for_section",
     ]);
-    assert.match(section.text, /has not invented any details/u);
+    assert.equal(section.text, "");
   }
 });
 

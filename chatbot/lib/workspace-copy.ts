@@ -2719,7 +2719,7 @@ const zh: WorkspaceCopy = {
     prepDraftVersion: (version: number, origin: string) =>
       `版本 ${version}（${origin === "customer_edit" ? "客户编辑" : "系统结构化初稿"}）`,
     prepDraftStale: "此版本已过期，需要复核",
-    prepDraftPlaceholder: "系统未提供该部分内容，也没有编造任何细节。",
+    prepDraftPlaceholder: "请在此补充相关信息。",
     prepDraftEditHint:
       "您可以自由编辑文字。保存会创建新版本，旧版本永远不被覆盖。",
     prepSnapshotHeading: "申请准备摘要",
@@ -4744,7 +4744,7 @@ const en: WorkspaceCopy = {
       `Version ${version} (${origin === "customer_edit" ? "your edit" : "structured starter"})`,
     prepDraftStale: "This version is stale and needs review",
     prepDraftPlaceholder:
-      "The system supplied no content here and invented no details.",
+      "Add the relevant information here.",
     prepDraftEditHint:
       "Edit the text freely. Saving creates a new version; earlier versions are never overwritten.",
     prepSnapshotHeading: "Preparation summary",

@@ -1,7 +1,7 @@
 // biome-ignore-all lint/suspicious/useAwait: Methods implement the async persistence port and return Drizzle transaction promises.
 import "server-only";
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { and, count, eq, inArray, isNull, sql } from "drizzle-orm";
 import { guestRegex } from "@/lib/constants";
 import {
@@ -22,6 +22,7 @@ import {
   studyJourneyProject,
   user,
 } from "@/lib/db/schema";
+import type { AuthorizedProjectDocumentEvidence } from "@/lib/projects/project-context";
 import type {
   AuthenticatedScanVerifier,
   ProjectDocumentEvidencePersistence,
@@ -34,6 +35,7 @@ import {
   isAttestationForSource,
   PROJECT_EVIDENCE_PARSER_VERSION,
   ProjectEvidenceError,
+  projectEvidenceParserVersion,
 } from "./evidence";
 import { projectEvidenceFormat } from "./evidence-formats";
 import {
@@ -44,10 +46,20 @@ import {
   interpretationReview,
   MAX_INTERPRETATION_EXCERPT_CHARS,
   MAX_INTERPRETATION_SECTIONS,
+  restrictClippedInterpretation,
+  validateInterpretation,
 } from "./interpretation";
+import {
+  type DocumentVerificationView,
+  storedDocumentVerification,
+  type StoredDocumentVerification,
+} from "./semantic-verification";
+import { SEMANTIC_VERIFICATION_VERSION } from "./semantic-verification-contract";
 import {
   MAX_PROJECT_DOCUMENT_CONTENT_PAGES,
   MAX_PROJECT_EVIDENCE_CANDIDATES,
+  MAX_PROJECT_EVIDENCE_EXCERPT_CHARS,
+  PROJECT_DOCUMENT_AI_NOTICE_VERSION,
   PROJECT_DOCUMENT_CONTENT_PAGE_SIZE,
   type ProjectDocumentContentPage,
   type ProjectDocumentProcessingSummary,
@@ -64,7 +76,68 @@ type ExtractionRun = typeof projectDocumentProcessingRun.$inferSelect;
 type InterpretationTarget = DocumentTarget & {
   actorUserId: string;
   runId: string;
+  requireCurrentVersion?: boolean;
+  requireProjectAiConsent?: boolean;
 };
+
+const VERIFICATION_LEASE_MS = 90_000;
+
+function digest(value: unknown) {
+  return createHash("sha256").update(JSON.stringify(value)).digest("hex");
+}
+
+function storedProposal(raw: unknown, attemptId: string) {
+  if (!raw || typeof raw !== "object") {
+    throw new TypeError("invalid_document_interpretation");
+  }
+  const { semanticVerification, ...fields } = raw as Record<string, unknown>;
+  const proposal = documentInterpretationSchema.parse(fields);
+  const candidateDigest = digest([attemptId, proposal]);
+  const verification =
+    storedDocumentVerification.safeParse(semanticVerification).data;
+  return {
+    proposal,
+    candidateDigest,
+    verification:
+      verification?.candidateDigest === candidateDigest &&
+      (verification.state !== "resolved" ||
+        verification.outcomes.length === proposal.fields.length)
+        ? verification
+        : undefined,
+  };
+}
+
+function publicVerification(
+  verification: StoredDocumentVerification | undefined,
+  grantId: string | null
+): DocumentVerificationView {
+  if (!grantId) {
+    return { status: "not_authorized" };
+  }
+  if (verification?.grantId !== grantId) {
+    return { status: "required", recoveryToken: "required" };
+  }
+  if (verification.state === "pending") {
+    return Date.now() - verification.requestedAt >= VERIFICATION_LEASE_MS
+      ? { status: "interrupted", recoveryToken: verification.attemptId }
+      : { status: "pending" };
+  }
+  if (verification.state === "resolved") {
+    return {
+      status: verification.incomplete ? "incomplete" : "completed",
+      outcomes: verification.outcomes,
+      additions: verification.additions,
+    };
+  }
+  if (verification.state === "unavailable") {
+    return {
+      status: "unavailable",
+      failure: verification.failure,
+      recoveryToken: verification.attemptId,
+    };
+  }
+  return { status: "queued" };
+}
 
 function extractionStatus(run: ExtractionRun): ProjectEvidenceRun["status"] {
   if (run.status === "failed") {
@@ -107,7 +180,11 @@ function candidateFromRow(
     locator: row.locator as ProjectEvidenceCandidate["locator"],
     excerpt: row.excerpt,
     excerptSha256: row.excerptSha256,
-    extractionMethod: "native",
+    extractionMethod:
+      (row.provenance as ProjectEvidenceCandidate["provenance"]).source ===
+      "vision_fallback"
+        ? "vision_fallback"
+        : "native",
     provenance: row.provenance as ProjectEvidenceCandidate["provenance"],
   };
 }
@@ -317,6 +394,174 @@ export class PostgresProjectDocumentEvidencePersistence
     );
   }
 
+  private async projectAiGrant(
+    tx: Transaction,
+    input: DocumentTarget & { actorUserId: string }
+  ) {
+    const [row] = await tx.execute<{ id: string }>(sql`
+      select g.id from "ProjectDocumentGrant" g
+      join "ProjectOperation" o on o."resultId" = g.id
+        and o."actorUserId" = ${input.actorUserId}
+        and o."operationType" = 'project_document_grant_create'
+        and o."resultKind" = 'document_grant'
+        and (o."operationId" = ${`${PROJECT_DOCUMENT_AI_NOTICE_VERSION}:${input.versionId}`}
+          or starts_with(o."operationId", ${`${PROJECT_DOCUMENT_AI_NOTICE_VERSION}:${input.versionId}:`}))
+      where g."projectId" = ${input.projectId} and g."assetId" = ${input.assetId}
+        and g."versionId" = ${input.versionId} and g."granteeKind" = 'user'
+        and g."granteeUserId" = ${input.actorUserId} and g."purpose" = 'ai_context'
+        and g."revokedAt" is null
+    `);
+    return row?.id ?? null;
+  }
+
+  private async isLatestVersion(tx: Transaction, source: DocumentTarget) {
+    const [newer] = await tx.execute(sql`
+      select 1 from "ProjectDocumentVersion" original
+      join "ProjectDocumentVersion" later on later."assetId" = original."assetId" and later."projectId" = original."projectId"
+        and later."versionNumber" > original."versionNumber"
+      where original."projectId" = ${source.projectId} and original."assetId" = ${source.assetId}
+        and original."versionId" = ${source.versionId} limit 1
+    `);
+    return !newer;
+  }
+
+  async existingGrantSource(input: DocumentTarget & { actorUserId: string }) {
+    const source = await this.verifySource(input);
+    if (!source) {
+      return null;
+    }
+    return this.database.transaction(async (tx) =>
+      (await this.currentSource(tx, input.actorUserId, source)) &&
+      (await this.isLatestVersion(tx, source))
+        ? source
+        : null
+    );
+  }
+
+  async canUseProjectAi(input: DocumentTarget & { actorUserId: string }) {
+    const source = await this.verifySource(input);
+    if (!source) {
+      return false;
+    }
+    return this.database.transaction(async (tx) =>
+      Boolean(
+        (await this.currentSource(tx, input.actorUserId, source)) &&
+          (await this.isLatestVersion(tx, source)) &&
+          (await this.projectAiGrant(tx, input))
+      )
+    );
+  }
+
+  async aiGrantId(input: DocumentTarget & { actorUserId: string }) {
+    return this.database.transaction(async (tx) =>
+      (await this.authorized(tx, input)) ? this.projectAiGrant(tx, input) : null
+    );
+  }
+
+  async findProjectAiExcerpts(input: {
+    actorUserId: string;
+    projectId: string;
+    terms: string[];
+  }) {
+    // Rank only the actor's opted-in records. Raw text leaves persistence only
+    // after revalidating the selected version, scan, extraction run and grant.
+    const matches = await this.database.execute<{
+      assetId: string;
+      versionId: string;
+      runId: string;
+      unitId: string;
+      generation: number;
+    }>(sql`
+      select v."assetId", v."versionId", r.id as "runId", e.id as "unitId", r.generation
+      from "ProjectDocumentVersion" v
+      join "ProjectDocumentAsset" a on a.id = v."assetId" and a."projectId" = v."projectId" and a.lifecycle = 'active'
+      join "ProjectDocumentGrant" g on g."versionId" = v."versionId" and g."projectId" = v."projectId"
+        and g."granteeKind" = 'user' and g."granteeUserId" = ${input.actorUserId}
+        and g.purpose = 'ai_context' and g."revokedAt" is null
+      join "ProjectOperation" o on o."resultId" = g.id and o."resultKind" = 'document_grant'
+        and o."actorUserId" = ${input.actorUserId} and o."operationType" = 'project_document_grant_create'
+        and (o."operationId" = ${`${PROJECT_DOCUMENT_AI_NOTICE_VERSION}:`} || v."versionId"::text
+          or starts_with(o."operationId", ${`${PROJECT_DOCUMENT_AI_NOTICE_VERSION}:`} || v."versionId"::text || ':'))
+      join lateral (
+        select id, generation, verdict, status from "ProjectDocumentProcessingRun"
+        where "projectId" = v."projectId" and "versionId" = v."versionId" and generation = v."processingGeneration"
+          and "objectSha256" = v.sha256 and "operationKind" = 'extract'
+          and "providerCode" in ('native_with_ocr_v2', 'native_pdf_docx_text_v1')
+        order by ("providerCode" = 'native_with_ocr_v2') desc limit 1
+      ) r on r.status = 'completed' and r.verdict in ('complete', 'partial')
+      join "ProjectDocumentEvidenceUnit" e on e."projectId" = v."projectId" and e."processingRunId" = r.id
+        and e."versionId" = v."versionId" and e.generation = r.generation
+      where v."projectId" = ${input.projectId} and v."storageStatus" = 'stored' and v."securityStatus" = 'clean'
+        and not exists (select 1 from "ProjectDocumentVersion" later where later."assetId" = v."assetId"
+          and later."projectId" = v."projectId" and later."versionNumber" > v."versionNumber")
+      order by (select count(*) from jsonb_array_elements_text(${JSON.stringify(input.terms)}::jsonb) as term(value)
+        where position(term.value in lower(e.excerpt)) > 0) desc,
+        -- Interleave unit positions on lexical ties so a long document can
+        -- contribute beyond the opening pages within the same candidate bound.
+        mod(e.ordinal - 1, 4), v."createdAt" desc, e.ordinal asc, e.id
+      limit 12
+    `);
+    const excerpts: AuthorizedProjectDocumentEvidence[] = [];
+    const versions = [...new Set(matches.map((match) => match.versionId))];
+    for (const version of versions) {
+      const candidates = matches.filter((match) => match.versionId === version);
+      const target = { ...input, ...candidates[0] };
+      const source = await this.verifySource(target);
+      if (!source) {
+        continue;
+      }
+      const rows = await this.database.transaction(async (tx) => {
+        if (
+          !(await this.currentSource(tx, input.actorUserId, source)) ||
+          !(await this.projectAiGrant(tx, target))
+        ) {
+          return [];
+        }
+        const run = await this.currentExtraction(source, tx);
+        if (
+          !(await this.isLatestVersion(tx, source)) ||
+          run?.id !== target.runId ||
+          !["complete", "partial"].includes(extractionStatus(run))
+        ) {
+          return [];
+        }
+        return tx
+          .select()
+          .from(projectDocumentEvidenceUnit)
+          .where(
+            and(
+              runEvidenceUnits(source, target.runId),
+              inArray(
+                projectDocumentEvidenceUnit.id,
+                candidates.map(({ unitId }) => unitId)
+              )
+            )
+          );
+      });
+      for (const row of rows) {
+        excerpts.push({
+          evidenceRef: `project-excerpt:${row.id}`,
+          versionId: row.versionId,
+          runId: row.processingRunId,
+          mimeType: source.canonicalMime,
+          locator: {
+            ...(row.locator as ProjectEvidenceCandidate["locator"]),
+            ordinal: row.ordinal,
+          },
+          excerpt: row.excerpt.slice(0, MAX_PROJECT_EVIDENCE_EXCERPT_CHARS),
+          contentUntrusted: true as const,
+        });
+      }
+    }
+    const order = new Map(
+      matches.map(({ unitId }, index) => [`project-excerpt:${unitId}`, index])
+    );
+    return excerpts.sort(
+      (left, right) =>
+        (order.get(left.evidenceRef) ?? 0) - (order.get(right.evidenceRef) ?? 0)
+    );
+  }
+
   private async loadRun(
     tx: Transaction,
     run: typeof projectDocumentProcessingRun.$inferSelect
@@ -395,6 +640,27 @@ export class PostgresProjectDocumentEvidencePersistence
     return run ? this.loadRun(query, run) : null;
   }
 
+  private async currentExtraction(
+    source: VerifiedEvidenceSource,
+    tx: Transaction
+  ) {
+    const parserVersion = projectEvidenceParserVersion(source.canonicalMime);
+    const identity = { ...source, sourceSha256: source.sha256 };
+    const current = await this.findExtractionRun(
+      { ...identity, parserVersion },
+      tx
+    );
+    return (
+      current ??
+      (parserVersion === PROJECT_EVIDENCE_PARSER_VERSION
+        ? null
+        : await this.findExtractionRun(
+            { ...identity, parserVersion: PROJECT_EVIDENCE_PARSER_VERSION },
+            tx
+          ))
+    );
+  }
+
   async readProcessingSummary(
     input: DocumentTarget & { actorUserId: string }
   ): Promise<ProjectDocumentProcessingSummary | null> {
@@ -406,14 +672,7 @@ export class PostgresProjectDocumentEvidencePersistence
       if (!(await this.currentSource(tx, input.actorUserId, verified))) {
         return null;
       }
-      const run = await this.findExtractionRun(
-        {
-          ...verified,
-          sourceSha256: verified.sha256,
-          parserVersion: PROJECT_EVIDENCE_PARSER_VERSION,
-        },
-        tx
-      );
+      const run = await this.currentExtraction(verified, tx);
       if (!run) {
         return {
           status: projectEvidenceFormat(verified.canonicalMime)
@@ -456,14 +715,7 @@ export class PostgresProjectDocumentEvidencePersistence
       if (!(await this.currentSource(tx, input.actorUserId, verified))) {
         return null;
       }
-      const run = await this.findExtractionRun(
-        {
-          ...verified,
-          sourceSha256: verified.sha256,
-          parserVersion: PROJECT_EVIDENCE_PARSER_VERSION,
-        },
-        tx
-      );
+      const run = await this.currentExtraction(verified, tx);
       if (!run || run.id !== input.runId || run.status !== "completed") {
         return null;
       }
@@ -513,6 +765,14 @@ export class PostgresProjectDocumentEvidencePersistence
       if (!(await this.currentSource(tx, input.actorUserId, verified))) {
         return null;
       }
+      if (
+        ((input.requireCurrentVersion || input.requireProjectAiConsent) &&
+          !(await this.isLatestVersion(tx, verified))) ||
+        (input.requireProjectAiConsent &&
+          !(await this.projectAiGrant(tx, input)))
+      ) {
+        return null;
+      }
       const [owner] = await tx
         .select({ actor: projectDocumentVersion.uploadedByUserId })
         .from(projectDocumentVersion)
@@ -523,14 +783,7 @@ export class PostgresProjectDocumentEvidencePersistence
           )
         )
         .limit(1);
-      const run = await this.findExtractionRun(
-        {
-          ...verified,
-          sourceSha256: verified.sha256,
-          parserVersion: PROJECT_EVIDENCE_PARSER_VERSION,
-        },
-        tx
-      );
+      const run = await this.currentExtraction(verified, tx);
       if (
         owner?.actor !== input.actorUserId ||
         run?.id !== input.runId ||
@@ -549,15 +802,32 @@ export class PostgresProjectDocumentEvidencePersistence
         proposal: unknown;
         review: unknown;
         reviewRevision: number;
+        attemptId: string;
+        clipped: { ordinal: number; excerpt: string }[] | null;
       }>(sql`
-        select "status", "proposal", "review", "reviewRevision" from "ProjectDocumentInterpretation"
-        where "projectId" = ${input.projectId} and "versionId" = ${input.versionId}
-          and "runId" = ${input.runId} and "actorUserId" = ${input.actorUserId}
+        select i."status", i."proposal", i."review", i."reviewRevision", i."attemptId",
+          (select jsonb_agg(jsonb_build_object('ordinal', e.ordinal, 'excerpt', e.excerpt))
+           from "ProjectDocumentEvidenceUnit" e
+           join "ProjectDocumentProcessingRun" r on r.id = e."processingRunId"
+           where e."processingRunId" = i."runId" and e."versionId" = i."versionId"
+             and e."projectId" = i."projectId" and r.verdict = 'partial'
+             and char_length(e.excerpt) = ${MAX_PROJECT_EVIDENCE_EXCERPT_CHARS}
+             and not (e.locator::jsonb ? 'textEnd')) as clipped
+        from "ProjectDocumentInterpretation" i
+        where i."projectId" = ${input.projectId} and i."versionId" = ${input.versionId}
+          and i."runId" = ${input.runId} and i."actorUserId" = ${input.actorUserId}
       `);
       if (row?.status === "ready") {
+        const parsed = storedProposal(row.proposal, row.attemptId);
+        const grantId = (await this.isLatestVersion(tx, input))
+          ? await this.projectAiGrant(tx, input)
+          : null;
         return {
           status: "ready" as const,
-          proposal: documentInterpretationSchema.parse(row.proposal),
+          proposal: row.clipped?.length
+            ? restrictClippedInterpretation(parsed.proposal, row.clipped)
+            : parsed.proposal,
+          verification: publicVerification(parsed.verification, grantId),
           review: interpretationReview.parse(row.review),
           reviewRevision: row.reviewRevision,
         };
@@ -579,8 +849,9 @@ export class PostgresProjectDocumentEvidencePersistence
       const [row] = await tx.execute<{
         proposal: unknown;
         reviewRevision: number;
+        attemptId: string;
       }>(sql`
-        select "proposal", "reviewRevision" from "ProjectDocumentInterpretation"
+        select "proposal", "reviewRevision", "attemptId" from "ProjectDocumentInterpretation"
         where "projectId" = ${input.projectId} and "versionId" = ${input.versionId}
           and "runId" = ${input.runId} and "actorUserId" = ${input.actorUserId} and "status" = 'ready'
       `);
@@ -590,7 +861,10 @@ export class PostgresProjectDocumentEvidencePersistence
       if (row.reviewRevision !== input.revision) {
         return { status: "conflict" as const };
       }
-      const proposal = documentInterpretationSchema.parse(row.proposal);
+      const { proposal, verification } = storedProposal(
+        row.proposal,
+        row.attemptId
+      );
       if (
         input.entries.some(
           ({ index, decision }) =>
@@ -616,6 +890,12 @@ export class PostgresProjectDocumentEvidencePersistence
         ? {
             status: "ready" as const,
             proposal,
+            verification: publicVerification(
+              verification,
+              (await this.isLatestVersion(tx, input))
+                ? await this.projectAiGrant(tx, input)
+                : null
+            ),
             review: input.entries,
             reviewRevision: saved.reviewRevision,
           }
@@ -623,28 +903,41 @@ export class PostgresProjectDocumentEvidencePersistence
     });
   }
 
+  private async interpretationSections(
+    tx: Transaction,
+    verified: VerifiedEvidenceSource,
+    runId: string
+  ) {
+    const rows = await tx
+      .select({
+        ordinal: projectDocumentEvidenceUnit.ordinal,
+        excerpt: projectDocumentEvidenceUnit.excerpt,
+      })
+      .from(projectDocumentEvidenceUnit)
+      .where(runEvidenceUnits(verified, runId))
+      .orderBy(projectDocumentEvidenceUnit.ordinal)
+      .limit(MAX_INTERPRETATION_SECTIONS + 1);
+    const sections: (typeof rows)[number][] = [];
+    let remaining = MAX_INTERPRETATION_EXCERPT_CHARS;
+    for (const row of rows.slice(0, MAX_INTERPRETATION_SECTIONS)) {
+      // Only send complete excerpts. Mark the result limited when later sections are omitted.
+      if (row.excerpt.length > remaining) {
+        break;
+      }
+      sections.push(row);
+      remaining -= row.excerpt.length;
+    }
+    return { sections, truncated: sections.length < rows.length };
+  }
+
   reserveInterpretation(input: InterpretationTarget) {
     return this.withOwnedExtraction(input, async (tx, verified) => {
       const attemptId = randomUUID();
-      const rows = await tx
-        .select({
-          ordinal: projectDocumentEvidenceUnit.ordinal,
-          excerpt: projectDocumentEvidenceUnit.excerpt,
-        })
-        .from(projectDocumentEvidenceUnit)
-        .where(runEvidenceUnits(verified, input.runId))
-        .orderBy(projectDocumentEvidenceUnit.ordinal)
-        .limit(MAX_INTERPRETATION_SECTIONS + 1);
-      const sections: (typeof rows)[number][] = [];
-      let remaining = MAX_INTERPRETATION_EXCERPT_CHARS;
-      for (const row of rows.slice(0, MAX_INTERPRETATION_SECTIONS)) {
-        // Only send complete excerpts. Mark the result limited when later sections are omitted.
-        if (row.excerpt.length > remaining) {
-          break;
-        }
-        sections.push(row);
-        remaining -= row.excerpt.length;
-      }
+      const { sections, truncated } = await this.interpretationSections(
+        tx,
+        verified,
+        input.runId
+      );
       if (!sections.length) {
         return { status: "no_text" as const };
       }
@@ -662,7 +955,7 @@ export class PostgresProjectDocumentEvidencePersistence
             status: "reserved" as const,
             attemptId,
             sections,
-            truncated: sections.length < rows.length,
+            truncated,
           }
         : { status: "existing" as const };
     });
@@ -675,9 +968,29 @@ export class PostgresProjectDocumentEvidencePersistence
     }
   ) {
     return this.withOwnedExtraction(input, async (tx) => {
+      const grantId =
+        input.proposal && (await this.isLatestVersion(tx, input))
+          ? await this.projectAiGrant(tx, input)
+          : null;
+      const semanticVerification =
+        grantId && input.proposal
+          ? {
+              version: SEMANTIC_VERIFICATION_VERSION,
+              state: "queued",
+              grantId,
+              candidateDigest: digest([input.attemptId, input.proposal]),
+            }
+          : undefined;
+      const proposal = input.proposal
+        ? { ...input.proposal, semanticVerification }
+        : null;
+      const proposed = proposal ? JSON.stringify(proposal) : null;
+      const original = input.proposal ? JSON.stringify(input.proposal) : null;
       const [row] = await tx.execute<{ status: string }>(sql`
         update "ProjectDocumentInterpretation"
-        set "status" = ${input.proposal ? "ready" : "failed"}, "proposal" = ${input.proposal ? JSON.stringify(input.proposal) : null}::jsonb
+        set "status" = ${proposal ? "ready" : "failed"}, "proposal" = case
+          when octet_length(${proposed}::jsonb::text) <= 64000 then ${proposed}::jsonb
+          else ${original}::jsonb end
         where "projectId" = ${input.projectId} and "versionId" = ${input.versionId}
           and "runId" = ${input.runId} and "actorUserId" = ${input.actorUserId}
           and "attemptId" = ${input.attemptId} and "status" = 'pending'
@@ -685,6 +998,112 @@ export class PostgresProjectDocumentEvidencePersistence
       `);
       return Boolean(row);
     });
+  }
+
+  reserveVerification(
+    input: InterpretationTarget & { recoveryToken?: string }
+  ) {
+    return this.withOwnedExtraction(
+      { ...input, requireProjectAiConsent: true },
+      async (tx, verified) => {
+        const grantId = await this.projectAiGrant(tx, input);
+        const [row] = await tx.execute<{
+          proposal: unknown;
+          attemptId: string;
+        }>(sql`
+        select "proposal", "attemptId" from "ProjectDocumentInterpretation"
+        where "projectId" = ${input.projectId} and "versionId" = ${input.versionId}
+          and "runId" = ${input.runId} and "actorUserId" = ${input.actorUserId} and "status" = 'ready'
+        for update
+      `);
+        if (!row || !grantId) {
+          return null;
+        }
+        const parsed = storedProposal(row.proposal, row.attemptId);
+        const view = publicVerification(parsed.verification, grantId);
+        if (
+          view.status !== "queued" &&
+          !(
+            input.recoveryToken !== undefined &&
+            view.recoveryToken === input.recoveryToken
+          )
+        ) {
+          return null;
+        }
+        const { sections, truncated } = await this.interpretationSections(
+          tx,
+          verified,
+          input.runId
+        );
+        if (!sections.length) {
+          return null;
+        }
+        const { truncated: _originalTruncated, ...fields } = parsed.proposal;
+        const checked = validateInterpretation(fields, sections, truncated);
+        if (digest([row.attemptId, checked]) !== parsed.candidateDigest) {
+          // Historical content that fails current structural checks remains available for manual review.
+          return null;
+        }
+        const pending = {
+          version: SEMANTIC_VERIFICATION_VERSION,
+          state: "pending",
+          grantId,
+          candidateDigest: parsed.candidateDigest,
+          attemptId: randomUUID(),
+          requestedAt: Date.now(),
+          sectionsDigest: digest(sections),
+        } as const;
+        const next = JSON.stringify(pending);
+        const [saved] = await tx.execute(sql`
+        update "ProjectDocumentInterpretation"
+        set "proposal" = jsonb_set("proposal", '{semanticVerification}', ${next}::jsonb, true)
+        where "projectId" = ${input.projectId} and "versionId" = ${input.versionId}
+          and "runId" = ${input.runId} and "actorUserId" = ${input.actorUserId}
+          and octet_length(jsonb_set("proposal", '{semanticVerification}', ${next}::jsonb, true)::text) <= 64000
+        returning "attemptId"
+      `);
+        return saved ? { pending, sections, proposal: parsed.proposal } : null;
+      }
+    );
+  }
+
+  finishVerification(
+    input: InterpretationTarget & {
+      pending: Extract<StoredDocumentVerification, { state: "pending" }>;
+      result: Extract<
+        StoredDocumentVerification,
+        { state: "resolved" | "unavailable" }
+      >;
+    }
+  ) {
+    return this.withOwnedExtraction(
+      { ...input, requireProjectAiConsent: true },
+      async (tx) => {
+        if ((await this.projectAiGrant(tx, input)) !== input.pending.grantId) {
+          return false;
+        }
+        const result = JSON.stringify(input.result);
+        // If the bounded proposal JSON is already near its limit, keep claim outcomes.
+        const compact = JSON.stringify(
+          input.result.state === "resolved"
+            ? { ...input.result, additions: [] }
+            : input.result
+        );
+        const [saved] = await tx.execute(sql`
+        update "ProjectDocumentInterpretation"
+        set "proposal" = case
+          when octet_length(jsonb_set("proposal", '{semanticVerification}', ${result}::jsonb)::text) <= 65536
+          then jsonb_set("proposal", '{semanticVerification}', ${result}::jsonb)
+          else jsonb_set("proposal", '{semanticVerification}', ${compact}::jsonb)
+        end
+        where "projectId" = ${input.projectId} and "versionId" = ${input.versionId}
+          and "runId" = ${input.runId} and "actorUserId" = ${input.actorUserId} and "status" = 'ready'
+          and "proposal" -> 'semanticVerification' = ${JSON.stringify(input.pending)}::jsonb
+        returning "attemptId"
+      `);
+        return Boolean(saved);
+      }
+    );
   }
 
   async findReplay(

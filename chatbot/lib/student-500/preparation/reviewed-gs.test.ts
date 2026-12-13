@@ -72,3 +72,23 @@ test("GS related questions can stand alone but proposed wording requires a suppl
     )
   );
 });
+
+test("GS partial wording retains a separate clarification and can leave career wording empty", () => {
+  const output = {
+    sections: [
+      {
+        sectionKey: "course_and_reasons",
+        text: "I intend to start in February.",
+        sources: [1],
+        question: "Why did you choose this course?",
+      },
+      {
+        sectionKey: "future_plans",
+        text: "",
+        sources: [],
+        question: "What do you plan to do after completing the course?",
+      },
+    ],
+  };
+  assert.deepEqual(validateReviewedGsOutput(output, 1), output);
+});

@@ -398,6 +398,8 @@ class AgentRuntimeService:
         )
         if request.saved_course_analysis:
             policy.tools = [tool for tool in policy.tools if tool.get("name") == "submit_answer"]
+        if request.private_student500_turn:
+            policy.tools = [tool for tool in policy.tools if tool.get("type") != "web_search"]
         budget = request.execution_budget
 
         tool_context = ToolExecutorContext(
@@ -1765,6 +1767,7 @@ class AgentRuntimeService:
             else "not_exposed"
         )
         metrics = AgentExecutionMetrics(
+            private_student500_turn=request.private_student500_turn,
             applicability_protocol_enabled=(
                 request.mode != "default"
                 or request.applicability_protocol_enabled
@@ -2355,6 +2358,10 @@ class AgentRuntimeService:
             parts.append(render_policy_topic_prompt_section(request.policy_topic_context))
         if request.project_context:
             parts.append(request.project_context)
+        if getattr(request, "private_student500_turn", False):
+            from app.services.project_context import PRIVATE_STUDENT500_INSTRUCTIONS
+
+            parts.append(PRIVATE_STUDENT500_INSTRUCTIONS)
         if getattr(request, "project_assistant_context", ""):
             parts.append(request.project_assistant_context)
         parts.append(f"\n\nRespond in: {request.response_language}")

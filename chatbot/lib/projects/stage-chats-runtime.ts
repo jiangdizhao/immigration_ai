@@ -1,15 +1,21 @@
 import "server-only";
 
+import { sql } from "drizzle-orm";
 import { auth } from "@/app/(auth)/auth";
+import { projectFoundationRepository } from "@/lib/db/project-foundation";
 import { projectFoundationSchemaAvailable } from "@/lib/db/project-foundation-schema-availability";
+import { ProjectFoundationError } from "@/lib/db/project-foundation-utils";
 import { projectStageChatSchemaAvailable } from "@/lib/db/project-stage-chat-schema-availability";
+import { getLazyDatabase } from "@/lib/db/runtime-client";
 import { checkIpRateLimit } from "@/lib/ratelimit";
+import { student500ApplicationsEnabled } from "@/lib/student-500/contracts";
 import { projectChatWritesEnabled } from "./chat-policy";
 import {
   findOrCreateStageChat,
   listStageChatBindings,
 } from "./stage-chat-repository";
 import { createStageChatHandlers } from "./stage-chats-http";
+import { isStudent500WorkspaceStep } from "./stage-keys";
 
 /**
  * Phase 13 M9-A step-conversation runtime wiring.
@@ -33,7 +39,30 @@ const handlers = createStageChatHandlers({
     }
     return projectStageChatSchemaAvailable();
   },
-  repository: { findOrCreateStageChat, listStageChatBindings },
+  repository: {
+    listStageChatBindings,
+    async findOrCreateStageChat(input) {
+      if (isStudent500WorkspaceStep(input.stageKey)) {
+        const project =
+          await projectFoundationRepository.authorizeProjectRead(input);
+        if (
+          project.goal !== "student_500" &&
+          project.goal !== "school_and_student_500"
+        ) {
+          throw new ProjectFoundationError("project_forbidden");
+        }
+        const [schema] = await getLazyDatabase().execute<{
+          available: boolean;
+        }>(sql`
+          select to_regclass('public."Student500PreparationDetails"') is not null as available
+        `);
+        if (!student500ApplicationsEnabled() || !schema?.available) {
+          throw new ProjectFoundationError("outcome_unavailable");
+        }
+      }
+      return findOrCreateStageChat(input);
+    },
+  },
   writesEnabled: projectChatWritesEnabled,
 });
 

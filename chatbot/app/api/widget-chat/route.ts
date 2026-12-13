@@ -1141,6 +1141,7 @@ async function handleWidgetRequest(request: Request, requestId: string) {
       chatId: ownedConversation?.chatId ?? null,
       matterId: effectiveMatterId,
       clientPolicySlug: policySlug,
+      publicCourseTurn: Boolean(courseTurn),
       activeStepSelection: activeStepSelection ?? null,
     });
     const {
@@ -1219,7 +1220,11 @@ async function handleWidgetRequest(request: Request, requestId: string) {
           intake_facts: intakeFacts ?? {},
           current_intake_facts: currentIntakeFacts ?? null,
           frontend_messages: [
-            ...serializeFrontendMessages(safeMessages),
+            ...serializeFrontendMessages(
+              currentProjectContext?.privateStudent500
+                ? safeMessages.filter((entry) => entry.role === "user")
+                : safeMessages
+            ),
             ...(policyTopicContext ? [policyTopicContext] : []),
           ],
           customer_document_evidence: customerDocumentEvidence,
@@ -1406,14 +1411,16 @@ async function handleWidgetRequest(request: Request, requestId: string) {
       }
     }
 
-    logWidgetDebug({
-      sessionId: id,
-      question,
-      matterId: effectiveMatterId,
-      response: data,
-      responseLanguage: finalResponseLanguage,
-      researchStatus: data.research_status ?? null,
-    });
+    if (!currentProjectContext?.privateStudent500) {
+      logWidgetDebug({
+        sessionId: id,
+        question,
+        matterId: effectiveMatterId,
+        response: data,
+        responseLanguage: finalResponseLanguage,
+        researchStatus: data.research_status ?? null,
+      });
+    }
 
     return Response.json({
       requestId,

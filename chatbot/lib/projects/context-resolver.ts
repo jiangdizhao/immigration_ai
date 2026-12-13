@@ -36,6 +36,8 @@ export class ProjectContextResolutionError extends Error {
 
 export type ResolvedProjectContext = {
   projectId: string | null;
+  privateStudent500?: boolean;
+  contextEnabled?: () => boolean;
   packet: ProjectContextPacket | null;
   /** Re-resolves all Project authority and content permissions before provider submission. */
   refreshBeforeProvider(): Promise<ProjectContextPacket | null>;
@@ -224,6 +226,9 @@ export async function resolveProjectContext(input: {
     if (!current || current.projectId !== origin.projectId) {
       throw new ProjectContextResolutionError();
     }
+    return (
+      write.goal === "student_500" || write.goal === "school_and_student_500"
+    );
   };
   try {
     await authorize();
@@ -277,13 +282,13 @@ export async function resolveProjectContext(input: {
       throw new ProjectContextResolutionError();
     }
   }
-  try {
-    await authorize();
-  } catch {
+  const privateStudent500 = await authorize().catch(() => {
     throw new ProjectContextResolutionError();
-  }
+  });
   return {
     projectId: origin.projectId,
+    privateStudent500,
+    contextEnabled: deps.contextEnabled,
     packet:
       packet &&
       (packet.confirmedProjectFacts.length ||
@@ -299,7 +304,10 @@ export async function resolveProjectContext(input: {
         chatId: input.chatId,
         dependencies: deps,
       });
-      if (fresh.projectId !== origin.projectId) {
+      if (
+        fresh.projectId !== origin.projectId ||
+        fresh.privateStudent500 !== privateStudent500
+      ) {
         throw new ProjectContextResolutionError();
       }
       return fresh.packet;

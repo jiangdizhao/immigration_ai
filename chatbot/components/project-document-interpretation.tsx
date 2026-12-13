@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   canReviewInterpretationField,
@@ -13,20 +13,30 @@ import {
   interpretationReview,
 } from "@/lib/project-documents/interpretation";
 
+import {
+  type DocumentVerificationView,
+  verificationView,
+} from "@/lib/project-documents/semantic-verification";
+import type { ProjectDocumentInterpretationState } from "@/lib/workspace/project-documents-view";
+
 export function ProjectDocumentInterpretation({
   endpoint,
   versionId,
   runId,
   locale,
   noticeVersion,
+  stage,
   onOpenText,
+  onUpdated,
 }: {
   endpoint: string;
   versionId: string;
   runId: string;
   locale: string;
   noticeVersion?: string;
+  stage?: ProjectDocumentInterpretationState;
   onOpenText: () => void;
+  onUpdated?: () => void;
 }) {
   const zh = locale.startsWith("zh");
   const label = (en: string, cn: string) => (zh ? cn : en);
@@ -37,10 +47,44 @@ export function ProjectDocumentInterpretation({
   const [proposal, setProposal] = useState<DocumentInterpretation | null>(null);
   const [review, setReview] = useState<InterpretationReview>([]);
   const [revision, setRevision] = useState(0);
+  const [verification, setVerification] =
+    useState<DocumentVerificationView | null>(null);
 
-  async function request(method: "GET" | "POST" | "PATCH") {
+  const previousStage = useRef(stage);
+  // Status refresh updates the evidence result while leaving in-progress review edits alone.
+  useEffect(() => {
+    const changed = previousStage.current !== stage;
+    previousStage.current = stage;
+    if (!open || !stage || !changed) {
+      return;
+    }
+    const controller = new AbortController();
+    const target = new URLSearchParams({ versionId, runId });
+    fetch(`${endpoint}?${target}`, {
+      cache: "no-store",
+      signal: controller.signal,
+    })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((result) => {
+        if (!controller.signal.aborted) {
+          setVerification(
+            verificationView.safeParse(result?.verification).data ?? null
+          );
+        }
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [endpoint, open, runId, stage, versionId]);
+
+  async function request(
+    method: "GET" | "POST" | "PATCH",
+    verificationAction?: "start" | "recover"
+  ) {
     setBusy(true);
     setStatus(null);
+    if (verificationAction) {
+      setVerification({ status: "pending" });
+    }
     const target = { versionId, runId };
     try {
       const response = await fetch(
@@ -58,6 +102,13 @@ export function ProjectDocumentInterpretation({
                   method === "POST"
                     ? {
                         ...target,
+                        ...(verificationAction ? { verificationAction } : {}),
+                        ...(verificationAction === "recover"
+                          ? {
+                              verificationRecoveryToken:
+                                verification?.recoveryToken,
+                            }
+                          : {}),
                         consent: noticeVersion
                           ? `${DOCUMENT_INTERPRETATION_NOTICE}:${noticeVersion}`
                           : DOCUMENT_INTERPRETATION_NOTICE,
@@ -70,9 +121,13 @@ export function ProjectDocumentInterpretation({
       const result = await response.json();
       if (!response.ok) {
         setStatus(response.status === 409 ? "conflict" : "unavailable");
+        setVerification(null);
         setProposal(null);
         return;
       }
+      const nextVerification =
+        verificationView.safeParse(result.verification).data ?? null;
+      setVerification(nextVerification);
       const parsed = documentInterpretationSchema.safeParse(result.proposal);
       setStatus(parsed.success && method === "PATCH" ? "saved" : result.status);
       setProposal(parsed.success ? parsed.data : null);
@@ -80,8 +135,12 @@ export function ProjectDocumentInterpretation({
       setRevision(
         Number.isSafeInteger(result.reviewRevision) ? result.reviewRevision : 0
       );
+      if (method !== "GET") {
+        onUpdated?.();
+      }
     } catch {
       setStatus("unavailable");
+      setVerification(null);
       setProposal(null);
     } finally {
       setBusy(false);
@@ -255,6 +314,62 @@ export function ProjectDocumentInterpretation({
                   )}
                 </p>
               ) : null}
+              {verification ? (
+                <div
+                  className="space-y-2 text-sm"
+                  data-testid="document-verification-result"
+                >
+                  <p>
+                    {verification.status === "completed" ||
+                    verification.status === "incomplete"
+                      ? label(
+                          "Source check complete for the fields marked supported. Check whether the information is accurate before confirming it.",
+                          "标为有原文支持的字段已完成核对。确认前请核实资料是否准确。"
+                        )
+                      : verification.status === "pending" ||
+                          verification.status === "queued"
+                        ? label(
+                            "Checking extracted suggestions against the source. You can continue preparing your application.",
+                            "正在对照原文核对提取建议，您可继续准备申请。"
+                          )
+                        : verification.failure === "timeout"
+                          ? label(
+                              "The source check timed out. You can review the source or explicitly try again.",
+                              "原文核对超时。您可查看原文或手动重试。"
+                            )
+                          : label(
+                              "Automatic suggestions need a source check. You can still review the text and enter details yourself.",
+                              "自动建议需要核对原文，您仍可查看原文并自行填写资料。"
+                            )}
+                    {verification.status === "incomplete"
+                      ? label(
+                          " Some fields could not be checked.",
+                          "部分字段未完成核对。"
+                        )
+                      : null}
+                  </p>
+                  {[
+                    "required",
+                    "queued",
+                    "interrupted",
+                    "unavailable",
+                  ].includes(verification.status) ? (
+                    <Button
+                      disabled={busy}
+                      onClick={() =>
+                        request(
+                          "POST",
+                          verification.status === "queued" ? "start" : "recover"
+                        ).catch(() => undefined)
+                      }
+                      type="button"
+                      variant="outline"
+                    >
+                      {label("Run source check", "运行原文核对")}
+                    </Button>
+                  ) : null}
+                </div>
+              ) : null}
               <Button onClick={onOpenText} type="button" variant="outline">
                 {label("Open extracted source text", "打开提取的原文")}
               </Button>
@@ -277,6 +392,17 @@ export function ProjectDocumentInterpretation({
                     <legend className="px-1 font-medium">
                       {interpretationFieldLabels[field.key][zh ? 1 : 0]}
                     </legend>
+                    {verification?.outcomes?.[index] ? (
+                      <p className="text-sm">
+                        {verification.outcomes[index] === "supported"
+                          ? label("Supported by the source", "有原文支持")
+                          : verification.outcomes[index] === "ambiguous"
+                            ? label("Ambiguous in the source", "原文含义不明确")
+                            : verification.outcomes[index] === "contradicted"
+                              ? label("Conflicts with the source", "与原文冲突")
+                              : label("Needs manual review", "需要人工核对")}
+                      </p>
+                    ) : null}
                     <label className="block text-sm">
                       {label("Value to review", "待核对的值")}
                       <input
@@ -342,6 +468,46 @@ export function ProjectDocumentInterpretation({
                   </fieldset>
                 );
               })}
+              {verification?.additions?.length ? (
+                <details
+                  className="space-y-2 rounded border bg-white p-2 text-sm"
+                  data-testid="document-verification-additions"
+                >
+                  <summary className="cursor-pointer font-medium">
+                    {label("Other information to review", "其他可核对的信息")}
+                  </summary>
+                  <p>
+                    {label(
+                      "Check these suggestions against the source. You can enter or correct relevant details in your application.",
+                      "请对照原文核对这些建议。您可在申请表中填写或更正相关资料。"
+                    )}
+                  </p>
+                  <ul className="space-y-2">
+                    {verification.additions.map((addition, index) => (
+                      <li
+                        key={JSON.stringify([
+                          index,
+                          addition.subject,
+                          addition.predicate,
+                        ])}
+                      >
+                        <p>
+                          {addition.subject} · {addition.predicate} ·{" "}
+                          {String(addition.value)}
+                        </p>
+                        {addition.evidence.map(({ ordinal, quote }) => (
+                          <p
+                            key={JSON.stringify([ordinal, quote])}
+                            className="text-slate-600"
+                          >
+                            {label("Section", "段落")} {ordinal} · {quote}
+                          </p>
+                        ))}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              ) : null}
               {proposal.fields.length > 0 ? (
                 <Button
                   disabled={

@@ -30,7 +30,17 @@ const payloadSchema = z
   .passthrough();
 
 type Diagnostic = Record<string, string | number | boolean | null>;
-type Result = { ok: true; data: z.infer<typeof payloadSchema> } | { ok: false };
+type Result =
+  | { ok: true; data: z.infer<typeof payloadSchema> }
+  | {
+      ok: false;
+      failure:
+        | "request_rejected"
+        | "upstream_unavailable"
+        | "invalid_response"
+        | "transport_error"
+        | "transport_timeout";
+    };
 
 function record(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -138,12 +148,17 @@ export async function requestLegalService(
     if (!response.ok) {
       emit("legal_service_http_error");
       await response.body?.cancel();
-      return { ok: false };
+      return {
+        ok: false,
+        failure: [400, 422].includes(status)
+          ? "request_rejected"
+          : "upstream_unavailable",
+      };
     }
     if (!rawContentType.toLowerCase().includes("application/json")) {
       emit("legal_service_non_json");
       await response.body?.cancel();
-      return { ok: false };
+      return { ok: false, failure: "invalid_response" };
     }
     phase = "body";
     const body = await response.text();
@@ -152,16 +167,16 @@ export async function requestLegalService(
       parsed = JSON.parse(body);
     } catch {
       emit("legal_service_json_parse_error");
-      return { ok: false };
+      return { ok: false, failure: "invalid_response" };
     }
     const validated = payloadSchema.safeParse(parsed);
     if (!validated.success) {
       emit("legal_service_invalid_payload");
-      return { ok: false };
+      return { ok: false, failure: "invalid_response" };
     }
     if (!validated.data.answer.trim()) {
       emit("legal_service_empty_answer", completionFields(validated.data));
-      return { ok: false };
+      return { ok: false, failure: "invalid_response" };
     }
     emit("legal_service_response_received", completionFields(validated.data));
     return { ok: true, data: validated.data };
@@ -177,7 +192,12 @@ export async function requestLegalService(
         transport_phase: phase,
       }
     );
-    return { ok: false };
+    return {
+      ok: false,
+      failure: controller.signal.aborted
+        ? "transport_timeout"
+        : "transport_error",
+    };
   } finally {
     clearTimeout(timeout);
   }

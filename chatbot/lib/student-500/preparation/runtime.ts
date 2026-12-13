@@ -19,6 +19,7 @@ import { student500ApplicationsEnabled } from "../contracts";
 import {
   createPostgresStudent500Store,
   postgresStudent500SchoolApplicationLinkResolver,
+  student500PreparationDetailsRevision,
 } from "../postgres-repository";
 import { student500Service } from "../runtime";
 import {
@@ -127,6 +128,7 @@ const preparationDependencies = {
   facts: createFactContextPort({
     projection: preparationFactProjection,
   }),
+  preparationDetailsRevision: student500PreparationDetailsRevision,
   schoolApplications: postgresStudent500SchoolApplicationLinkResolver,
   screen: async (input) =>
     await student500Service.getScreening({

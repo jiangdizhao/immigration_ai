@@ -30,6 +30,7 @@ import { getProjectWorkflowCopy } from "@/lib/workspace/project-workflow-copy";
 import {
   PROJECT_WORKFLOW_DEFINITIONS,
   projectWorkflowTaskById,
+  STUDENT_500_TASK_ORDER,
 } from "@/lib/workspace/project-workflows";
 import type { WorkspaceCopy } from "@/lib/workspace-copy";
 
@@ -48,11 +49,56 @@ function nodeStatus(node: ProjectJourneyNode, copy: JourneyCopy): string {
     : copy.status.unknown;
 }
 
+const studentTaskProgressLabels: Record<string, [string, string]> = {
+  application_date_needed: ["Application date needed", "需填写递交日期"],
+  planning_information_recorded: ["Review visa circumstances", "核对签证情况"],
+  passport_information_recorded: [
+    "Passport details recorded",
+    "已记录护照资料",
+  ],
+  passport_information_needed: ["Passport details needed", "需填写护照资料"],
+  history_recorded: ["History recorded", "已记录教育及工作经历"],
+  history_needed: ["Education or work history needed", "需补充教育或工作经历"],
+  coe_reported: ["CoE reported held", "已申报持有 CoE"],
+  study_evidence_needed: ["Check study evidence", "核对学习证明"],
+  english_result_recorded: ["Test result recorded", "已记录考试成绩"],
+  english_details_needed: ["Result or exemption to record", "需填写成绩或豁免"],
+  funding_recorded: ["Funding details recorded", "已记录资金资料"],
+  funding_needs_clarification: [
+    "Funding needs clarification",
+    "需核对资金安排",
+  ],
+  cover_recorded: ["Cover details recorded", "已记录保险资料"],
+  cover_details_needed: ["Cover details needed", "需补充保险资料"],
+  draft_available: ["Working draft saved", "已保存工作草稿"],
+  draft_needs_completion: ["Draft needs work", "需完善草稿"],
+  review_outstanding_items: ["Check outstanding items", "核对待办事项"],
+  download_preparation_materials: [
+    "Download preparation materials",
+    "下载准备材料",
+  ],
+};
+const studentRailOrder: readonly string[] = STUDENT_500_TASK_ORDER;
+
 function taskStatus(
   task: ProjectJourney["workflowProjection"]["tasks"][number],
   locale: string
 ): string {
   const copy = getProjectWorkflowCopy(locale);
+  if (task.targetKind === "student500_application") {
+    const label = task.reasonCodes
+      .map((code) => studentTaskProgressLabels[code])
+      .find(Boolean);
+    if (label) {
+      return label[locale.startsWith("zh") ? 1 : 0];
+    }
+  }
+  if (
+    task.targetKind === "student500_application" &&
+    (task.applicability === "unknown" || task.applicability === "unavailable")
+  ) {
+    return locale.startsWith("zh") ? "待核实要求" : "Requirements to check";
+  }
   if (task.applicability !== "applicable") {
     return copy.applicability[task.applicability];
   }
@@ -109,12 +155,14 @@ function progressColor(progress: ProjectJourneyNode["progress"]): string {
 
 function ProjectedTaskList({
   locale,
+  navigationBusy,
   onSelectTask,
   selectedTaskId,
   tasks,
   researchedTaskIds,
 }: {
   locale: string;
+  navigationBusy?: boolean;
   researchedTaskIds?: ReadonlySet<string>;
   onSelectTask: (taskId: string) => void;
   selectedTaskId: string | null;
@@ -132,6 +180,7 @@ function ProjectedTaskList({
               className={`flex min-h-11 w-full min-w-0 items-start gap-2 rounded-lg border px-2.5 py-2 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 focus-visible:ring-offset-1 ${selected ? "border-blue-700 bg-blue-50 text-blue-950 shadow-sm" : "border-slate-200 bg-white text-slate-800 hover:border-blue-300 hover:bg-blue-50/60"}`}
               data-testid="project-workflow-navigation-task"
               data-workflow-task-id={task.taskId}
+              disabled={navigationBusy}
               onClick={() => onSelectTask(task.taskId)}
               type="button"
             >
@@ -330,6 +379,7 @@ export function ProjectWorkflowNavigation({
   journeyCopy,
   journeyLoad,
   locale,
+  navigationBusy,
   onRefresh,
   onOpenPreparation,
   onSelectTarget,
@@ -341,6 +391,7 @@ export function ProjectWorkflowNavigation({
   journeyCopy: JourneyCopy;
   journeyLoad: ProjectJourneyClientLoad;
   locale: string;
+  navigationBusy?: boolean;
   onRefresh: () => void;
   onOpenPreparation?: (destination: GuidanceDestination) => void;
   onSelectTarget: (nodeId: string) => void;
@@ -435,14 +486,25 @@ export function ProjectWorkflowNavigation({
   const renderNodeTasks = (node: ProjectJourneyNode) => {
     const tasks = journey.workflowProjection.tasks.filter(
       (task) =>
-        task.targetKind === node.targetKind && task.targetId === node.targetId
+        task.targetKind === node.targetKind &&
+        task.targetId === node.targetId &&
+        (node.kind !== "student500_application" ||
+          task.stepKey !== "lodgement_events")
     );
+    if (node.kind === "student500_application") {
+      tasks.sort(
+        (left, right) =>
+          studentRailOrder.indexOf(left.stepKey) -
+          studentRailOrder.indexOf(right.stepKey)
+      );
+    }
     const routes = routeNodesFor(journey, node.id);
     return (
       <>
         {tasks.length ? (
           <ProjectedTaskList
             locale={locale}
+            navigationBusy={navigationBusy}
             onSelectTask={onSelectWorkflowTask}
             researchedTaskIds={researchedTaskIds}
             selectedTaskId={selectedWorkflowTaskId}
@@ -458,7 +520,6 @@ export function ProjectWorkflowNavigation({
             onClick={() => onSelectTarget(route.id)}
             type="button"
           >
-            {journeyCopy.relationship.recordedRoute}:{" "}
             {nodeTitle(route, journeyCopy)}
           </button>
         ))}
@@ -718,6 +779,7 @@ export function ProjectWorkflowNavigation({
         {projectTasks.length ? (
           <ProjectedTaskList
             locale={locale}
+            navigationBusy={navigationBusy}
             onSelectTask={onSelectWorkflowTask}
             researchedTaskIds={researchedTaskIds}
             selectedTaskId={selectedWorkflowTaskId}

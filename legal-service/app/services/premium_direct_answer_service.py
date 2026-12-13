@@ -15,7 +15,7 @@ from app.services.customer_document_context import (
     customer_document_usage_fields,
     format_customer_document_prompt_section,
 )
-from app.services.project_context import render_course_turn_prompt_section, render_project_assistant_context_prompt_section, render_project_context_prompt_section
+from app.services.project_context import PRIVATE_STUDENT500_INSTRUCTIONS, render_course_turn_prompt_section, render_project_assistant_context_prompt_section, render_project_context_prompt_section
 from app.services.openai_responses_adapter import (
     ResponsesStreamAccumulator,
     consume_responses_stream,
@@ -357,12 +357,17 @@ class PremiumDirectAnswerService:
         )
 
         project_instructions = project_output_instructions(payload)
+        private_turn = payload.private_student500_turn
+        allows_native_web = self.web_search_enabled and not private_turn
+        if private_turn:
+            project_instructions += PRIVATE_STUDENT500_INSTRUCTIONS
         answer_text, web_sources, model_debug = self._answer_with_fallback(
             model_input=model_input,
             terminal_model_input=terminal_model_input,
             instructions=instructions + project_instructions,
             course_format=project_course_answer_format(payload),
             saved_course_analysis=payload.course_turn is not None and payload.course_turn.operation == "analyze",
+            **({"private_turn": True} if private_turn else {}),
             deadline=lane_deadline,
             current_fact_request=self._is_current_fact_request(question_for_model),
             is_zh=is_zh,
@@ -403,8 +408,10 @@ class PremiumDirectAnswerService:
 
         research_status = model_debug.get(
             "research_status",
-            "complete" if self.web_search_enabled else "not_required",
+            "complete" if allows_native_web else "not_required",
         )
+        if private_turn and research_status == "complete":
+            research_status = "not_required"
         if not answer_text:
             answer_text = self._safe_failure_text(
                 is_zh=is_zh,
@@ -425,7 +432,7 @@ class PremiumDirectAnswerService:
             compact_sources = self._format_compact_sources(web_sources)
         elif salvage is not None:
             compact_sources = salvage.compact_sources
-        elif model_debug.get("terminal_recovery_triggered"):
+        elif private_turn or model_debug.get("terminal_recovery_triggered"):
             # Terminal synthesis cannot introduce model-authored URLs or
             # references. Only genuine sources returned by a research response
             # are ever rendered.
@@ -499,14 +506,17 @@ class PremiumDirectAnswerService:
             ),
             retrieval_debug={
                 **({"course_research": course_diagnostics} if course_diagnostics else {}),
-                "original_question": original_question,
-                "effective_question": effective_question,
-                "semantic_turn_analysis": semantic_turn_debug or {},
+                **({} if private_turn else {
+                    "original_question": original_question,
+                    "effective_question": effective_question,
+                    "semantic_turn_analysis": semantic_turn_debug or {},
+                }),
                 "premium_direct_answer": {
                     "used": True,
                     "source_verified": False,
-                    "live_web_search_enabled": self.web_search_enabled,
-                    "live_web_search_required": self.web_search_required,
+                    "live_web_search_enabled": allows_native_web,
+                    "live_web_search_required": self.web_search_required and allows_native_web,
+                    "private_student500_turn": private_turn,
                     "live_web_search_used": bool(web_sources) or salvage is not None,
                     "web_search_context_size": self.web_search_context_size,
                     "references_are_model_provided": not (bool(web_sources) or salvage is not None),
@@ -693,6 +703,7 @@ class PremiumDirectAnswerService:
         terminal_model_input: str | None = None,
         course_format: dict[str, Any] | None = None,
         saved_course_analysis: bool = False,
+        private_turn: bool = False,
         instructions: str = "",
         deadline: AbsoluteTurnDeadline | None = None,
         current_fact_request: bool = False,
@@ -702,6 +713,7 @@ class PremiumDirectAnswerService:
             started_at=time.perf_counter(),
             turn_deadline_ms=self.lane_budget_ms,
         )
+        native_web_enabled = self.web_search_enabled and not (private_turn or saved_course_analysis)
         terminal_input = terminal_model_input or model_input
         research_remaining_ms = deadline.stage_remaining_ms(self.research_stage_target_ms)
         lane_budget_before_reserve_ms = max(
@@ -754,7 +766,7 @@ class PremiumDirectAnswerService:
                 self.primary_reasoning_effort or None,
                 primary_budget_ms / 1000.0,
                 self.primary_max_retries,
-                self.web_search_enabled,
+                native_web_enabled,
                 self.web_search_context_size,
                 len(model_input),
                 self.fallback_model,
@@ -770,7 +782,7 @@ class PremiumDirectAnswerService:
                     instructions=instructions,
                     deadline=deadline,
                     **({"course_format": course_format} if course_format else {}),
-                    **({"web_search_enabled": False} if saved_course_analysis else {}),
+                    **({"web_search_enabled": False} if saved_course_analysis or private_turn else {}),
                 )
                 verified_sources = self._merge_sources(verified_sources, primary_sources)
             except Exception as exc:
@@ -805,7 +817,7 @@ class PremiumDirectAnswerService:
                     "stream_partial_text_chars", len(primary_text) if primary_provider_status != "ok" else 0
                 ),
             },
-            web_search_enabled=self.web_search_enabled,
+            web_search_enabled=native_web_enabled,
         )
         primary_stage["observed_source_count"] = max(
             primary_stage["observed_source_count"], len(primary_sources)
@@ -832,7 +844,7 @@ class PremiumDirectAnswerService:
             "provider_status": primary_provider_status,
             "web_search_request_mode": public_primary_debug.get(
                 "web_search_request_mode",
-                "web_search" if self.web_search_enabled else "disabled",
+                "web_search" if native_web_enabled else "disabled",
             ),
             **primary_error_debug,
             "primary_research_stage": primary_stage,
@@ -842,7 +854,7 @@ class PremiumDirectAnswerService:
                 model=self.fallback_model,
                 reasoning_effort=self.fallback_reasoning_effort,
                 allocated_timeout_ms=0,
-                web_search_enabled=self.web_search_enabled,
+                web_search_enabled=native_web_enabled,
             ),
             "terminal_synthesis_stage": self._stage_telemetry(
                 invoked=False,
@@ -859,7 +871,7 @@ class PremiumDirectAnswerService:
                 "serving_model": self.primary_model,
                 "used_fallback_model": False,
                 "primary_failed": False,
-                "research_status": "complete" if self.web_search_enabled else "not_required",
+                "research_status": "complete" if native_web_enabled else "not_required",
                 "completion_status": "complete",
                 "source_provenance": "provider_native_web_search" if verified_sources else "none",
                 "user_facing_outcome": "complete_answer",
@@ -886,7 +898,7 @@ class PremiumDirectAnswerService:
                     model=self.fallback_model,
                     reasoning_effort=self.fallback_reasoning_effort,
                     allocated_timeout_ms=0,
-                    web_search_enabled=self.web_search_enabled,
+                    web_search_enabled=native_web_enabled,
                 ),
                 "terminal_synthesis_stage": self._stage_telemetry(
                     invoked=False,
@@ -931,7 +943,7 @@ class PremiumDirectAnswerService:
                 model=self.fallback_model,
                 reasoning_effort=self.fallback_reasoning_effort,
                 allocated_timeout_ms=fallback_budget_ms,
-                web_search_enabled=self.web_search_enabled,
+                web_search_enabled=native_web_enabled,
             )
             return self._terminal_synthesis(
                 model_input=terminal_input,
@@ -959,7 +971,7 @@ class PremiumDirectAnswerService:
             self.fallback_reasoning_effort or None,
             fallback_budget_ms / 1000.0,
             self.fallback_max_retries,
-            self.web_search_enabled,
+            native_web_enabled,
             self.web_search_context_size,
             len(model_input),
         )
@@ -976,7 +988,7 @@ class PremiumDirectAnswerService:
                 instructions=instructions,
                 deadline=deadline,
                 **({"course_format": course_format} if course_format else {}),
-                **({"web_search_enabled": False} if saved_course_analysis else {}),
+                **({"web_search_enabled": False} if saved_course_analysis or private_turn else {}),
             )
             verified_sources = self._merge_sources(verified_sources, fallback_sources)
         except Exception as exc:
@@ -1005,7 +1017,7 @@ class PremiumDirectAnswerService:
                     "stream_partial_text_chars", len(fallback_text) if fallback_provider_status != "ok" else 0
                 ),
             },
-            web_search_enabled=self.web_search_enabled,
+            web_search_enabled=native_web_enabled,
         )
         fallback_stage["observed_source_count"] = max(
             fallback_stage["observed_source_count"], len(fallback_sources)
@@ -1030,7 +1042,7 @@ class PremiumDirectAnswerService:
             fallback_base.update({
                 "serving_model": self.fallback_model,
                 "used_fallback_model": True,
-                "research_status": "complete" if self.web_search_enabled else "not_required",
+                "research_status": "complete" if native_web_enabled else "not_required",
                 "completion_status": "complete",
                 "source_provenance": "provider_native_web_search" if verified_sources else "none",
                 "user_facing_outcome": "complete_answer",

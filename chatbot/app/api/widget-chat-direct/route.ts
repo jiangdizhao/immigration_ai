@@ -577,6 +577,7 @@ export async function POST(request: Request) {
       question,
       chatId: ownedConversation?.chatId ?? null,
       clientPolicySlug: policySlug,
+      publicCourseTurn: Boolean(courseTurn),
       activeStepSelection: activeStepSelection ?? null,
     });
     const customerDocumentEvidence: CustomerDocumentEvidence =
@@ -644,7 +645,11 @@ export async function POST(request: Request) {
           intake_facts: intakeFacts ?? {},
           current_intake_facts: currentIntakeFacts ?? null,
           frontend_messages: [
-            ...serializeFrontendMessages(safeMessages),
+            ...serializeFrontendMessages(
+              currentProjectContext?.privateStudent500
+                ? safeMessages.filter((entry) => entry.role === "user")
+                : safeMessages
+            ),
             ...(policyTopicContext ? [policyTopicContext] : []),
           ],
           customer_document_evidence: customerDocumentEvidence,

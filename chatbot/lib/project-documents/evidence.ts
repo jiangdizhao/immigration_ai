@@ -2,14 +2,16 @@ import { createHash, randomUUID } from "node:crypto";
 import type { SourceLocator } from "@/lib/matter-documents/processing/types";
 import {
   parseProjectEvidenceDocument,
+  projectEvidenceFormat,
   projectEvidenceMaxBytes,
+  supportsProjectOcr,
 } from "./evidence-formats";
 import {
   MAX_PROJECT_EVIDENCE_CANDIDATES,
   MAX_PROJECT_EVIDENCE_EXCERPT_CHARS,
 } from "./types";
 
-export type ProjectEvidenceLocator =
+export type ProjectEvidenceLocator = (
   | { kind: "line"; start: number; end: number }
   | { kind: "row"; start: number; end: number }
   | { kind: "json_path"; path: string }
@@ -17,14 +19,15 @@ export type ProjectEvidenceLocator =
   | { kind: "block"; start: number; end: number }
   | { kind: "sheet_row"; sheet: string; start: number; end: number }
   | { kind: "image"; image: number }
-  | { kind: "unsupported" };
+  | { kind: "unsupported" }
+) & { textStart?: number; textEnd?: number };
 
 export type ProjectEvidenceCandidate = {
   ordinal: number;
   locator: ProjectEvidenceLocator;
   excerpt: string;
   excerptSha256: string;
-  extractionMethod: "native";
+  extractionMethod: "native" | "vision_fallback";
   provenance: Record<string, string | number | boolean | null>;
 };
 
@@ -158,6 +161,11 @@ export class ProjectEvidenceError extends Error {
 }
 
 export const PROJECT_EVIDENCE_PARSER_VERSION = "native_pdf_docx_text_v1";
+export function projectEvidenceParserVersion(mime: string) {
+  return supportsProjectOcr(projectEvidenceFormat(mime)?.format)
+    ? "native_with_ocr_v2"
+    : PROJECT_EVIDENCE_PARSER_VERSION;
+}
 const DEFAULT_MAX_BYTES = 2 * 1024 * 1024;
 
 function digest(bytes: Uint8Array): string {
@@ -196,6 +204,30 @@ function mapLocator(locator: SourceLocator): ProjectEvidenceLocator {
     return { kind: "image", image: locator.imageNumber };
   }
   return { kind: "unsupported" };
+}
+
+function* evidenceSpans(text: string) {
+  const limit = MAX_PROJECT_EVIDENCE_EXCERPT_CHARS;
+  if (text.length <= limit) {
+    yield { start: 0, end: text.length };
+    return;
+  }
+  let start = 0;
+  for (const { index, segment } of new Intl.Segmenter(undefined, {
+    granularity: "word",
+  }).segment(text)) {
+    const end = index + segment.length;
+    if (end - start <= limit) continue;
+    if (index > start) yield { start, end: index };
+    start = index;
+    if (segment.length > limit) {
+      // Omit an overlong token and report partial evidence. A slice of an
+      // identifier is itself unsafe to use as an applicant value.
+      if (segment.trim()) yield null;
+      start = end;
+    }
+  }
+  if (start < text.length) yield { start, end: text.length };
 }
 
 export function isAttestationForSource(
@@ -246,8 +278,10 @@ export function createProjectDocumentEvidenceService(input: {
   verifyAuthenticatedScan?: AuthenticatedScanVerifier;
   parserVersion?: string;
 }) {
-  const parserVersion = input.parserVersion ?? PROJECT_EVIDENCE_PARSER_VERSION;
-  if (!/^[a-z0-9_.-]{1,64}$/u.test(parserVersion)) {
+  if (
+    input.parserVersion &&
+    !/^[a-z0-9_.-]{1,64}$/u.test(input.parserVersion)
+  ) {
     throw new TypeError("invalid_parser_version");
   }
 
@@ -303,6 +337,9 @@ export function createProjectDocumentEvidenceService(input: {
       ) {
         throw new ProjectEvidenceError("forbidden");
       }
+      const parserVersion =
+        input.parserVersion ??
+        projectEvidenceParserVersion(source.canonicalMime);
       const replay = await input.persistence.findReplay({
         actorUserId: inputValue.actorUserId,
         source,
@@ -375,12 +412,34 @@ export function createProjectDocumentEvidenceService(input: {
             : "processing_failed";
       }
       const units = parsed?.units ?? [];
-      const capped =
-        units.length > MAX_PROJECT_EVIDENCE_CANDIDATES ||
-        units.some(
-          (unit) =>
-            unit.extractedText.length > MAX_PROJECT_EVIDENCE_EXCERPT_CHARS
-        );
+      const candidates: ProjectEvidenceCandidate[] = [];
+      let capped = false;
+      unitsLoop: for (const unit of units) {
+        const locator = mapLocator(unit.locator);
+        for (const span of evidenceSpans(unit.extractedText)) {
+          if (!span) {
+            capped = true;
+            continue;
+          }
+          if (candidates.length === MAX_PROJECT_EVIDENCE_CANDIDATES) {
+            capped = true;
+            break unitsLoop;
+          }
+          const excerpt = unit.extractedText.slice(span.start, span.end);
+          if (!excerpt.trim()) continue;
+          candidates.push({
+            ordinal: candidates.length + 1,
+            locator:
+              span.start === 0 && span.end === unit.extractedText.length
+                ? locator
+                : { ...locator, textStart: span.start, textEnd: span.end },
+            excerpt,
+            excerptSha256: digest(Buffer.from(excerpt, "utf8")),
+            extractionMethod: unit.extractionMethod,
+            provenance: { ...unit.provenance, contentUntrusted: true },
+          });
+        }
+      }
       const status: ProjectEvidenceRunStatus = errorCode
         ? "failed"
         : parsed
@@ -388,22 +447,6 @@ export function createProjectDocumentEvidenceService(input: {
             ? "partial"
             : "complete"
           : "unsupported";
-      const candidates: ProjectEvidenceCandidate[] = units
-        .slice(0, MAX_PROJECT_EVIDENCE_CANDIDATES)
-        .map((unit, index) => {
-          const excerpt = unit.extractedText.slice(
-            0,
-            MAX_PROJECT_EVIDENCE_EXCERPT_CHARS
-          );
-          return {
-            ordinal: index + 1,
-            locator: mapLocator(unit.locator),
-            excerpt,
-            excerptSha256: digest(Buffer.from(excerpt, "utf8")),
-            extractionMethod: "native",
-            provenance: { ...unit.provenance, contentUntrusted: true },
-          };
-        });
       return input.persistence.saveRun({
         source,
         actorUserId: inputValue.actorUserId,

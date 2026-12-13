@@ -12,6 +12,7 @@ export type GuidanceDestination = {
   taskId?: string;
   control?: string;
   openForm?: true;
+  revealControl?: string;
   linkedSchoolId?: string;
   resultId?: string;
   materialReturn?: boolean;
@@ -81,6 +82,7 @@ export type BusinessSave = {
   targetId: string;
   artifactId?: string;
   artifactKind?: "draft" | "snapshot";
+  preparationGaps?: readonly string[];
   operation:
     | "details"
     | "package"
@@ -980,22 +982,49 @@ const circumstanceLabels: Record<string, Copy> = {
   linked_school_application: ["Linked School Application", "关联的学校申请"],
 };
 
-function circumstancesGuidance(node: ProjectJourneyNode): Guidance {
+const circumstanceTask: Partial<Record<string, ProjectWorkflowStepKey>> = {
+  applicant_age_band: "identity_contact_family",
+  dependants: "identity_contact_family",
+  study_evidence_route: "study_evidence_coe",
+  linked_school_application: "study_evidence_coe",
+  english_evidence: "english_evidence",
+  financial_evidence: "financial_capacity",
+  oshc_evidence: "conditional_supporting_requirements",
+};
+const evidenceControls: Partial<Record<ProjectWorkflowStepKey, string>> = {
+  english_evidence: "student500-step-student500_english",
+  financial_capacity: "student500-step-student500_finance",
+  conditional_supporting_requirements: "student500-step-student500_other",
+};
+function circumstancesGuidance(
+  journey: ProjectJourney,
+  node: ProjectJourneyNode
+): Guidance {
+  const first = node.missingInformationCodes.find(
+    (code) => circumstanceLabels[code]
+  );
+  const taskKey = (first && circumstanceTask[first]) || "visa_planning";
+  const taskId = journey.workflowProjection.tasks.find(
+    (task) => task.targetId === node.targetId && task.stepKey === taskKey
+  )?.taskId;
+  const control = evidenceControls[taskKey];
   const missing = node.missingInformationCodes
+    .filter((code) => (circumstanceTask[code] ?? "visa_planning") === taskKey)
     .map((code) => circumstanceLabels[code])
     .filter((label): label is Copy => Boolean(label));
-  const destination = {
-    ...focus(node, "student500", "student500-edit-open"),
-    openForm: true as const,
+  const destination: GuidanceDestination = {
+    ...focus(node, "student500", control ?? "student500-edit-open"),
+    taskId,
+    ...(control ? {} : { openForm: true }),
   };
   const visa = node.record;
   if (missing.length) {
     return next(
       "resolve",
-      ["Complete missing visa circumstances", "填写缺失的签证情况"],
+      ["Complete the missing preparation information", "补充所需申请资料"],
       [
-        `Still to record: ${missing.map((label) => label[0]).join(", ")}. Open the circumstances form, then use Save changes. Report only what you know or hold.`,
-        `尚需填写：${missing.map((label) => label[1]).join("、")}。打开情况表单并选择「保存更改」。请按您知道或已持有的资料如实填写。`,
+        `Still to record: ${missing.map((label) => label[0]).join(", ")}. Open the relevant task and save the information you can confirm.`,
+        `尚需填写：${missing.map((label) => label[1]).join("、")}。打开对应步骤，确认并保存资料。`,
       ],
       destination
     );
@@ -1025,53 +1054,35 @@ function visaGuidance(
 ): Guidance {
   const visa = node.record;
   const here = (control: string) => focus(node, "student500", control);
+  const go = (stepKey: ProjectWorkflowStepKey, control?: string) => ({
+    ...here(control ?? ""),
+    taskId: journey.workflowProjection.tasks.find(
+      (task) => task.targetId === node.targetId && task.stepKey === stepKey
+    )?.taskId,
+  });
   const packageAvailable = journey.sources.some(
     (source) =>
       source.key === "submissionPackages" && source.state === "available"
   );
-  if (
-    saved?.operation === "preparation" &&
-    saved.artifactKind === "snapshot" &&
-    !packageAvailable
-  ) {
-    return next(
-      "review",
-      ["Open the saved preparation summary", "查看已保存的准备摘要"],
-      [
-        "The summary is saved. The submission package is currently unavailable. You can still review the summary and fill in missing evidence.",
-        "准备摘要已保存。提交材料包暂不可用，您仍可查看摘要并补充缺失的证据。",
-      ],
-      here(`prep-artifact-${saved.artifactId}`)
-    );
-  }
   if (saved?.operation === "preparation") {
     return saved.artifactKind === "snapshot"
-      ? {
-          ...next(
-            "review",
-            ["Review the preparation package", "查看准备材料包"],
-            [
-              "Your summary is saved. Check the current package and any remaining actions.",
-              "准备摘要已保存。请查看当前材料包和待处理事项。",
-            ],
-            here("submission-package-section")
-          ),
-          alternative: {
-            label: ["Open the saved summary", "查看已保存的准备摘要"],
-            destination: here(`prep-artifact-${saved.artifactId}`),
-          },
-        }
+      ? next(
+          "review",
+          ["Open the saved preparation summary", "查看已保存的准备摘要"],
+          [
+            "Review the saved coverage and remaining work.",
+            "查看已保存的准备情况及待办事项。",
+          ],
+          go("genuine_student_preparation", `prep-artifact-${saved.artifactId}`)
+        )
       : next(
           "review",
+          ["Review current preparation", "查看当前准备情况"],
           [
-            "Review the draft and save a preparation summary",
-            "查看草稿并保存准备摘要",
+            "Your draft version is saved. Check other requirements or review your application materials.",
+            "草稿版本已保存。请核对其余要求或检查申请材料。",
           ],
-          [
-            "Your draft is saved. A summary records the preparation information and remaining gaps.",
-            "草稿已保存。准备摘要会记录当前准备信息和资料缺口。",
-          ],
-          here("prep-snapshot-create")
+          go("pre_lodgement", "prep-current-overview")
         );
   }
   if (saved?.operation === "package" || saved?.operation === "authorization") {
@@ -1123,33 +1134,74 @@ function visaGuidance(
       packageAvailable ? here("submission-authorization-section") : undefined
     );
   }
-  if (step === "financial_capacity") {
+  if (step === "financial_capacity" || step === "english_evidence") {
+    const finance = step === "financial_capacity";
+    const recorded = saved?.preparationGaps;
+    const fieldGap = finance ? "finance_details" : "english_details";
+    const evidenceGap = finance ? "finance_evidence" : "english_evidence";
+    const reason: Copy =
+      recorded && !recorded.includes(fieldGap)
+        ? recorded.includes(evidenceGap)
+          ? [
+              "Your details are saved. Add the relevant supporting original and check whether the official requirements apply.",
+              "资料已保存。请补充相应原件并核对适用的官方要求。",
+            ]
+          : [
+              "Your details and selected evidence are recorded. Review remaining preparation work and verify applicable requirements.",
+              "资料及选定证明已记录。请查看剩余准备工作并核对适用要求。",
+            ]
+        : finance
+          ? [
+              "Record tuition due, available funds, currency and funding source. Check supporting evidence and applicability separately.",
+              "请记录待付学费、可用资金、币种及资金来源，并核对证明及适用条件。",
+            ]
+          : [
+              "Record the completed test, score and date or the basis for an exemption. Keep a planned test separate.",
+              "请记录已完成的考试、成绩和日期或豁免依据。计划中的考试请单独记录。",
+            ];
     return next(
-      "resolve",
-      ["Record your financial preparation", "记录资金准备情况"],
-      [
-        "Review your declared funding and update the financial evidence you can report. Keep supporting documents and the available legal assessment separate.",
-        "请核对申报的资金，并更新您能提供的财务证明。支持文件与法律评估结果分别记录。",
-      ],
-      here("student500-financial-open")
+      recorded && !recorded.includes(fieldGap) ? "review" : "resolve",
+      finance
+        ? ["Review financial information", "核对资金资料"]
+        : ["Review English evidence", "核对英语证明"],
+      reason,
+      go(
+        step,
+        finance
+          ? "student500-step-student500_finance"
+          : "student500-step-student500_english"
+      )
     );
   }
   if (step === "pre_lodgement") {
-    const snapshot = prep?.snapshots.find((entry) => !entry.stale);
+    return {
+      ...next(
+        "review",
+        ["Review current preparation", "查看当前准备情况"],
+        [
+          "Check draft versions, selected originals and remaining requirements.",
+          "请检查草稿版本、选定原件及剩余要求。",
+        ],
+        go("pre_lodgement", "prep-current-overview")
+      ),
+      alternative: {
+        label: ["Open application package", "打开申请资料包"],
+        destination: go(
+          "preparation_package",
+          "student500-step-student500_package"
+        ),
+      },
+    };
+  }
+  if (step === "preparation_package") {
     return next(
       "review",
-      ["Review pre-submission preparation", "查看递交前准备情况"],
+      ["Download the preparation ZIP", "下载申请准备资料包"],
       [
-        "Use a current preparation summary to review remaining gaps. A saved summary does not establish eligibility or submission.",
-        "请通过当前准备摘要查看尚缺资料。保存摘要不代表满足签证条件或已经递交。",
+        "Review the checklist and export the authorized files for manual use in ImmiAccount.",
+        "请核对清单并导出已授权文件，以便在 ImmiAccount 手动使用。",
       ],
-      preparationAvailable
-        ? here(
-            snapshot
-              ? `prep-artifact-${snapshot.snapshotId}`
-              : "prep-snapshot-create"
-          )
-        : here("student500-screening")
+      go("preparation_package", "student500-step-student500_package")
     );
   }
   if (step === "conditional_supporting_requirements") {
@@ -1172,7 +1224,10 @@ function visaGuidance(
           "Open the edit form to update the evidence or circumstances you can report.",
           "打开编辑表单，更新您能提供的证据或情况。",
         ],
-        destination: here("student500-edit-open"),
+        destination: go(
+          "conditional_supporting_requirements",
+          "student500-step-student500_other"
+        ),
       },
     };
   }
@@ -1279,7 +1334,8 @@ function visaGuidance(
           ...evidenceReview,
           alternative: {
             label: ["Continue GS preparation", "继续 GS 准备"],
-            destination: here(
+            destination: go(
+              "genuine_student_preparation",
               prep?.drafts.length ? "prep-draft-editor" : "prep-draft-create"
             ),
           },
@@ -1290,7 +1346,7 @@ function visaGuidance(
     (!step &&
       node.missingInformationCodes.some((code) => code in circumstanceLabels))
   ) {
-    const circumstances = circumstancesGuidance(node);
+    const circumstances = circumstancesGuidance(journey, node);
     return preparationAvailable
       ? {
           ...circumstances,
@@ -1300,7 +1356,8 @@ function visaGuidance(
               "You can prepare a draft while other circumstances are still unknown.",
               "部分情况尚未确定时，仍可以先准备草稿。",
             ],
-            destination: here(
+            destination: go(
+              "genuine_student_preparation",
               prep?.drafts.length ? "prep-draft-editor" : "prep-draft-create"
             ),
           },
@@ -1323,6 +1380,21 @@ function visaGuidance(
       );
     }
     const latest = prep?.drafts.at(-1);
+    const summary = prep?.snapshots.at(-1);
+    const summaryAction = summary
+      ? {
+          alternative: {
+            label: [
+              "Open the saved preparation summary",
+              "查看已保存的准备摘要",
+            ] as Copy,
+            destination: go(
+              "genuine_student_preparation",
+              `prep-artifact-${summary.snapshotId}`
+            ),
+          },
+        }
+      : {};
     const hasLinkedStudy =
       !!prep?.schoolContext?.current && prep.schoolContext.kind !== "none";
     const verifiedCoe =
@@ -1341,61 +1413,72 @@ function visaGuidance(
             " 等待就学证据或外部结果期间，仍可继续此项准备。",
           ];
     if (latest?.stale) {
-      return next(
-        "recover",
-        ["Review the previous GS draft", "核对已有 GS 草稿"],
-        [
-          "An input changed. Review the saved wording and updated information before you explicitly save a new version." +
-            dependency[0],
-          "草稿依据已变更。请对照当前资料核对已存文字，再明确保存新版本。" +
-            dependency[1],
-        ],
-        here("prep-draft-editor")
-      );
+      return {
+        ...next(
+          "recover",
+          ["Review the previous GS draft", "核对已有 GS 草稿"],
+          [
+            "An input changed. Review the saved wording and updated information before you explicitly save a new version." +
+              dependency[0],
+            "草稿依据已变更。请对照当前资料核对已存文字，再明确保存新版本。" +
+              dependency[1],
+          ],
+          here("prep-draft-editor")
+        ),
+        ...summaryAction,
+      };
     }
-    const summary = prep?.snapshots.at(-1);
     if (!step && latest && summary?.stale) {
-      return next(
-        "recover",
-        ["Save a current preparation summary", "保存当前准备摘要"],
-        [
-          "The earlier summary needs review after an input change." +
-            dependency[0],
-          `资料变更后，需核对早期摘要。${dependency[1]}`,
-        ],
-        here("prep-snapshot-create")
-      );
+      return {
+        ...next(
+          "recover",
+          ["Review current preparation", "查看当前准备情况"],
+          [
+            "The earlier summary needs review after an input change." +
+              dependency[0],
+            `资料变更后，需核对早期摘要。${dependency[1]}`,
+          ],
+          go("pre_lodgement", "prep-current-overview")
+        ),
+        ...summaryAction,
+      };
     }
     if (!step && latest && summary && !summary.stale) {
-      return next(
-        "wait",
-        ["Preparation is recorded", "准备工作已记录"],
-        [
-          "Circumstances, a GS draft and a preparation summary are recorded. Check any outstanding external documents and legal or professional verification separately." +
-            dependency[0],
-          "已记录签证情况、GS 草稿和准备摘要。尚待外部材料及法律或专业核验的事项应另行处理。" +
-            dependency[1],
-        ]
-      );
-    }
-    return next(
-      "continue",
-      latest
-        ? [
-            "Review the GS draft and save a preparation summary",
-            "查看 GS 草稿并保存准备摘要",
+      return {
+        ...next(
+          "wait",
+          ["Preparation is recorded", "准备工作已记录"],
+          [
+            "Circumstances, a GS draft and a preparation summary are recorded. Check any outstanding external documents and legal or professional verification separately." +
+              dependency[0],
+            "已记录签证情况、GS 草稿和准备摘要。尚待外部材料及法律或专业核验的事项应另行处理。" +
+              dependency[1],
           ]
-        : ["Prepare a current GS draft", "准备当前 GS 草稿"],
-      [
-        "Use authorized information and review gaps or conflicts before using your draft." +
-          dependency[0],
-        "请使用已授权的资料，并在采用草稿前查看资料缺口或矛盾。" +
-          dependency[1],
-      ],
-      here(latest ? "prep-draft-editor" : "prep-draft-create")
-    );
+        ),
+        ...summaryAction,
+      };
+    }
+    return {
+      ...next(
+        "continue",
+        latest
+          ? ["Review the working GS draft", "核对 GS 工作草稿"]
+          : ["Prepare a current GS draft", "准备当前 GS 草稿"],
+        [
+          "Use authorized information and review gaps or conflicts before using your draft." +
+            dependency[0],
+          "请使用已授权的资料，并在采用草稿前查看资料缺口或矛盾。" +
+            dependency[1],
+        ],
+        go(
+          "genuine_student_preparation",
+          latest ? "prep-draft-editor" : "prep-draft-create"
+        )
+      ),
+      ...summaryAction,
+    };
   }
-  return circumstancesGuidance(node);
+  return circumstancesGuidance(journey, node);
 }
 
 export type MaterialOrigin = {
@@ -1661,6 +1744,7 @@ export function projectGuidance(
   }
   if (
     journey.project.purpose.state === "unknown" &&
+    (!node || node.kind === "route_entry") &&
     (!task || task.stepKey === "project_goal") &&
     (!interaction || interaction.view === "home")
   ) {

@@ -51,10 +51,35 @@ export const PROJECT_DOCUMENT_SECURITY_STATUSES = [
 export type ProjectDocumentSecurityStatus =
   (typeof PROJECT_DOCUMENT_SECURITY_STATUSES)[number];
 
+export const PROJECT_DOCUMENT_INTERPRETATION_STATES = [
+  "not_started",
+  "not_authorized",
+  "unavailable",
+  "pending",
+  "ready",
+  "failed",
+  "verification_required",
+  "verification_queued",
+  "verification_pending",
+  "verified",
+  "verification_incomplete",
+  "verification_interrupted",
+  "verification_unavailable",
+] as const;
+export type ProjectDocumentInterpretationState =
+  (typeof PROJECT_DOCUMENT_INTERPRETATION_STATES)[number];
+
+export function isDocumentVerificationPending(
+  status: ProjectDocumentInterpretationState | undefined
+) {
+  return status === "verification_queued" || status === "verification_pending";
+}
+
 export type ProjectDocumentRow = {
   assetId: string;
   versionId: string;
   versionNumber: number;
+  currentVersion?: boolean;
   lifecycle: ProjectDocumentLifecycle;
   originKind: ProjectDocumentOriginKind;
   canonicalMime: string;
@@ -63,8 +88,12 @@ export type ProjectDocumentRow = {
   storageStatus: ProjectDocumentStorageStatus;
   securityStatus: ProjectDocumentSecurityStatus;
   processingAvailable?: boolean;
+  aiGrantId?: string;
+  downloadAvailable?: boolean;
+  grantControlsAvailable?: boolean;
   createdAt?: string;
   processing?: ProjectDocumentProcessingSummary;
+  interpretationStatus?: ProjectDocumentInterpretationState;
 };
 
 const RUN_STATUSES = [
@@ -252,11 +281,27 @@ export function parseProjectDocumentRows(
       ...(typeof row.processingAvailable === "boolean"
         ? { processingAvailable: row.processingAvailable }
         : {}),
+      ...(typeof row.aiGrantId === "string"
+        ? { aiGrantId: row.aiGrantId }
+        : {}),
+      ...(row.grantControlsAvailable === true
+        ? { grantControlsAvailable: true }
+        : {}),
+      ...(row.downloadAvailable === true ? { downloadAvailable: true } : {}),
       ...(typeof row.createdAt === "string" &&
       Number.isFinite(Date.parse(row.createdAt))
         ? { createdAt: row.createdAt }
         : {}),
       ...(processing ? { processing } : {}),
+      ...(isOneOf(
+        PROJECT_DOCUMENT_INTERPRETATION_STATES,
+        row.interpretationStatus
+      )
+        ? { interpretationStatus: row.interpretationStatus }
+        : {}),
+      ...(typeof row.currentVersion === "boolean"
+        ? { currentVersion: row.currentVersion }
+        : {}),
       versionId: row.versionId,
       versionNumber: row.versionNumber as number,
     });

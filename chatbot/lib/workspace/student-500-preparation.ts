@@ -40,12 +40,23 @@ export type PreparationDraftVersion = {
   staleReasons: string[];
 };
 
+type PreparationSnapshotContent = {
+  draftVersion: number | null;
+  factCount: number;
+  nextActions: string[];
+  requirements: Pick<
+    PreparationRequirementCoverage,
+    "requirementKey" | "coverage" | "gaps"
+  >[];
+};
+
 export type PreparationSnapshotVersion = {
   snapshotId: string;
   version: number;
   applicationRevision: number;
   contentSha256: string;
   createdAt: string;
+  content?: PreparationSnapshotContent;
   stale: boolean;
   staleReasons: string[];
 };
@@ -352,6 +363,27 @@ function parseView(body: unknown): PreparationView | null {
       : [],
     snapshots: Array.isArray(raw.snapshots)
       ? raw.snapshots.filter(isRecord).map((entry) => ({
+          ...(isRecord(entry.content)
+            ? {
+                content: {
+                  draftVersion: isRecord(entry.content.gsDraft)
+                    ? asNumber(entry.content.gsDraft.version)
+                    : null,
+                  factCount: asStringArray(entry.content.factReferenceIds)
+                    .length,
+                  nextActions: asStringArray(entry.content.nextActions),
+                  requirements: Array.isArray(entry.content.requirementCoverage)
+                    ? entry.content.requirementCoverage
+                        .filter(isRecord)
+                        .map((requirement) => ({
+                          requirementKey: asString(requirement.requirementKey),
+                          coverage: asString(requirement.coverage),
+                          gaps: asStringArray(requirement.gaps),
+                        }))
+                    : [],
+                },
+              }
+            : {}),
           applicationRevision: asNumber(entry.applicationRevision),
           contentSha256: asString(entry.contentSha256),
           createdAt: asString(entry.createdAt),
@@ -377,6 +409,16 @@ export type LinkableStudyEvidence = {
  * Project. Only these authorized records may be selected; there is no free-text id
  * field, and the server re-authorizes the choice again on save.
  */
+/** The school lists are needed only when the customer selects or has saved a link. */
+export function needsLinkableStudyEvidence(
+  pendingKind: string | null,
+  savedKind?: string | null
+): boolean {
+  return [pendingKind, savedKind].some(
+    (kind) => kind === "school_application" || kind === "admission_case"
+  );
+}
+
 export async function loadLinkableStudyEvidence(input: {
   readonly projectId: string;
   readonly fetchImpl?: FetchLike;

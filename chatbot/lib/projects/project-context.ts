@@ -67,12 +67,16 @@ export type ProjectContextPacket = {
   navigationCandidates?: readonly ProjectPlatformAction[];
   factSourceState?: "available" | "unavailable";
   omittedFacts?: number;
+  privateStudent500?: boolean;
+  privatePreparation?: string[];
+  privateSourcesLimited?: boolean;
 };
 
 export const MAX_PROJECT_FACTS = 20;
 export const MAX_PROJECT_FACT_BYTES = 2048;
 export const MAX_PROJECT_PACKET_BYTES = 12_000;
 export const MAX_PROJECT_DOCUMENT_EVIDENCE = 4;
+export const MAX_PRIVATE_STUDENT500_DOCUMENT_EVIDENCE = 8;
 export const MAX_PROJECT_DOCUMENT_EXCERPT_CHARS = 1500;
 
 /** Map the persistence DTO while retaining stable-projection authorization. */
@@ -240,6 +244,7 @@ export function projectContextRequestPayload(
     return {};
   }
   return {
+    ...(packet.privateStudent500 ? { private_student500_turn: true } : {}),
     ...(packet.assistantContext
       ? { project_assistant_context: packet.assistantContext }
       : {}),
@@ -270,6 +275,12 @@ export function projectContextRequestPayload(
         excerpt: evidence.excerpt,
         content_untrusted: true,
       })),
+      ...(packet.privateStudent500
+        ? {
+            private_preparation: packet.privatePreparation ?? [],
+            private_sources_limited: packet.privateSourcesLimited ?? false,
+          }
+        : {}),
     },
   };
 }

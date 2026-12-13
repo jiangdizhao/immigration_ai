@@ -1,18 +1,29 @@
 "use client";
 
 import {
+  copyReadyGsText,
+  editableGsSections,
+  gsQuestions,
+  gsWordCount,
+} from "@/lib/student-500/preparation/gs-questions";
+import {
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
-import { Student500ReviewedDraft } from "@/components/student-500-reviewed-draft";
+import { useSession } from "next-auth/react";
+import {
+  type Student500GsSuggestion,
+  Student500ReviewedDraft,
+} from "@/components/student-500-reviewed-draft";
 import type { BusinessSave } from "@/lib/workspace/project-guidance";
 import {
   createStudent500PreparationController,
   type LinkableStudyEvidence,
   loadLinkableStudyEvidence,
+  needsLinkableStudyEvidence,
   type PreparationDraftVersion,
   type PreparationErrorKind,
   type PreparationSection,
@@ -33,6 +44,7 @@ export type PreparationHandlers = {
   readonly unselectFact: (factReferenceId: string) => void;
   readonly setSchoolContext: (kind: string) => void;
   readonly createDraft: () => void;
+  readonly prepareDraft?: () => Promise<string | null>;
   readonly saveDraft: (
     baseDraftId: string,
     edits: readonly { readonly sectionKey: string; readonly text: string }[]
@@ -463,7 +475,20 @@ const gsSectionChinese: Readonly<Record<string, string>> = {
   understanding_of_study: "对拟读课程的了解",
   study_employment_history: "学习与工作经历",
   future_plans: "未来计划",
+  other_relevant_information: "其他相关信息",
+  additional_student_visa_history: "额外签证历史（如适用）",
 };
+
+const workingGsDrafts = new Map<
+  string,
+  {
+    edits: Record<string, string>;
+    generated: Record<string, string>;
+    gaps: Record<string, string>;
+    sources?: Record<string, string[]>;
+    baseDraftId: string | null;
+  }
+>();
 
 /** Editable provisional GS draft with immutable version history. */
 export function PreparationDraft({
@@ -473,6 +498,7 @@ export function PreparationDraft({
   onDirtyChange,
   saveError,
   pending = false,
+  mutationPending = false,
   locale = "en",
 }: {
   copy: PanelCopy;
@@ -481,11 +507,31 @@ export function PreparationDraft({
   onDirtyChange?: (dirty: boolean) => void;
   saveError?: PreparationErrorKind | null;
   pending?: boolean;
+  mutationPending?: boolean;
   locale?: string;
 }) {
+  const { data: session } = useSession();
+  const draftKey = session?.user?.id
+    ? JSON.stringify([session.user.id, view.projectId, view.applicationId])
+    : null;
+  const stored = draftKey ? workingGsDrafts.get(draftKey) : undefined;
   const latest = view.drafts.at(-1) ?? null;
-  const [edits, setEdits] = useState<Record<string, string>>({});
-  const [baseDraftId, setBaseDraftId] = useState<string | null>(null);
+  const [edits, setEdits] = useState<Record<string, string>>(
+    stored?.edits ?? {}
+  );
+  const [generated, setGenerated] = useState<Record<string, string>>(
+    stored?.generated ?? {}
+  );
+  const [generationGaps, setGenerationGaps] = useState<Record<string, string>>(
+    stored?.gaps ?? {}
+  );
+  const [generationSources, setGenerationSources] = useState<
+    Record<string, string[]>
+  >(stored?.sources ?? {});
+  const [generating, setGenerating] = useState(false);
+  const [baseDraftId, setBaseDraftId] = useState<string | null>(
+    stored?.baseDraftId ?? null
+  );
 
   const [historyId, setHistoryId] = useState<string | null>(null);
   const [history, setHistory] = useState<PreparationSection[] | null>(null);
@@ -498,13 +544,41 @@ export function PreparationDraft({
     baseDraftId !== null && !pinnedBase && Object.keys(edits).length > 0;
   const dirty =
     missingBase ||
-    hasUnsavedPreparationEdits((pinnedBase ?? latest)?.sections ?? [], edits);
+    hasUnsavedPreparationEdits(
+      editableGsSections((pinnedBase ?? latest)?.sections ?? []),
+      edits
+    );
   const base = dirty ? (pinnedBase ?? latest) : latest;
+  const editableSections = editableGsSections(base?.sections ?? []);
   const newerVersion =
     dirty && baseDraftId !== null && baseDraftId !== latest?.draftId;
   useLayoutEffect(() => {
-    onDirtyChange?.(dirty);
-  }, [dirty, onDirtyChange]);
+    if (draftKey) {
+      if (dirty) {
+        workingGsDrafts.set(draftKey, {
+          edits,
+          generated,
+          gaps: generationGaps,
+          sources: generationSources,
+          baseDraftId,
+        });
+      } else {
+        workingGsDrafts.delete(draftKey);
+      }
+    }
+    onDirtyChange?.(generating || mutationPending);
+  }, [
+    dirty,
+    generating,
+    mutationPending,
+    draftKey,
+    edits,
+    generated,
+    generationGaps,
+    generationSources,
+    baseDraftId,
+    onDirtyChange,
+  ]);
   useLayoutEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
   useEffect(() => {
     if (!dirty) {
@@ -530,12 +604,50 @@ export function PreparationDraft({
         return updated;
       }
       return Object.fromEntries(
-        changedPreparationSections(base.sections, updated).map((edit) => [
+        changedPreparationSections(editableSections, updated).map((edit) => [
           edit.sectionKey,
           edit.text,
         ])
       );
     });
+  }
+
+  function applyGenerated(
+    draftId: string,
+    sections: Student500GsSuggestion[],
+    sourceLabels: string[]
+  ) {
+    const suggestions = Object.fromEntries(
+      sections
+        .filter(({ text }) => text.trim())
+        .map(({ sectionKey, text }) => [sectionKey, text])
+    );
+    const newWording = Object.fromEntries(
+      Object.entries(suggestions).filter(
+        ([key]) =>
+          !base?.sections.some(
+            (section) => section.sectionKey === key && section.text.trim()
+          )
+      )
+    );
+    setGenerated(suggestions);
+    setGenerationSources(
+      Object.fromEntries(
+        sections.map(({ sectionKey, sources }) => [
+          sectionKey,
+          sources.map((index) => sourceLabels[index - 1]).filter(Boolean),
+        ])
+      )
+    );
+    setGenerationGaps(
+      Object.fromEntries(
+        sections
+          .filter(({ question }) => question)
+          .map(({ sectionKey, question }) => [sectionKey, question ?? ""])
+      )
+    );
+    setBaseDraftId(draftId);
+    setEdits((current) => ({ ...newWording, ...current }));
   }
 
   async function openHistory(draftId: string) {
@@ -573,19 +685,51 @@ export function PreparationDraft({
     }
     const saved = await handlers.saveDraft(
       base.draftId,
-      changedPreparationSections(base.sections, edits)
+      changedPreparationSections(editableSections, edits)
     );
     if (saved === true) {
       setEdits({});
+      setGenerated({});
+      setGenerationGaps({});
+      setGenerationSources({});
       setBaseDraftId(null);
     }
   }
 
+  const nextUnansweredQuestion =
+    base?.redactedSectionCount === 0
+      ? gsQuestions.find(
+          (question, index) =>
+            index < 3 &&
+            !base.sections.some(
+              (section) =>
+                (question.sections as readonly string[]).includes(
+                  section.sectionKey
+                ) &&
+                section.source === "customer_text" &&
+                gsWordCount(section.text) > 0
+            )
+        )
+      : undefined;
   return (
     <div className="space-y-2 rounded-lg border border-slate-200 bg-white p-3">
       <h4 className="text-xs font-semibold text-slate-900">
         {copy.prepDraftHeading}
       </h4>
+      {!readOnly && !base?.stale && handlers.prepareDraft ? (
+        <Student500ReviewedDraft
+          applicationId={view.applicationId}
+          apply={applyGenerated}
+          disabled={pending || dirty || newerVersion}
+          hasDraft={Boolean(base)}
+          locale={locale}
+          onBusy={setGenerating}
+          prepareDraft={async () =>
+            base?.draftId ?? (await handlers.prepareDraft?.()) ?? null
+          }
+          projectId={view.projectId}
+        />
+      ) : null}
       {base ? (
         <div className="space-y-2" data-testid="prep-draft-editor">
           <p className="text-[11px] font-semibold text-slate-800">
@@ -606,60 +750,175 @@ export function PreparationDraft({
                 .join(", ")}`}
             </p>
           ) : null}
-          {locale.startsWith("zh") ? (
-            <p className="text-sm text-slate-700">
-              这是用于核对学习背景、选课原因和未来计划的初稿。下方保留草稿原文。请只填写您能说明的事实，并在内容准确时保存新版本。
+          <div
+            className="rounded border border-slate-200 p-2 text-xs"
+            data-testid="prep-gs-question-guide"
+            data-guidance-control={
+              nextUnansweredQuestion ? undefined : "student500-gs-responses"
+            }
+          >
+            <p className="font-semibold">
+              {zh ? "官方答题提纲" : "Official questions"}
             </p>
-          ) : null}
-          {base.stale || readOnly || newerVersion ? null : (
-            <Student500ReviewedDraft
-              applicationId={view.applicationId}
-              apply={(sectionKey, text) => {
-                setBaseDraftId(base.draftId);
-                setEdits((current) => ({ ...current, [sectionKey]: text }));
-              }}
-              draftId={base.draftId}
-              headings={
-                locale.startsWith("zh")
-                  ? gsSectionChinese
-                  : Object.fromEntries(
-                      base.sections.map((section) => [
-                        section.sectionKey,
-                        section.heading,
-                      ])
-                    )
-              }
-              key={base.draftId}
-              locale={locale}
-              projectId={view.projectId}
-            />
-          )}
-          {base.sections.map((section) => (
-            <label className="block" key={section.sectionKey}>
-              <span className="text-[10px] font-semibold text-slate-600">
-                {locale.startsWith("zh")
-                  ? (gsSectionChinese[section.sectionKey] ?? "草稿部分")
-                  : section.heading}
-              </span>
-              <textarea
-                className="mt-1 h-24 w-full rounded-lg border border-slate-300 px-2 py-1 text-[11px] text-slate-900"
-                data-testid={`prep-draft-section-${section.sectionKey}`}
-                disabled={pending}
-                onChange={(event) => {
-                  setEditedSection(section.sectionKey, event.target.value);
-                }}
-                readOnly={readOnly}
-                value={
-                  edits[section.sectionKey] ??
-                  (section.source === "missing" ? "" : section.text)
-                }
-              />
-              {section.source === "missing" ? (
-                <span className="text-[10px] text-amber-900">
-                  {copy.prepDraftPlaceholder}
-                </span>
-              ) : null}
-            </label>
+            <p>
+              {zh
+                ? "请用英文作答，每题最多 150 词。下方工作草稿仍可编辑。"
+                : "Answer in English, up to 150 words per question. Edit the working sections below."}
+            </p>
+            <ol className="ml-4 list-decimal space-y-1">
+              {gsQuestions.map((question) => {
+                const source = question.sections
+                  .map((key) => {
+                    const section = base.sections.find(
+                      (item) => item.sectionKey === key
+                    );
+                    return (
+                      edits[key] ??
+                      (section?.source !== "customer_text"
+                        ? ""
+                        : (section?.text ?? ""))
+                    );
+                  })
+                  .join(" ");
+                const words = gsWordCount(source);
+                return (
+                  <li
+                    key={question.en}
+                    className={words > 150 ? "text-amber-900" : undefined}
+                  >
+                    {zh ? question.zh : question.en} · {words}/150{" "}
+                    {zh ? "词" : "words"}
+                    {words === 0 && (zh ? " · 尚无答案" : " · No answer yet")}
+                  </li>
+                );
+              })}
+            </ol>
+            <p className="mt-1">
+              {zh
+                ? "曾持学生签证，或在澳洲境内持非学生签证递交时，请核对额外问题。"
+                : "Check for an extra question if you previously held a Student visa or apply in Australia on a different visa."}
+            </p>
+          </div>
+          {gsQuestions.map((question) => (
+            <fieldset className="space-y-2" key={question.en}>
+              <legend className="text-xs font-semibold">
+                {zh ? question.zh : question.en}
+              </legend>
+              {editableSections
+                .filter((section) =>
+                  (question.sections as readonly string[]).includes(
+                    section.sectionKey
+                  )
+                )
+                .map((section) => (
+                  <div className="space-y-1" key={section.sectionKey}>
+                    <label className="block">
+                      <span className="text-[10px] font-semibold text-slate-600">
+                        {locale.startsWith("zh")
+                          ? (gsSectionChinese[section.sectionKey] ?? "草稿部分")
+                          : section.heading}
+                      </span>
+                      <textarea
+                        className="mt-1 h-24 w-full rounded-lg border border-slate-300 px-2 py-1 text-[11px] text-slate-900"
+                        data-testid={`prep-draft-section-${section.sectionKey}`}
+                        data-guidance-control={
+                          section.sectionKey ===
+                          nextUnansweredQuestion?.sections[0]
+                            ? "student500-gs-responses"
+                            : undefined
+                        }
+                        disabled={pending || generating}
+                        onChange={(event) => {
+                          setEditedSection(
+                            section.sectionKey,
+                            event.target.value
+                          );
+                        }}
+                        readOnly={readOnly}
+                        value={
+                          edits[section.sectionKey] ??
+                          (section.source === "missing" ? "" : section.text)
+                        }
+                      />
+                      {(
+                        edits[section.sectionKey] ??
+                        (section.source === "missing" ? "" : section.text)
+                      ).trim() ? (
+                        <span className="text-[10px] text-slate-600">
+                          {edits[section.sectionKey] === undefined
+                            ? zh
+                              ? "已保存文字"
+                              : "Saved wording"
+                            : edits[section.sectionKey] ===
+                                generated[section.sectionKey]
+                              ? zh
+                                ? "AI 草稿，待核对"
+                                : "AI working text. Check before saving."
+                              : zh
+                                ? "未保存的编辑"
+                                : "Unsaved edit"}
+                        </span>
+                      ) : generationGaps[section.sectionKey] ? null : (
+                        <span className="text-[10px] text-amber-900">
+                          {copy.prepDraftPlaceholder}
+                        </span>
+                      )}
+                    </label>
+                    {generationGaps[section.sectionKey] ? (
+                      <p className="text-xs text-amber-900">
+                        {generationGaps[section.sectionKey]}
+                      </p>
+                    ) : null}
+                    {generated[section.sectionKey] &&
+                    (edits[section.sectionKey] ?? section.text) !==
+                      generated[section.sectionKey] ? (
+                      <details className="text-xs">
+                        <summary>
+                          {zh ? "查看建议措辞" : "View suggested wording"}
+                        </summary>
+                        <p className="whitespace-pre-wrap">
+                          {generated[section.sectionKey]}
+                        </p>
+                        <button
+                          className="underline"
+                          type="button"
+                          disabled={readOnly || pending || generating}
+                          onClick={() =>
+                            setEditedSection(
+                              section.sectionKey,
+                              generated[section.sectionKey]
+                            )
+                          }
+                        >
+                          {zh ? "使用此建议" : "Use this wording"}
+                        </button>
+                      </details>
+                    ) : null}
+                    {generationSources[section.sectionKey]?.length ? (
+                      <details className="text-xs">
+                        <summary>
+                          {zh ? "建议依据" : "Sources for suggestion"}
+                        </summary>
+                        <ul className="list-disc pl-4">
+                          {generationSources[section.sectionKey].map(
+                            (label, index) => (
+                              <li key={`${index}:${label}`}>{label}</li>
+                            )
+                          )}
+                        </ul>
+                      </details>
+                    ) : null}
+                    {section.text !== copyReadyGsText(section.text) &&
+                    section.text.includes("(source: ") ? (
+                      <p className="text-xs text-slate-600">
+                        {zh
+                          ? "复制用文本会单独处理系统来源编号。"
+                          : "The copy-ready version omits the old source annotation."}
+                      </p>
+                    ) : null}
+                  </div>
+                ))}
+            </fieldset>
           ))}
           <p className="text-[10px] text-slate-500">{copy.prepDraftEditHint}</p>
           {newerVersion || (dirty && saveError === "state_changed") ? (
@@ -697,7 +956,7 @@ export function PreparationDraft({
                       setEdits(
                         Object.fromEntries(
                           changedPreparationSections(
-                            latest.sections,
+                            editableGsSections(latest.sections),
                             edits
                           ).map((edit) => [edit.sectionKey, edit.text])
                         )
@@ -726,7 +985,11 @@ export function PreparationDraft({
             className="rounded-lg bg-[#001736] px-3 py-1.5 text-xs font-semibold text-white"
             data-testid="prep-draft-save"
             disabled={
-              pending || readOnly || newerVersion || (!dirty && !base.stale)
+              pending ||
+              generating ||
+              readOnly ||
+              newerVersion ||
+              (!dirty && !base.stale)
             }
             onClick={save}
             type="button"
@@ -759,7 +1022,7 @@ export function PreparationDraft({
         <button
           className="rounded-lg border border-slate-300 px-3 py-1 text-[11px] font-semibold text-slate-700"
           data-testid="prep-draft-create"
-          disabled={readOnly || pending || dirty}
+          disabled={readOnly || pending || dirty || generating}
           onClick={() => handlers.createDraft()}
           type="button"
         >
@@ -904,25 +1167,60 @@ export function PreparationSnapshots({
       ) : (
         <ul className="space-y-1" data-testid="prep-snapshot-history">
           {view.snapshots.map((snapshot) => (
-            <li
-              className="flex flex-wrap items-center gap-2 text-[10px] text-slate-600"
-              data-testid={`prep-artifact-${snapshot.snapshotId}`}
-              key={snapshot.snapshotId}
-            >
-              <span>
-                {copy.prepSnapshotHeading} ·{" "}
-                {new Date(snapshot.createdAt).toLocaleDateString()}
-              </span>
-              {snapshot.stale ? (
-                <span className={chipClass("warn")}>
-                  {`${copy.prepSnapshotStale}: ${snapshot.staleReasons
-                    .map(
-                      (reason) =>
-                        copy.prepStaleReason[reason] ?? copy.prepDraftStale
-                    )
-                    .join(", ")}`}
-                </span>
-              ) : null}
+            <li key={snapshot.snapshotId}>
+              <details
+                className="rounded-md border p-2 text-xs"
+                data-testid={`prep-artifact-${snapshot.snapshotId}`}
+              >
+                <summary className="cursor-pointer font-medium">
+                  {copy.prepSnapshotHeading} · v{snapshot.version} ·{" "}
+                  {new Date(snapshot.createdAt).toLocaleDateString()}
+                  {snapshot.stale ? ` · ${copy.prepSnapshotStale}` : ""}
+                </summary>
+                {snapshot.stale ? (
+                  <p>
+                    {snapshot.staleReasons
+                      .map((reason) => copy.prepStaleReason[reason] ?? reason)
+                      .join(", ")}
+                  </p>
+                ) : null}
+                {snapshot.content ? (
+                  <div className="mt-2 space-y-2">
+                    <p>
+                      {copy.prepDraftHeading} ·{" "}
+                      {snapshot.content.draftVersion
+                        ? `v${snapshot.content.draftVersion}`
+                        : copy.prepDraftEmpty}
+                    </p>
+                    <p>
+                      {copy.prepCoverage.covered_by_authorized_fact} ·{" "}
+                      {snapshot.content.factCount}
+                    </p>
+                    <ul className="list-inside list-disc">
+                      {snapshot.content.requirements.map(
+                        ({ requirementKey, coverage, gaps }) => (
+                          <li key={requirementKey}>
+                            {copy.requirementLabels[requirementKey] ??
+                              requirementKey}{" "}
+                            · {copy.prepCoverage[coverage] ?? coverage}
+                            {gaps.length
+                              ? ` · ${gaps.map((gap) => copy.prepCoverage[gap] ?? gap.replaceAll("_", " ")).join(", ")}`
+                              : ""}
+                          </li>
+                        )
+                      )}
+                    </ul>
+                    <ul className="list-inside list-disc">
+                      {snapshot.content.nextActions.map((action) => (
+                        <li key={action}>
+                          {copy.prepAction[action] ??
+                            action.replaceAll("_", " ")}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+              </details>
             </li>
           ))}
         </ul>
@@ -948,10 +1246,20 @@ export function PreparationOverview({
   view: PreparationView;
 }) {
   return (
-    <details className="space-y-1 rounded-lg border border-slate-200 bg-slate-50 p-3">
-      <summary className="cursor-pointer text-sm font-semibold text-slate-900">
+    <section
+      className="space-y-1 rounded-lg border border-slate-200 bg-slate-50 p-3"
+      data-testid="prep-current-overview"
+    >
+      <h4 className="text-sm font-semibold text-slate-900">
         {copy.prepGapsHeading}
-      </summary>
+      </h4>
+      <p className="text-xs text-slate-700">
+        {copy.prepDraftHeading} ·{" "}
+        {view.drafts.at(-1)
+          ? `v${view.drafts.at(-1)?.version}`
+          : copy.prepDraftEmpty}
+        {view.drafts.at(-1)?.stale ? ` · ${copy.prepDraftStale}` : ""}
+      </p>
       <ul
         className="list-inside list-disc text-[11px] text-slate-700"
         data-testid="prep-next-actions"
@@ -967,12 +1275,13 @@ export function PreparationOverview({
       </p>
       <p className="text-[10px] text-slate-500">{copy.prepNotice}</p>
       <p className="text-[10px] text-slate-500">{copy.submissionNotice}</p>
-    </details>
+    </section>
   );
 }
 
 /** Pure, SSR-testable composition of the whole preparation section. */
 export function Student500PreparationView({
+  compact = false,
   copy,
   evidence = [],
   evidenceState = "idle",
@@ -989,6 +1298,7 @@ export function Student500PreparationView({
   factLabels,
 }: {
   copy: PanelCopy;
+  compact?: boolean;
   factLabels?: Readonly<Record<string, string>>;
   proposedRecord?: LinkableStudyEvidence | null;
   onSaveRecord?: () => void;
@@ -1042,43 +1352,106 @@ export function Student500PreparationView({
           {errorText(copy, state.error)}
         </p>
       ) : null}
-      <PreparationStudyEvidence
-        copy={copy}
-        evidence={evidence}
-        evidenceState={evidenceState}
-        locale={locale}
-        onSaveRecord={onSaveRecord}
-        onSelectKind={(kind) => handlers.setSchoolContext(kind)}
-        onSelectRecord={onSelectRecord}
-        pendingKind={pendingKind}
-        proposedRecord={proposedRecord}
-        saving={
-          savingStudyAssociation || state.pendingAction === "set_school_context"
-        }
-        unavailableKinds={unavailableKinds}
-        view={view}
-      />
-      <PreparationFacts
-        copy={copy}
-        factLabels={factLabels}
-        handlers={handlers}
-        view={view}
-      />
-      <PreparationRequirements copy={copy} view={view} />
+      {compact ? (
+        <details className="rounded-lg border border-slate-200 p-3">
+          <summary className="cursor-pointer text-sm font-medium">
+            {locale?.startsWith("zh")
+              ? "已选资料和要求"
+              : "Selected information and requirements"}
+          </summary>
+          <PreparationStudyEvidence
+            copy={copy}
+            evidence={evidence}
+            evidenceState={evidenceState}
+            locale={locale}
+            onSaveRecord={onSaveRecord}
+            onSelectKind={(kind) => handlers.setSchoolContext(kind)}
+            onSelectRecord={onSelectRecord}
+            pendingKind={pendingKind}
+            proposedRecord={proposedRecord}
+            saving={
+              savingStudyAssociation ||
+              state.pendingAction === "set_school_context"
+            }
+            unavailableKinds={unavailableKinds}
+            view={view}
+          />
+          <PreparationFacts
+            copy={copy}
+            factLabels={factLabels}
+            handlers={handlers}
+            view={view}
+          />
+          <PreparationRequirements copy={copy} view={view} />
+        </details>
+      ) : (
+        <>
+          {" "}
+          <PreparationStudyEvidence
+            copy={copy}
+            evidence={evidence}
+            evidenceState={evidenceState}
+            locale={locale}
+            onSaveRecord={onSaveRecord}
+            onSelectKind={(kind) => handlers.setSchoolContext(kind)}
+            onSelectRecord={onSelectRecord}
+            pendingKind={pendingKind}
+            proposedRecord={proposedRecord}
+            saving={
+              savingStudyAssociation ||
+              state.pendingAction === "set_school_context"
+            }
+            unavailableKinds={unavailableKinds}
+            view={view}
+          />
+          <PreparationFacts
+            copy={copy}
+            factLabels={factLabels}
+            handlers={handlers}
+            view={view}
+          />
+          <PreparationRequirements copy={copy} view={view} />
+        </>
+      )}
       <PreparationDraft
         copy={copy}
         handlers={handlers}
         locale={locale}
         onDirtyChange={onDraftDirtyChange}
         pending={state.loading || state.pendingAction !== null}
+        mutationPending={state.pendingAction !== null}
         saveError={state.error}
         view={view}
       />
-      <PreparationSnapshots copy={copy} handlers={handlers} view={view} />
-      <PreparationOverview copy={copy} view={view} />
-      <p className="text-[10px] text-slate-500" data-testid="prep-disclosures">
-        {copy.prepUnavailable === "" ? "" : copy.prepNotice}
-      </p>
+      {compact ? (
+        <details className="rounded-lg border border-slate-200 p-3">
+          <summary className="cursor-pointer text-sm font-medium">
+            {locale?.startsWith("zh")
+              ? "已保存版本和准备概览"
+              : "Saved versions and preparation overview"}
+          </summary>
+          <PreparationSnapshots copy={copy} handlers={handlers} view={view} />
+          <PreparationOverview copy={copy} view={view} />
+          <p
+            className="text-[10px] text-slate-500"
+            data-testid="prep-disclosures"
+          >
+            {copy.prepUnavailable === "" ? "" : copy.prepNotice}
+          </p>
+        </details>
+      ) : (
+        <>
+          {" "}
+          <PreparationSnapshots copy={copy} handlers={handlers} view={view} />
+          <PreparationOverview copy={copy} view={view} />
+          <p
+            className="text-[10px] text-slate-500"
+            data-testid="prep-disclosures"
+          >
+            {copy.prepUnavailable === "" ? "" : copy.prepNotice}
+          </p>
+        </>
+      )}
     </section>
   );
 }
@@ -1086,6 +1459,7 @@ export function Student500PreparationView({
 /** Runtime wrapper: one controller per application, keyed by Project + id. */
 export function Student500PreparationSection({
   applicationId,
+  compact = false,
   applicationRevision,
   copy,
   projectId,
@@ -1095,6 +1469,7 @@ export function Student500PreparationSection({
   locale = "en",
 }: {
   applicationId: string;
+  compact?: boolean;
   applicationRevision?: number;
   copy: PanelCopy;
   locale?: string;
@@ -1121,8 +1496,19 @@ export function Student500PreparationSection({
     useState<LinkableStudyEvidence | null>(null);
   const loadingEvidence = useRef(false);
 
+  const savedStudyKind = state.view?.schoolContext?.kind;
+  const needsLinkedEvidence = needsLinkableStudyEvidence(
+    pendingKind,
+    savedStudyKind
+  );
   useEffect(() => {
-    if (loadingEvidence.current || evidenceState !== "idle") {
+    // School/Admissions lookups are only needed for a selected or saved link.
+    // They must not hold up an unrelated new Student 500 application.
+    if (
+      !needsLinkedEvidence ||
+      loadingEvidence.current ||
+      evidenceState !== "idle"
+    ) {
       return;
     }
     loadingEvidence.current = true;
@@ -1142,7 +1528,7 @@ export function Student500PreparationSection({
       .finally(() => {
         loadingEvidence.current = false;
       });
-  }, [evidenceState, projectId]);
+  }, [evidenceState, projectId, needsLinkedEvidence]);
 
   useEffect(() => {
     const key = `${projectId}:${applicationId}:${applicationRevision ?? ""}`;
@@ -1202,6 +1588,23 @@ export function Student500PreparationSection({
   }
 
   const handlers: PreparationHandlers = {
+    prepareDraft: async () => {
+      const before = controller.getSnapshot();
+      if (
+        before.projectId !== projectId ||
+        before.applicationId !== applicationId
+      ) {
+        return null;
+      }
+      const existing = before.view?.drafts.at(-1);
+      if (existing) {
+        return existing.stale ? null : existing.draftId;
+      }
+      if ((await controller.createDraft()) !== null) {
+        return null;
+      }
+      return controller.getSnapshot().view?.drafts.at(-1)?.draftId ?? null;
+    },
     createDraft: () => {
       saveArtifact("draft", controller.createDraft).catch(() => undefined);
     },
@@ -1274,6 +1677,7 @@ export function Student500PreparationSection({
 
   return (
     <Student500PreparationView
+      compact={compact}
       copy={copy}
       evidence={evidence}
       evidenceState={evidenceState}

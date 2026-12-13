@@ -1,6 +1,6 @@
 import {
   isProjectDocumentActorAllowed,
-  projectDocumentReadiness,
+  projectDocumentCatalogReadiness,
 } from "@/lib/project-documents/configured-runtime";
 import "server-only";
 
@@ -43,6 +43,7 @@ import {
   STUDENT_500_MAX_APPLICATIONS_PER_PROJECT,
   student500ApplicationsEnabled,
 } from "@/lib/student-500/contracts";
+import { student500ProgressForOwner } from "@/lib/student-500/postgres-repository";
 import { student500ProjectStatePreparationService } from "@/lib/student-500/preparation/runtime";
 import { student500Service } from "@/lib/student-500/runtime";
 import { submissionAuthorizationEnabled } from "@/lib/submission-authorization/contracts";
@@ -342,7 +343,10 @@ async function readStudent500(input: {
         rows: null,
       };
     }
-    const listed = await student500Service.listProjectState(input);
+    const [listed, savedProgress] = await Promise.all([
+      student500Service.listProjectState(input),
+      student500ProgressForOwner(input).catch(() => null),
+    ]);
     if (listed.length > STUDENT_500_MAX_APPLICATIONS_PER_PROJECT) {
       return {
         capability: capability("unavailable", "student500_list_exceeds_bound"),
@@ -358,7 +362,11 @@ async function readStudent500(input: {
           applicationId: entry.applicationId,
           projectId: input.projectId,
         });
-        return student500ProjectStateInput(detail);
+        const progress = savedProgress?.get(entry.applicationId);
+        return {
+          ...student500ProjectStateInput(detail),
+          ...(progress ? { savedProgress: progress } : {}),
+        };
       },
     });
     return { capability: capability("available"), rows };
@@ -1122,24 +1130,66 @@ export async function loadProjectStateForActor(input: {
     actorUserId: input.actorUserId,
     projectId: input.projectId,
   } as const;
-  const school = await readSchoolApplications(sourceInput);
-  const [admissions, student500, facts, serviceScope] = await Promise.all([
+  // Start unrelated sources together. Admissions depends on the school read;
+  // commercial targets need both school and student records, while preparation
+  // depends only on the student read. None requires the others to finish first.
+  const schoolPromise = readSchoolApplications(sourceInput);
+  const studentPromise = readStudent500(sourceInput);
+  const admissionsPromise = schoolPromise.then((school) =>
     readAdmissions({
       ...sourceInput,
       applicationDataAvailable: school.capability.state === "available",
-    }),
-    readStudent500(sourceInput),
+    })
+  );
+  const commercialPromise = Promise.all([schoolPromise, studentPromise]).then(
+    ([school, student500]) =>
+      readProjectCommercialTargets({
+        actorType: input.actorType,
+        actorUserId: input.actorUserId,
+        projectId: input.projectId,
+        projectStatus: project.status,
+        schools: school.rows,
+        students: student500.rows,
+      })
+  );
+  const preparationsPromise = studentPromise.then((student500) =>
+    readStudent500Preparations({
+      ...sourceInput,
+      applications: student500.rows,
+      studentCapability: student500.capability,
+    })
+  );
+  const documentCapabilityPromise = projectDocumentCatalogReadiness().then(
+    async (documents) => ({
+      documents,
+      documentCustomer:
+        documents !== "disabled" &&
+        input.actorType === "regular" &&
+        isProjectDocumentActorAllowed(input.actorUserId) &&
+        (await projectFoundationRepository
+          .isRegisteredCustomer(input.actorUserId)
+          .catch(() => false)),
+    })
+  );
+  const [
+    school,
+    admissions,
+    student500,
+    facts,
+    serviceScope,
+    commercialStates,
+    preparations,
+    documentCapability,
+  ] = await Promise.all([
+    schoolPromise,
+    admissionsPromise,
+    studentPromise,
     readProjectFacts(sourceInput),
     readServiceEngagements(sourceInput),
+    commercialPromise,
+    preparationsPromise,
+    documentCapabilityPromise,
   ]);
-  const commercialStates = await readProjectCommercialTargets({
-    actorType: input.actorType,
-    actorUserId: input.actorUserId,
-    projectId: input.projectId,
-    projectStatus: project.status,
-    schools: school.rows,
-    students: student500.rows,
-  });
   const commercialSchools =
     school.rows?.map((row) => ({
       ...row,
@@ -1156,20 +1206,7 @@ export async function loadProjectStateForActor(input: {
           `student_500_visa_application:${row.applicationId}`
         ) ?? unavailableCommercialTarget(),
     })) ?? null;
-  const preparations = await readStudent500Preparations({
-    ...sourceInput,
-    applications: student500.rows,
-    studentCapability: student500.capability,
-  });
-
-  const documents = await projectDocumentReadiness();
-  const documentCustomer =
-    documents !== "disabled" &&
-    input.actorType === "regular" &&
-    isProjectDocumentActorAllowed(input.actorUserId) &&
-    (await projectFoundationRepository
-      .isRegisteredCustomer(input.actorUserId)
-      .catch(() => false));
+  const { documents, documentCustomer } = documentCapability;
   const capabilities = {
     projectDocuments: capability(
       documents === "disabled"

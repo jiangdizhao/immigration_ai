@@ -1,3 +1,213 @@
+<!-- BEGIN PHASE16_1_FINAL_FINANCE_CORRECTION_2026_12_13 -->
+## Phase 16-1 · Stage 3 final Finance correction, 13 December 2026
+
+The owner accepted the Stage 3 engineering baseline for 14/14 document prefill, provisional suggestions, upload continuity, navigation and the scoped production history check. The remaining Finance context defect was corrected within Stage 3. The first bounded Finance packet now combines the saved tuition due and travel estimate with the existing declared, available and conditional funds and their supporting contribution records.
+
+The unpaid normalized-input check and one guarded Fast replay covered all five amounts with zero hosted search. The reply used both saved expenses and identified outstanding evidence. The isolated ledger, guest rows, saved synthetic records, Git index and 57 owner modifications passed preservation checks. The [final correction report](/home/rico/phase16_1_ai_assistance_final_correction_report.md) records the focused tests and short owner check. Final owner acceptance is pending. `LIVE_PRODUCTION_NO_GO` continues.
+<!-- END PHASE16_1_FINAL_FINANCE_CORRECTION_2026_12_13 -->
+
+---
+
+<!-- BEGIN PHASE16_1_AI_ASSISTANCE_STAGE2_2026_12_13 -->
+## Phase 16-1 — Stage 2 AI assistance repair, 13 December 2026
+
+The owner’s port-8000 Legal Service was synchronized with the current Student 500 request schema. Fast failure categories are preserved without implying research timeout. Bounded document sections, exact-source prefill, independent verification and scoped suggestion refresh remain on the existing pipeline. A direct upload can survive only same-customer Chat-creation revisions. Genuine revision conflicts remain 409. Review and Package distinguish loading from verified file unavailability.
+
+Guarded synthetic evidence showed 12 of 14 editable controls across Passport, CoE, IELTS and OSHC. The IELTS score and declaration saved and reopened. IELTS type and test date passed a final offline replay and still need a live check. Education and Finance each reached Luna without hosted tools. 14 provider requests in total. Warm navigation, rapid selection and form use through delayed or failed Chat history were exercised. Slow initial Chat restoration remains. The 57 owner changes, index, historical synthetic Project and migration ledger were preserved.
+
+The owner-facing report is `/home/rico/phase16_1_ai_assistance_stage2_repair_report.md`. Stage 3 targeted acceptance is pending owner review. `LIVE_PRODUCTION_NO_GO` continues.
+<!-- END PHASE16_1_AI_ASSISTANCE_STAGE2_2026_12_13 -->
+
+---
+
+<!-- BEGIN PHASE16_1_ACTION_GUIDE_CORRECTION_2026_12_13 -->
+## Phase 16-1 — Action Guide correction candidate, 13 December 2026
+
+The ten-task Student 500 workspace now uses its selected task and the confirmed preparation gaps for the current action. A separate next-task action uses the same order as the rail, skips blocked work and leaves the current task in place after saves. Guide links focus the actual field, open the existing circumstances or upload control, or select the next workspace before Chat restoration finishes. The header button focuses the visible Guide. School and Combined entry guidance remain on their existing path.
+
+In the guarded Chinese Maya session, Planning and CoE field gaps were exercised through visible context saves and the original values were restored. Identity stayed scoped, waiting for CoE left English accessible, and unsaved form and Chat text survived navigation. English, Finance, GS, Review and Package controls were exercised. The downloaded package remained incomplete preparation and all five manifest entries verified. A separate synthetic actor received 404 for both Project State and download. The isolated 62-entry ledger through 0061 is unchanged. No paid provider requests.
+
+The exact candidate passed the private pnpm production build with two workers. The focused checks recorded 63 passes and one pre-existing markup assertion failure, with zero skips. See the new report and review artifacts under /home/rico/. The changes remain local and uncommitted. The owner will run the existing test kit separately. Owner acceptance remains pending and `LIVE_PRODUCTION_NO_GO` continues.
+<!-- END PHASE16_1_ACTION_GUIDE_CORRECTION_2026_12_13 -->
+
+---
+
+<!-- BEGIN PHASE16_1_FINAL_GAP_CLOSURE_2026_12_12 -->
+## Phase 16-1 — Final gap closure candidate, 12 December 2026
+
+Ordinary authorized Project reads use the document catalogue independently of the live scanner. Operation-time guard checks and exact-version, grant and stored-scan verification remain in place. A same-application saved snapshot can paint while the authorized read revalidates. Shared-stage Chat loading applies the latest task intent, keeps the existing Planning binding and distinguishes Chat binding, history and scope failures from Project progress errors. Selected tasks keep their own loading shell.
+
+The guarded synthetic Maya journey reproduced the earlier failure conditions and recovered. Two read cycles after 32 seconds of idle took 340–487 ms across State, Summary, documents and preparation details, with no sampled scanner process during those reads. The authorized raster upload then ran its real scan and extraction, and navigation remained usable. The first withdrawal hit a revision conflict. Reopening the current File Centre enabled withdrawal and the exact original returned 404. Actual cross-actor, wrong-Project and wrong-version requests returned 404. Maya’s English declaration was saved through held, not held and unknown, with Review tracking each result.
+
+The Finance projection distinguishes saved aggregates, itemized contributions, narrative, ownership, conditional access and the dated reference. Four paid provider requests covered Alex and Maya Fast, one Maya source-precedence recheck and Alex GS. The two final Finance requests passed provider-input assertions without hosted tools. Alex’s GS saved and reopened with the current study plan, an explicitly unanswered future-plan question in the generated sample and a customer-authored additional answer in the saved version. Both actual packages include a readable summary and a manifest-verified checklist. The official source coverage window remains unchanged, and provider-specific checklist results remain unverified.
+
+The private exact-candidate pnpm production build succeeded. The 47 existing TypeScript source diagnostics were reproduced without addition. The five focused workflow discrepancies now pass. See the closure report for remaining shared-flow and runtime coverage. Port 8000 still resolves to the ordinary Legal Service database. Legal Check and Premium require a separately authorized compatible synthetic serving environment. The 57 owner edits, index and 62-entry isolated ledger were preserved. No owner acceptance, Git integration, migration, AWS operation or deployment. `LIVE_PRODUCTION_NO_GO`.
+<!-- END PHASE16_1_FINAL_GAP_CLOSURE_2026_12_12 -->
+
+---
+
+<!-- BEGIN PHASE16_1_C_WORKFLOW_ACCEPTANCE_2026_12_12 -->
+## Phase 16-1 C — Student 500 workflow and integrated acceptance, 12 December 2026
+
+The ten-task rail, scoped circumstances editors and independent Project Files view reuse the existing application, details, evidence and draft stores. Identity and Education have distinct task context and workspace actions and share Planning’s persistent Chat under the existing eight-stage constraint. Finance records each contributor, funding source, account holder, currency and access. English, finance and OSHC show the applicable basis and recorded gaps alongside saved values. Review links to the relevant task and the package retains manual ImmiAccount handoff.
+
+Separate synthetic Alex Chen and Maya Lin accounts completed the authenticated preparation and download journeys. Both CVs ran through real Mini interpretation and Luna High verification. Paid Fast retrieved specific CV qualifications and projects and addressed the saved business contribution and CNY savings, with an identified residual omission of some recorded funding details. Paid GS wording was edited, saved, reopened and included in the checked Alex package. Both actual ZIPs and the screenshot evidence are in the C review archive. The detailed report includes the separate source-fidelity recheck and provider accounting.
+
+The normal pnpm production build completed before the final intake-only GS refinement. The final TypeScript diagnostic set matches the 47-source-diagnostic baseline. Node focused results were 169 passed and five reproduced baseline failures, with zero skips. The Legal Service context tests passed 13/13. Paid Legal Check and Premium remain environment-blocked because the authorized chatbot database lacks Legal Service matter and corpus relations and no separately authorized suitable environment was available. The public checklist’s provider-specific result and complete authenticated shared-path replay remain open.
+
+The archived B evidence was recovered from the pre-existing temporary review directory. C is local and uncommitted, with the 57 owner modifications, Git index, historical records and 62-entry migration ledger preserved. `PHASE16_1_C_IMPLEMENTED_PENDING_FINAL_ACCEPTANCE` and `LIVE_PRODUCTION_NO_GO`. See the Phase 16-1 C report, evidence archive and checksums under `/home/rico/`.
+<!-- END PHASE16_1_C_WORKFLOW_ACCEPTANCE_2026_12_12 -->
+
+---
+
+<!-- BEGIN PHASE16_1_B_WORKSPACE_FILE_CENTRE_2026_12_12 -->
+## Phase 16-1 B — Student 500 workspace and Project Files, 12 December 2026
+
+Student 500 uses the existing workflow rail with two views. A task shows its persistent Chat, own preparation form and relevant originals. Project Files shows authorized originals and saved GS and Finance text, with the selected exact-version preview alongside. The File Centre retains the task and Chat working copies. Task uploads reuse the Project consent and processing route, and the ordinary evidence save persists the intended association and any explicit declaration.
+
+The controlled browser checked task upload and reuse, unsaved English details and composer text, authorized PDF and PNG previews, exact-version denial after withdrawal, saved GS and Finance text, and the downloaded preparation ZIP with five byte-verified originals and the official manual ImmiAccount link. See the Phase 16-1 B report and review archive under `/home/rico/` for the focused timings, screenshots, file-control checks and verification limits. The isolated port-55432 database ledger remains through 0061. All changes are local and uncommitted. `PHASE16_1_B_IMPLEMENTED_PENDING_INDEPENDENT_REVIEW_AND_OWNER_ACCEPTANCE`. Production build and full V01–V12 acceptance remain open. `LIVE_PRODUCTION_NO_GO`.
+<!-- END PHASE16_1_B_WORKSPACE_FILE_CENTRE_2026_12_12 -->
+
+---
+
+<!-- BEGIN PHASE16_1_STARTUP_PERFORMANCE_2026_12_12 -->
+## Phase 16-1 — startup and non-blocking task navigation, 12 December 2026
+
+On the owner's running port-3316 Next.js development server, a synthetic baseline observed an 11.4-second home DOM load, a 27-second first Planning opening and substantially faster warm switches; a later attempt timed out after 120 seconds while the development worker restarted. These samples include differing compilation/worker conditions and are not a controlled startup comparison.
+
+The global unused before-interactive external Pyodide script was removed, workspace initialization now has a loading state and parallel independent capability checks, and Project State starts independent authorized reads concurrently. School/Admissions link lists are deferred until actually selected or already linked. Student 500 task selection now renders independently of the corresponding Chat restore, with a loading/error state hiding the previous Chat, request sequence guards, scope invalidation and the existing authorized stage-Chat request. An application-scoped read generation rejects stale pre-save verification results and known document permission loss removes document-derived suggestions.
+
+On the owner server, the final synthetic run observed a 1.8-second home DOM load, task feedback mostly 33–75 ms, correct final selection under deliberately reordered Chat responses, and a task restored in 727 ms while a synthetic scan completed after 6.8 seconds. Compilation/worker conditions differed; one Finance input wait was 5.8 seconds and owner-host responsive startup is not established. Atomic evidence-status saves, held/not-held/unknown transitions, unsaved step edits, denied document access, Chat failure/retry and no model calls were checked with isolated synthetic records. The port-55432 ledger remained at 62 entries through 0061. See the task-specific report and patches; no owner acceptance, migration, paid call, AWS or deployment. `LIVE_PRODUCTION_NO_GO` continues.
+<!-- END PHASE16_1_STARTUP_PERFORMANCE_2026_12_12 -->
+
+---
+
+<!-- BEGIN PHASE16_1_FINAL_CORRECTIONS_2026_12_12 -->
+## Phase 16-1 — evidence synchronization and interaction corrections, 12 December 2026
+
+The four customer-reported evidence declarations are available in their corresponding Student 500 step. When changed, the explicit declaration and preparation details are committed in the same existing locked PostgreSQL transaction, with both revision checks, an operation identity and application event. Text and linked files do not imply a declaration. The incomplete-case browser confirmed held, not-held and unknown transitions, including an outstanding gap for unknown and unsaved edits surviving step changes. The complete synthetic case saved all four declarations without reopening the legacy circumstances form and verified replay and conflict responses.
+
+A task-local in-flight read coalescer avoids duplicate concurrent private preparation/document reads in the observed development workflow; entries are scoped to the customer and step and discarded after completion or a successful step save. Repeated warm task switches recorded five requests rather than seven; latency improvement was not demonstrated conclusively. The existing saved-summary dependant name collision and duplicate exact-version review presentation were corrected, and changing tasks resets the workbench scroll position. Synthetic screenshots, current package, measurements and scoped limitations are in the final corrections evidence bundle.
+
+Controlled providers only; no paid calls, migration, AWS operation, deployment or Git integration. Prior synthetic archive was found missing during final checks and reconstructed byte-for-byte from its preserved source files, matching its original SHA-256. Live guidance quality, comprehensive security/withdrawal regression, representative processing-time navigation and owner responsiveness acceptance remain unverified. `LIVE_PRODUCTION_NO_GO` continues.
+<!-- END PHASE16_1_FINAL_CORRECTIONS_2026_12_12 -->
+
+---
+
+<!-- BEGIN PHASE16_1_FINAL_PRODUCT_DELIVERY_2026_12_12 -->
+## Phase 16-1 — final product delivery sprint, 12 December 2026
+
+The dedicated Student 500 steps now suppress the competing legacy application panel, and the GS workspace keeps advanced preparation records in expandable sections. The private Student 500 document path preserves up to the existing 2,000-character extracted section within the existing total packet budget. Exported checklist gaps use readable descriptions, retaining source-verification uncertainty.
+
+A controlled authenticated browser journey used a new synthetic Project in the isolated product-test database and the original synthetic Alex Chen CV. It saved Planning, Study, English, Finance, other requirements and an edited GS draft; downloaded the incomplete preparation ZIP; checked the authorized original, manifest hashes, saved data, GS draft, checklist and manual ImmiAccount link; and reopened the saved draft. Missing English information did not prevent Finance work. The package builder's focused test covers exclusion, withdrawn, superseded and unauthorized material; those exclusion variants were not separately exercised in the downloaded browser package. The implementation report records validation limitations and screenshot locations. No paid calls or migration were made. `LIVE_PRODUCTION_NO_GO` continues.
+<!-- END PHASE16_1_FINAL_PRODUCT_DELIVERY_2026_12_12 -->
+
+---
+
+<!-- BEGIN PHASE16_1_INTERACTION_BARRIERS_HANDOFF_2026_12_12 -->
+## Phase 16-1 — Student 500 interaction corrections, 12 December 2026
+
+D-P16-004 separates editable provisional display from the existing source-supported admission boundary. The details API returns source-labelled suggestions during verification or failure. Customer confirmation or correction is saved explicitly, and server-side automatic adoption still rechecks supported original claims.
+
+Existing interpretation type and fields suggest relevant clean originals across preparation steps. The package combines those suggestions with saved links and exclusions and rechecks exact-version download authorization. Unclassified files remain in the Project library. Step forms and GS editing use in-memory per-customer, Project and application working copies. They retain edits across same-Project step changes and warn on browser exit. A changed saved revision leaves the preserved working copy in conflict until reconciled.
+
+Focused synthetic validation and the cumulative review artifacts are described in the implementation report. Verification remains bounded and automatic. `LIVE_PRODUCTION_NO_GO` continues.
+
+<!-- END PHASE16_1_INTERACTION_BARRIERS_HANDOFF_2026_12_12 -->
+
+---
+
+<!-- BEGIN PHASE16_1_SEMANTIC_ADMISSION_HANDOFF_2026_12_12 -->
+## Phase 16-1 — document semantic admission, 12 December 2026
+
+The owner-approved D-P16-003 integration uses the existing Mini flat-field interpretation and one Luna High source check. Exact-version supported original fields may enter automatic preparation prefill. Customer-confirmed values, the authorized raw document, existing Project Facts review and the private Student 500 Chat and GS paths retain their existing behavior.
+
+- Verification runs after the processing response on the existing Next.js runtime. Versioned outcome metadata uses the existing interpretation record. Reservation, authorization checks and compare-and-set completion prevent repeat ordinary dispatch and stale publication. An interrupted or unavailable attempt can be resumed explicitly with its current recovery token.
+- Frozen replay of all eight Mini bundles admitted the same 39 claims, withheld six material errors and preserved eight correct prefill targets. Three withheld errors had no uncertainty flag. The raw source and optional proposal list preserve information beyond admitted prefill.
+- The controlled authenticated browser saved a Finance edit while verification was pending. A provider failure stayed local to the file. Recovery showed supported degree and employer in prefill, withheld unsupported proficiency, and showed an optional funding suggestion. The isolated rollback-only regression blocked late completion on revoke, version replacement and reservation replacement.
+- No paid provider calls, migration or release activity occurred. The isolated ledger remains at 0061. Historical interpretations remain reviewable and require applicable verification for automatic reuse. Mini recall limitations remain, and the after-response execution remains process-local. `LIVE_PRODUCTION_NO_GO` continues.
+
+<!-- END PHASE16_1_SEMANTIC_ADMISSION_HANDOFF_2026_12_12 -->
+
+---
+
+<!-- BEGIN PHASE16_1_FINAL_BOUNDED_LOCAL_ACCEPTANCE_HANDOFF_2026_12_11 -->
+## Phase 16-1 — final bounded local acceptance, 11 December 2026
+
+**Disposition** — The original synthetic Alex Chen CV completed the bounded live workflow. Interpretation prefill still has a material source-fidelity issue. The owner will determine closeout. `LIVE_PRODUCTION_NO_GO` continues.
+
+- The visible upload automatically completed trusted scanning, extraction and semantic interpretation. Proposed family support and personal savings prefilled as an intention. The raw response omitted employment and intended institution and put the planned IELTS test in the proficiency field. All 11 returned fields survived validation. The incorrect proficiency value reached the form, while planned test and official score stayed blank.
+- The one Chinese Fast answer used both academic projects and employment, distinguished source statements from analysis and retained the original metric terms. Planning and Genuine Student used distinct primary step Chats. The GS button generated an editable draft with degree, coursework and employment, kept the intended intake prospective and displayed a question about future plans. It omitted the specific academic projects. Saved v2 reopened exactly.
+- Three successful provider requests were recorded, with zero continuations, checker requests or hosted search. Legal Check and Premium were environment-blocked. The ordinary Legal Service schema and corpus were verified read-only. No separately authorized matter-writing database was available. Fast ran without a connected Legal Service database.
+- The isolated chatbot database and its 62-entry migration ledger through 0061 were verified. No product source, historical record or Git-index changes were made. Raw synthetic provider evidence is retained privately at `/tmp/phase16-final-local.Bq4j3d`. The updated implementation report contains the residual-issue classifications and review checksums.
+<!-- END PHASE16_1_FINAL_BOUNDED_LOCAL_ACCEPTANCE_HANDOFF_2026_12_11 -->
+
+---
+
+<!-- BEGIN PHASE16_1_SOURCE_FIDELITY_HANDOFF_2026_12_11 -->
+## Phase 16-1 — bounded source-fidelity correction, 11 December 2026
+
+**Disposition** — Focused offline correction on the reviewed Phase 16-1 integration. The previous live acceptance evidence remains the current live baseline. `LIVE_PRODUCTION_NO_GO` continues.
+
+- Replayed the original Alex Chen PDF and verified that the five missed fields were present in the complete interpretation input. The live capture retains the validated proposal. It cannot distinguish an omission or uncertainty in the raw response from a rejected quote. The existing validator accepts all five fields when supplied with literal, correctly attributed source text. The interpretation prompt now distinguishes a stated value from verification of the statement.
+- Both academic projects fit in the existing GS source excerpt. GS instructions now preserve proposed dates, request relevant project details, and leave unsupported career wording blank with a question. Clarification questions can display alongside supported partial text. Existing drafts, versioning, consent and source checks continue.
+- Private Student 500 Chat instructions now distinguish source-stated experience from analysis and preserve a technical source term where translation could change its meaning. Existing mode, research and checker contracts continue. The prior live harness used the chatbot product database as its Legal Service database. That fixture lacks the `matters` relation required before Legal Check and Premium dispatch.
+- Focused Node and Legal Service tests passed. The TypeScript baseline is unchanged. No paid requests or database writes were made during this correction. Actual corrected model output remains unverified. The cumulative report records the causal limits and refreshed review artifacts.
+<!-- END PHASE16_1_SOURCE_FIDELITY_HANDOFF_2026_12_11 -->
+
+---
+
+<!-- BEGIN PHASE16_1_BOUNDED_LIVE_ACCEPTANCE_HANDOFF_2026_12_11 -->
+## Phase 16-1 — bounded live model acceptance, 11 December 2026
+
+**Disposition** — Local live validation exercised the reviewed implementation on the existing isolated database. The original synthetic Alex Chen CV was used. The run establishes working live integration with content-quality gaps. `LIVE_PRODUCTION_NO_GO` continues.
+
+- Automatic scan, extraction and semantic interpretation completed without recovery clicks. Prefill correctly reused degree, course and planned English-test information. It omitted employment, intended institution and proposed funding.
+- Fast used both academic projects and the applicant’s software development work in two separate primary step Chats. The answers made some unsupported method inferences. The isolated database lacks the Legal Service tables needed for a live Legal Check or Premium turn.
+- One live GS action populated five editable sections. The saved v2 wording reopened exactly. The draft asserted an unsupported career intention and supplied no question for it. Its wording also treated the intended February intake as a scheduled start.
+- Four actual provider requests succeeded, with zero hosted searches, continuations, checker requests or provider retries. One earlier local Fast request failed authentication before provider dispatch. The cumulative report records V02, V03, V04 and V07, and the migration ledger still ends at 0061.
+- Product files, historical records and the Git index were preserved. Review artifacts accompany the implementation report. No owner acceptance or deployment follows from this run.
+<!-- END PHASE16_1_BOUNDED_LIVE_ACCEPTANCE_HANDOFF_2026_12_11 -->
+
+---
+
+<!-- BEGIN PHASE16_1_TARGETED_CORRECTIONS_HANDOFF_2026_12_11 -->
+## Phase 16-1 — targeted product-gap corrections, 11 December 2026
+
+**Disposition** — Local primary-journey acceptance passed with synthetic data and controlled providers. Review candidate on `phase16-student500-end-to-end-agent` at `2308f2234af004414b0f07ae5e9be0cad2acdbd4`. `LIVE_PRODUCTION_NO_GO` remains in effect.
+
+- The authenticated browser created a new Student 500 Project and application through the visible controls. Planning, English, Finance, Genuine Student, Final review, Application package and Study each opened a distinct persisted step Chat. Reopening restored the same Chat and the Planning transcript without a reload. A Finance save retained the workspace and updated its Guide.
+- A synthetic CV completed trusted scan, extraction and controlled interpretation before a recovery click. A separate controlled interpretation failure surfaced on the document card, and explicit retry restored readiness. Planning, English and Finance received source-backed suggestions. Chinese and English versions of the CV question retained both relevant projects at the controlled provider-input boundary.
+- One GS generation action populated editable sections. The browser saved and reopened edited wording, saw the current overview and opened saved summary content through the Guide. A later Finance edit marked the GS draft for review. The normal Application package delivered a ZIP with the selected exact original, the saved draft and the manual official ImmiAccount handoff.
+- The isolated database identity and all 62 ledger entries through 0061 were checked before fixture writes. All new rows belonged to separate synthetic fixtures. The cumulative report records focused results, baseline failures, measurements and the actual model-quality boundary. The original gap audit, unrelated owner edits and Git index were preserved.
+- Review artifacts are `/home/rico/phase16_1_implementation_report.md`, `/home/rico/phase16_1_review.patch` and `/home/rico/phase16_1_changed_paths.txt`. Changes remain uncommitted and unpushed.
+
+**Pending** — Explicit owner authorization is required before live synthetic model checks for interpretation, Chinese CV relevance and GS writing quality. Existing professional review and release gates continue.
+<!-- END PHASE16_1_TARGETED_CORRECTIONS_HANDOFF_2026_12_11 -->
+
+---
+
+<!-- BEGIN PHASE16_1_IMPLEMENTATION_HANDOFF_2026_12_11 -->
+## Phase 16-1 — consolidated corrections and local acceptance, 11 December 2026
+
+**Disposition** — Engineering review candidate on `phase16-student500-end-to-end-agent`, starting at `2308f2234af004414b0f07ae5e9be0cad2acdbd4`. `PHASE15_CLOSED_WITH_LIMITATIONS` and `LIVE_PRODUCTION_NO_GO` continue. The original planning checkpoint follows below.
+
+- An authorized customer can opt in an existing clean, current document version for AI use or owner download. The consent action reuses the document grant, trusted scan and Project revision controls. Exact retries remain idempotent and reauthorization after revocation creates a distinct grant.
+- Supplemental preparation-detail revisions now participate in GS draft and preparation snapshot currentness. Historical versions remain available for review, and the package omits stale GS wording until the customer reviews and saves a new version. Chat receives review-required status for stale material.
+- Expanded private knowledge follows the Project Context switch. The private Student 500 no-hosted-search boundary applies even with expanded context disabled. Raw excerpts and reviewed fields require current authorized document versions, and an intervening authority or application revision change prevents expanded context from being dispatched. Public course research retains its separate transport.
+- The isolated authenticated journey passed using a loopback provider, including revocation and reauthorization, stale drafts and snapshots, and ZIP regeneration after review. The focused Node suite passed 106 tests and Legal Service passed three private-serving tests, with zero skips. TypeScript output matched the 47 existing diagnostics. The cumulative report gives the local owner test procedure. Migration 0061 was already present and ledger-verified, and the correction required no migration.
+
+- Package A wires automatic trusted scan and native/OCR extraction into the Project upload, using separate revocable AI-use and owner-download grants. Shared context adds authorized exact-version text, own prior statements, reviewed information and saved preparation content. D-P16-002 removes hosted native web search from private Student 500 turns across Fast, Legal Check and Premium. Legal Check retains existing local tools and checker. Public course research uses the separate public payload.
+- Package B connects existing persistent step conversations to the Student 500 workbench and adds sourced step panels, versioned applicant details and a GS editor that can use authorized private sources for suggestions. Package C adds final review, a ZIP of selected exact authorized materials and current drafts, a manifest and checklist, and the manual official ImmiAccount handoff.
+- Migration 0061 was applied with explicit approval to `immigration_ai_phase15_product_test` only. Verified Unix socket port 55432, role `phase15_m1_runner`, PostgreSQL 17.12, all 62 ledger hashes and the new table/constraint. Historical Project, conversation binding and Student 500 application row counts were unchanged by migration. The acceptance script uses new synthetic accounts and application data.
+- Authenticated native PDF, scanned PDF, DOCX, JPEG and PNG extraction recovered unique CV markers. All three authenticated mode transports included the CV marker and a saved statement from another step in the controlled payload. The browser reopened Planning and switched to Financial capacity, where the saved funds reappeared. Verified GS edit and reopen, exact ZIP bytes, an incomplete/conflicting case, Premium denial, cross-actor download/details denial, AI revocation and withdrawal. The focused Node suite passed 17 files. Legal Service passed 85 tests with one baseline Premium fixture failure. The existing 47 TypeScript diagnostics matched the starting checkout. Next production build stopped at the Google Fonts fetch.
+- Review artifacts: `/home/rico/phase16_1_implementation_report.md`, `/home/rico/phase16_1_review.patch` and `/home/rico/phase16_1_changed_paths.txt`. The inventory records the implementation paths and excludes pre-existing owner edits and test artifacts. Changes are uncommitted and unpushed.
+
+**Next action** — Run the local owner procedure in the cumulative report. Actual semantic interpretation, substantive CV understanding and GS suggestion quality still require explicit paid-provider authorization. Current requirement coverage remains for lawyer review. Preserve the separate release gate and remaining roadmap scope.
+<!-- END PHASE16_1_IMPLEMENTATION_HANDOFF_2026_12_11 -->
+
+---
+
 <!-- BEGIN PHASE16_PLANNING_HANDOFF_2026_12_11 -->
 ## Phase 16 — owner-approved roadmap, ready for local synchronization and implementation planning (2026-12-11)
 
