@@ -13,6 +13,7 @@ type VipStatus = {
   vipExpiresAt: string | null;
   activeVip: boolean;
   premiumAllowed: boolean;
+  assistantPremiumAllowed?: boolean;
   expiredVip: boolean;
   simulationEnabled: boolean;
   product: {
@@ -301,8 +302,9 @@ export function VipMembershipClient() {
           {status.expiredVip ? "VIP expired" : "Free account"}
         </p>
         <p className="mt-1">
-          Premium AI requires an active VIP membership. Default AI remains
-          available.
+          {status.assistantPremiumAllowed
+            ? "Fast, Legal Check and Premium are available during customer testing."
+            : "Legal Check and Premium require an active VIP membership."}
         </p>
       </div>
       {isStripeReady ? (

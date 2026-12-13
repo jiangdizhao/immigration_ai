@@ -2,6 +2,10 @@ import { ipAddress } from "@vercel/functions";
 import type { z } from "zod";
 import { auth } from "@/app/(auth)/auth";
 import { normalizeAssistantMode } from "@/lib/assistant-mode";
+import {
+  assistantModeAccessPolicy,
+  isGuestAssistantUser,
+} from "@/lib/assistant-mode-access";
 import { updateWidgetConversationBookkeeping } from "@/lib/conversations/widget-conversation-bookkeeping";
 import {
   beginWidgetTurn,
@@ -47,7 +51,7 @@ import { activeStepContextFailureResponse } from "@/lib/projects/active-step-htt
 import { guardProjectChatIngress } from "@/lib/projects/chat-ingress";
 import { projectContextRequestPayload } from "@/lib/projects/project-context";
 import { checkIpRateLimit } from "@/lib/ratelimit";
-import { isPremiumAllowed, premiumDeniedResponse } from "@/lib/vip/entitlement";
+import { premiumDeniedResponse } from "@/lib/vip/entitlement";
 import { ActiveStepContextError } from "@/lib/workspace/active-step-context";
 import { resolveWorkspaceContext } from "@/lib/workspace/context-resolver";
 import { collectionRequestIdentity } from "@/lib/workspace/course-turn";
@@ -146,7 +150,7 @@ async function requirePremiumAccess() {
     return new ChatbotError("unauthorized:chat").toResponse();
   }
 
-  if (session.user.type === "guest") {
+  if (isGuestAssistantUser(session.user)) {
     return Response.json(
       {
         error: "Premium AI requires a registered account with active VIP.",
@@ -161,7 +165,10 @@ async function requirePremiumAccess() {
     return new ChatbotError("unauthorized:chat").toResponse();
   }
 
-  if (!isPremiumAllowed(entitlement)) {
+  if (
+    !assistantModeAccessPolicy({ user: session.user, entitlement })
+      .premiumAllowed
+  ) {
     return premiumDeniedResponse();
   }
 

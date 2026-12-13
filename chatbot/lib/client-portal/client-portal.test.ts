@@ -1031,3 +1031,35 @@ test("verified customer schema unavailability is distinct from verification requ
   assert.equal(view.consultationState, "schema_unavailable");
   assert.notEqual(view.consultationState, "verification_required");
 });
+
+test("open customer testing projects AI access without changing membership state", () => {
+  const base = {
+    role: "user",
+    membershipTier: "free",
+    vipExpiresAt: null,
+    cancelAtPeriodEnd: false,
+    currentPeriodEnd: null,
+  };
+  const free = projectMembership({ ...base, openCustomerAccess: true });
+  assert.equal(free.premiumAllowed, true);
+  assert.equal(free.active, false);
+  assert.equal(free.tier, "free");
+  const expired = projectMembership({
+    ...base,
+    membershipTier: "vip",
+    vipExpiresAt: new Date(0),
+    openCustomerAccess: true,
+  });
+  assert.equal(expired.expired, true);
+  assert.equal(expired.active, false);
+  assert.equal(expired.premiumAllowed, true);
+  assert.equal(
+    projectMembership({ ...base, role: "lawyer", openCustomerAccess: true })
+      .premiumAllowed,
+    false
+  );
+  assert.equal(
+    projectMembership({ ...base, openCustomerAccess: false }).premiumAllowed,
+    false
+  );
+});

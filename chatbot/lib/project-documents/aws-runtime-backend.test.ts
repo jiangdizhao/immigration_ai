@@ -53,3 +53,42 @@ test("AWS document backend rejects incomplete configuration and synthetic notice
     false
   );
 });
+
+test("open customer testing removes only the AWS document user allowlist", () => {
+  const env = {
+    ...valid,
+    CUSTOMER_OPEN_TEST_ACCESS: "true",
+    PHASE15_PROJECT_DOCUMENTS_AWS_TEST_USER_IDS: "",
+  };
+  const backend = createAwsDocumentBackend(env);
+  assert.ok(backend);
+  assert.equal(backend.allowUser("22222222-2222-2222-2222-222222222222"), true);
+  assert.ok(
+    createAwsDocumentBackend({
+      ...env,
+      PHASE15_PROJECT_DOCUMENTS_AWS_TEST_USER_IDS: "not-a-user",
+    })
+  );
+  assert.equal(
+    createAwsDocumentBackend({ ...env, CUSTOMER_OPEN_TEST_ACCESS: "TRUE" }),
+    null
+  );
+  assert.equal(
+    createAwsDocumentBackend({
+      ...env,
+      PHASE13_PROJECT_DOCUMENTS_ENABLED: "false",
+    }),
+    null
+  );
+  assert.equal(
+    createAwsDocumentBackend({
+      ...env,
+      PHASE15_PROJECT_DOCUMENTS_AWS_NOTICE_EN: "",
+    }),
+    null
+  );
+  assert.equal(
+    createAwsDocumentBackend({ ...env, AUTH_URL: "http://example.test" }),
+    null
+  );
+});

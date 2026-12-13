@@ -2,6 +2,7 @@ import {
   type ConsultationUserIdentity,
   customerAccessForIdentity,
 } from "@/lib/consultations/access-policy";
+import { customerOpenTestAccess } from "@/lib/customer-open-test-access";
 import type {
   getConsultationUserIdentity,
   getLiveVipSubscriptionForUser,
@@ -288,6 +289,7 @@ export async function buildClientPortalViewWithDependencies(
     vipExpiresAt: entitlement.vipExpiresAt,
     cancelAtPeriodEnd: Boolean(subscription?.cancelAtPeriodEnd),
     currentPeriodEnd: subscription?.currentPeriodEnd ?? null,
+    openCustomerAccess: customerOpenTestAccess(),
   });
   return {
     account: { email: email.slice(0, 254) },

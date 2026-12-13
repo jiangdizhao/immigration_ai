@@ -1,3 +1,4 @@
+import { assistantModeAccessPolicy } from "@/lib/assistant-mode-access";
 import {
   getActiveVipPlanPrice,
   getLiveVipSubscriptionForUser,
@@ -38,6 +39,10 @@ export async function GET() {
     membershipTier: access.entitlement.membershipTier,
     vipExpiresAt: access.entitlement.vipExpiresAt,
     ...state,
+    assistantPremiumAllowed: assistantModeAccessPolicy({
+      user: access.session.user,
+      entitlement: access.entitlement,
+    }).premiumAllowed,
     simulationEnabled: product !== null,
     product: product
       ? {

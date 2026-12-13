@@ -298,6 +298,7 @@ export function projectMembership(
     vipExpiresAt: Date | string | null;
     cancelAtPeriodEnd: boolean;
     currentPeriodEnd: Date | null;
+    openCustomerAccess?: boolean;
   },
   now = new Date()
 ): PortalMembership {
@@ -313,6 +314,7 @@ export function projectMembership(
     vipExpiresAt: input.vipExpiresAt,
     cancelAtPeriodEnd: input.cancelAtPeriodEnd,
     currentPeriodEnd: input.currentPeriodEnd,
-    premiumAllowed: active,
+    premiumAllowed:
+      active || (input.role === "user" && input.openCustomerAccess === true),
   };
 }

@@ -1,3 +1,4 @@
+import { customerOpenTestAccess } from "@/lib/customer-open-test-access";
 import "server-only";
 
 import { constants } from "node:fs";
@@ -177,6 +178,7 @@ export function createAwsDocumentBackend(
     .split(",")
     .map((x) => x.trim())
     .filter(Boolean);
+  const openCustomerAccess = customerOpenTestAccess(env);
   if (
     !key ||
     !/^[a-f0-9]{64}$/u.test(key) ||
@@ -185,8 +187,11 @@ export function createAwsDocumentBackend(
     !/^[a-zA-Z0-9._-]{1,64}$/u.test(noticeVersion) ||
     !noticeEn?.trim() ||
     !noticeZh?.trim() ||
-    !ids.length ||
-    !ids.every((id) => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(id))
+    (!openCustomerAccess &&
+      (!ids.length ||
+        !ids.every((id) =>
+          /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(id)
+        )))
   ) {
     return null;
   }
@@ -268,7 +273,7 @@ export function createAwsDocumentBackend(
     noticeVersion,
     noticeEn,
     noticeZh,
-    allowUser: (id: string) => ids.includes(id),
+    allowUser: (id: string) => openCustomerAccess || ids.includes(id),
     scanToken: (input: Parameters<typeof awsScanToken>[1]) =>
       awsScanToken(key, input),
     matchesScanToken: (

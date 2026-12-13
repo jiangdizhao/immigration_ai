@@ -127,6 +127,11 @@ export function PremiumAnswerModeWorkspace({
         ? hydratedAccessPolicy.slowAllowed
         : hydratedAccessPolicy.premiumAllowed;
 
+  const premiumDescription = hydratedAccessPolicy.customerOpenTestAccess
+    ? locale.startsWith("zh")
+      ? "客户测试期间可使用 Premium 答复模式。"
+      : "Premium answer mode is available during customer testing."
+    : copy.premiumDescription;
   const modeDescription = privateStudentProject
     ? locale.startsWith("zh")
       ? "根据已授权的项目资料提供申请准备指导。"
@@ -135,7 +140,7 @@ export function PremiumAnswerModeWorkspace({
       ? copy.fastDescription
       : assistantMode === "default"
         ? copy.legalCheckDescription
-        : copy.premiumDescription;
+        : premiumDescription;
   return (
     <div className="flex min-h-0 flex-1 flex-col xl:h-full">
       {/*
@@ -214,13 +219,13 @@ export function PremiumAnswerModeWorkspace({
                     ? locale.startsWith("zh")
                       ? "高级模式暂不可用"
                       : "Premium is unavailable"
-                    : copy.premiumDescription}
+                    : premiumDescription}
                 </span>
               )}
             </div>
           ) : assistantMode === "premium" && !privateStudentProject ? (
             <span className="text-[11px] leading-5 text-amber-700">
-              {copy.premiumDescription}
+              {premiumDescription}
             </span>
           ) : null}
         </div>

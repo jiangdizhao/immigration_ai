@@ -47,13 +47,18 @@ f.__m2Route = {
   failures: [],
   completed: [],
   heartbeatsStopped: 0,
+  session: { id: "owner", type: "regular", email: "owner@example.test" },
+  entitlement: {
+    role: "user",
+    membershipTier: "vip",
+    vipExpiresAt: "2999-01-01",
+  },
 };
 const modules: Record<string, string> = {
   "@vercel/functions": "export const ipAddress = () => undefined;",
-  "@/app/(auth)/auth": `export const auth = async () => ({ user: { id: 'owner', type: 'regular' } });`,
+  "@/app/(auth)/auth":
+    "export const auth = async () => ({ user: globalThis.__m2Route.session });",
   "@/lib/ai/models": `export const allowedModelIds = new Set(['synthetic']);`,
-  "@/lib/assistant-mode-access":
-    "export const isGuestAssistantUser = () => false; export const assistantModeAccessPolicy = () => ({ slowAllowed: true });",
   "@/lib/conversations/widget-conversation-bookkeeping":
     "export const updateWidgetConversationBookkeeping = async () => {};",
   "@/lib/conversations/widget-turn": `
@@ -66,7 +71,7 @@ const modules: Record<string, string> = {
     export const widgetFieldsFromAssistantParts = () => ({});
   `,
   "@/lib/db/queries":
-    "export const getImmigrationConversationByChatId = async ({chatId}) => ({chatId, legalMatterId:null}); export const getUserEntitlementById = async () => ({});",
+    "export const getImmigrationConversationByChatId = async ({chatId}) => ({chatId, legalMatterId:null}); export const getUserEntitlementById = async () => globalThis.__m2Route.entitlement;",
   "@/lib/default-agent-runtime-debug":
     "export const defaultAgentRuntimeDebug = () => null;",
   "@/lib/errors": `export class ChatbotError extends Error { toResponse(){ return Response.json({error:'failed'},{status:400}); } }`,
@@ -86,7 +91,6 @@ const modules: Record<string, string> = {
   "@/lib/public-answer-preservation":
     "export const preservePublicAnswer = ({backendAnswer,emptyFallback}) => ({text:backendAnswer || emptyFallback,preservedBackendAnswer:Boolean(backendAnswer)});",
   "@/lib/ratelimit": "export const checkIpRateLimit = async () => {};",
-  "@/lib/vip/entitlement": `export const isPremiumAllowed = () => true; export const premiumDeniedResponse = () => Response.json({error:'denied'}, {status:403});`,
   "@/lib/workspace/context-resolver": `export const resolveWorkspaceContext = async ({userId,actorType,question,chatId,activeStepSelection}) => { if(userId !== 'owner' || actorType !== 'regular' || !chatId || !question) throw Error('wrong actor'); globalThis.__m2Route.selections.push(activeStepSelection ?? null); return {documents:{evidence:{documents:[]},manifest:[],status:{}},policyBinding:null,refreshProjectContextBeforeProvider:async()=>{globalThis.__m2Route.refreshes++; if(globalThis.__m2Route.revoked) throw Error('revoked'); return globalThis.__m2Route.standalone ? null : globalThis.__m2Route.validate ? globalThis.__m2Route.validate(chatId, activeStepSelection) : globalThis.__m2Route.packet;}}; };`,
 };
 const fixtureDir = mkdtempSync(join(tmpdir(), "phase15-widget-mocks-"));
@@ -711,4 +715,81 @@ test("all three actual widget handlers persist and restore the same exact course
     f.__m2Route.messageId = undefined;
   }
   assert.equal(f.__m2Route.payloads.length, providerBefore + 3);
+});
+
+test("Legal Check and Premium enforce the same open customer access policy", async () => {
+  const previousFlag = process.env.CUSTOMER_OPEN_TEST_ACCESS;
+  const originalFetch = globalThis.fetch;
+  const originalSession = f.__m2Route.session;
+  const originalEntitlement = f.__m2Route.entitlement;
+  const task = buildProjectWorkflowProjection(projectState(7, "student_500"))
+    .tasks[0];
+  assert.ok(task);
+  const selection = activeStepSelectionForTask(task);
+  f.__m2Route.revoked = false;
+  f.__m2Route.standalone = false;
+  f.__m2Route.validate = null;
+  f.__m2Route.packet = {
+    projectId,
+    schemaVersion: "phase13.project-context.v1",
+    contextOrigin: "project_chat",
+    confirmedProjectFacts: [],
+    documentEvidence: [],
+    assistantContext: { project: { id: projectId, revision: 7 } },
+  };
+  globalThis.fetch = async () =>
+    Response.json({
+      answer: "Synthetic answer",
+      citations: [],
+      compact_sources: [],
+    });
+  try {
+    const [, legal, premium] = await routes();
+    const modeAccess = (await import("@/app/api/assistant-mode-access/route"))
+      .GET;
+    for (const membership of [
+      { role: "user", membershipTier: "free", vipExpiresAt: null },
+      { role: "user", membershipTier: "vip", vipExpiresAt: "2000-01-01" },
+    ]) {
+      f.__m2Route.entitlement = membership;
+      for (const value of ["false", "true"]) {
+        process.env.CUSTOMER_OPEN_TEST_ACCESS = value;
+        const projection = await (await modeAccess()).json();
+        assert.equal(projection.slowAllowed, value === "true");
+        assert.equal(projection.premiumAllowed, value === "true");
+        for (const [handler, mode] of [
+          [legal, "default"],
+          [premium, "premium"],
+        ] as const) {
+          assert.ok(handler);
+          const response = await handler(
+            widgetRequest(chatId, selection, mode)
+          );
+          assert.equal(
+            response.status,
+            value === "true" ? 200 : 403,
+            `${membership.membershipTier} ${mode} ${value}`
+          );
+        }
+      }
+    }
+    f.__m2Route.session = { id: "owner", type: "guest", email: "guest-123" };
+    for (const [handler, mode] of [
+      [legal, "default"],
+      [premium, "premium"],
+    ] as const) {
+      assert.ok(handler);
+      const response = await handler(widgetRequest(chatId, selection, mode));
+      assert.ok(response.status === 401 || response.status === 403);
+    }
+  } finally {
+    if (previousFlag === undefined) {
+      Reflect.deleteProperty(process.env, "CUSTOMER_OPEN_TEST_ACCESS");
+    } else {
+      process.env.CUSTOMER_OPEN_TEST_ACCESS = previousFlag;
+    }
+    f.__m2Route.session = originalSession;
+    f.__m2Route.entitlement = originalEntitlement;
+    globalThis.fetch = originalFetch;
+  }
 });

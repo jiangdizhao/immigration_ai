@@ -1,4 +1,5 @@
 import { guestRegex } from "@/lib/constants";
+import { customerOpenTestAccess } from "@/lib/customer-open-test-access";
 import {
   type EntitlementUser,
   isActiveVip,
@@ -27,11 +28,17 @@ export function assistantModeAccessPolicy(params: {
         entitlement.role === "lawyer" ||
         activeVip)
   );
+  const openCustomerAccess = Boolean(
+    !guest && entitlement?.role === "user" && customerOpenTestAccess()
+  );
   return {
+    ...(openCustomerAccess ? { customerOpenTestAccess: true as const } : {}),
     userType: guest ? ("guest" as const) : ("regular" as const),
     fastAllowed: true,
-    slowAllowed: !guest && staffOrVip,
+    slowAllowed: !guest && (staffOrVip || openCustomerAccess),
     premiumAllowed:
-      !guest && entitlement ? isPremiumAllowed(entitlement) : false,
+      !guest && entitlement
+        ? isPremiumAllowed(entitlement) || openCustomerAccess
+        : false,
   };
 }

@@ -1257,3 +1257,33 @@ test("restricted document runtime gates reads and requires the deployed origin a
     200
   );
 });
+
+test("open document access retains registered-customer and Project authorization", async () => {
+  const url = `https://local.test/api/projects/${PROJECT_ID}/documents`;
+  const allowUser = () => true;
+  const permitted = makeHandlers({ allowUser }).handlers;
+  assert.equal(
+    (await permitted.list(new Request(url), PROJECT_ID)).status,
+    200
+  );
+  const guest = makeHandlers({
+    allowUser,
+    session: { userId: ACTOR_ID, type: "guest" },
+  }).handlers;
+  assert.equal((await guest.list(new Request(url), PROJECT_ID)).status, 401);
+  const nonCustomer = makeHandlers({ allowUser, registered: false }).handlers;
+  assert.equal(
+    (await nonCustomer.list(new Request(url), PROJECT_ID)).status,
+    403
+  );
+  const { app } = makeApplication({
+    async listMetadata() {
+      throw new ProjectDocumentApplicationError("project_forbidden");
+    },
+  });
+  const otherProject = makeHandlers({ allowUser, application: app }).handlers;
+  assert.equal(
+    (await otherProject.list(new Request(url), PROJECT_ID)).status,
+    404
+  );
+});

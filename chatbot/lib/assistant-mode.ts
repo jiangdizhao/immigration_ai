@@ -12,6 +12,7 @@ export type AssistantModeAccessPolicy = {
   fastAllowed: boolean;
   slowAllowed: boolean;
   premiumAllowed: boolean;
+  customerOpenTestAccess?: boolean;
 };
 
 export const ASSISTANT_MODE_STORAGE_KEY = "immigration-assistant-mode";
