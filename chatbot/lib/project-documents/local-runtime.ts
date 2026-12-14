@@ -181,6 +181,14 @@ function createLocalBackend(
                 and to_regclass('public."ProjectDocumentDisplayName"') is not null
                 and to_regclass('public."ProjectDocumentInterpretation"') is not null
                 and to_regclass('public."Student500PreparationDetails"') is not null)
+              or (((count(*) = 63 and max(created_at) = 1797206400000)
+                or (count(*) = 64 and max(created_at) = 1797206401000))
+                and bool_or(created_at = 1796947200000 and hash = '7071dea5051b186de076aa3a203a0520382809de22fc8b8af8b5284f2ca4c67f')
+                and bool_or(created_at = 1797206400000 and hash = 'd32d7975bc34c542469cf8f3fb9e255f2d75f5e4ae554ca3e625187dc1f855db')
+                and (count(*) = 63 or bool_or(created_at = 1797206401000 and hash = 'abecad67c392626b94154c87433618ba6e5611fc1790a1ab4dbdd9f2aaa6ac52'))
+                and to_regclass('public."ProjectDocumentInterpretation"') is not null
+                and to_regclass('public."Student500PreparationDetails"') is not null
+                and to_regclass('public."Student500WorkingDraft"') is not null)
             from drizzle.__drizzle_migrations)
           and to_regclass('public."ProjectDocumentAsset"') is not null
           and to_regclass('public."ProjectDocumentVersion"') is not null

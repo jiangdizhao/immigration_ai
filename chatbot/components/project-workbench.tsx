@@ -1967,7 +1967,7 @@ export function ProjectTaskWorkspacePanel({
       className="flex min-h-0 min-w-0 flex-col bg-white"
       data-testid="project-task-workspace"
     >
-      <header className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 px-3 py-2.5">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-3 py-2.5">
         <h2 className="min-w-0 text-sm font-semibold text-slate-950">
           {dedicatedStudentTask
             ? locale.startsWith("zh")
@@ -2015,6 +2015,9 @@ export function ProjectTaskWorkspacePanel({
         >
           <RefreshCw aria-hidden="true" className="size-4" />
         </button>
+        {dedicatedStudentTask && (
+          <div className="w-full" data-testid="student500-save-action-slot" />
+        )}
       </header>
       {journeyLoad.status === "ready" && journeyLoad.refreshFailed ? (
         <div className="px-3 py-2 text-sm text-amber-900">

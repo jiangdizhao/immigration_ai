@@ -56,8 +56,8 @@ import {
 import {
   isStudent500WorkspaceStep,
   type ProjectConversationStageKey,
-  student500StageForTask,
   type Student500WorkspaceStep,
+  student500StageForTask,
   student500WorkspaceStepForTask,
 } from "@/lib/projects/stage-keys";
 import { student500StepNames } from "@/lib/student-500/workspace-requirements";
@@ -211,7 +211,12 @@ import {
   WorkspaceNavigationSplitSeparator,
 } from "./resizable-workspace-navigation-split";
 import { useSiteLocale } from "./site-locale-provider";
+import { StepIssueNotice } from "./student-500-check-result";
 import { Student500FileCentre } from "./student-500-file-centre";
+import {
+  useStudentWorkingDraft,
+  WorkingDraftStatus,
+} from "./student-500-working-draft";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Card, CardContent } from "./ui/card";
@@ -2232,7 +2237,12 @@ export function ImmigrationAIWorkspace({
     }
   }, [fileCentreOpen, onFileCentreVisibleChange, refreshProjectWorkspaceData]);
   const requestedStudent500Step = pendingStageChatKey ?? activeStageChatKey;
-  const selectedStudentTask = selectedProjectWorkflowTaskSelection?.stepKey;
+  const studentSelection =
+    selectedProjectWorkflowTaskSelection ??
+    (effectiveWorkflowTask?.status === "available"
+      ? effectiveWorkflowTask.task
+      : null);
+  const selectedStudentTask = studentSelection?.stepKey;
   const student500Step =
     student500Workflow && isStudent500WorkspaceStep(requestedStudent500Step)
       ? selectedStudentTask &&
@@ -2240,6 +2250,43 @@ export function ImmigrationAIWorkspace({
         ? student500WorkspaceStepForTask(selectedStudentTask)
         : requestedStudent500Step
       : undefined;
+  const chatCheckpoint = useStudentWorkingDraft({
+    projectId: selectedProjectId,
+    applicationId: studentSelection?.targetId,
+    kind: "chat",
+    step: student500Step,
+    baseVersion: conversationId ?? "",
+    enabled:
+      !!conversationId &&
+      conversationOrigin === "project" &&
+      conversationProjectId === selectedProjectId &&
+      !pendingStageChatKey &&
+      !isReadOnlyConversation &&
+      studentSelection?.targetKind === "student500_application",
+    reset: () => setInput(""),
+    restore: (content, base) => {
+      if (base === conversationId && typeof content.text === "string")
+        setInput(content.text);
+    },
+  });
+  const issueEndpoint =
+    student500Step &&
+    conversationProjectId === selectedProjectId &&
+    studentSelection?.targetKind === "student500_application"
+      ? `/api/projects/${selectedProjectId}/student-500-applications/${studentSelection.targetId}`
+      : null;
+  const [issueEpoch, setIssueEpoch] = useState(0);
+  useEffect(() => {
+    const changed = (event: Event) => {
+      if ((event as CustomEvent).detail === issueEndpoint) {
+        setIssueEpoch((n) => n + 1);
+        void refreshProjectJourney();
+      }
+    };
+    window.addEventListener("student500-preparation-checked", changed);
+    return () =>
+      window.removeEventListener("student500-preparation-checked", changed);
+  }, [issueEndpoint, refreshProjectJourney]);
   const openStudentTaskByStep = (
     step: Student500WorkspaceStep,
     applicationId: string
@@ -3854,6 +3901,7 @@ export function ImmigrationAIWorkspace({
       // Phase 14-A R1-02: the turn is recorded and about to be dispatched, which
       // is the point at which the chat has genuinely become the active view.
       onAccepted?.();
+      const draftEditAtDispatch = chatCheckpoint.editSequence();
       const data = await sendToWidgetRoute(
         nextMessages,
         intakeFacts,
@@ -3868,6 +3916,12 @@ export function ImmigrationAIWorkspace({
         courseTurn ? { ...data, matterId } : data,
         nextUserMessage.id
       );
+      if (
+        !explicitCourse &&
+        chatCheckpoint.editSequence() === draftEditAtDispatch
+      ) {
+        chatCheckpoint.edit(null);
+      }
       return data;
     } catch (requestError) {
       if (requestError instanceof ActiveStepContextError) {
@@ -5822,6 +5876,21 @@ export function ImmigrationAIWorkspace({
                         );
                       })()
                     : null}
+                  <StepIssueNotice
+                    endpoint={issueEndpoint}
+                    epoch={issueEpoch}
+                    ready={
+                      status === "ready" &&
+                      isActiveSelectedProjectConversation &&
+                      !isReadOnlyConversation
+                    }
+                    step={student500Step}
+                    zh={locale.startsWith("zh")}
+                  />
+                  <WorkingDraftStatus
+                    draft={chatCheckpoint}
+                    zh={locale.startsWith("zh")}
+                  />
                   {isReadOnlyConversation ? (
                     // Archived history: no composer exists here, only reading and the
                     // explicit path to a new conversation.
@@ -5860,7 +5929,10 @@ export function ImmigrationAIWorkspace({
                       onSubmit={async (value) => {
                         await submitMessage(value);
                       }}
-                      onValueChange={setInput}
+                      onValueChange={(text) => {
+                        setInput(text);
+                        chatCheckpoint.edit(text ? { text } : null);
+                      }}
                       placeholder={
                         studentStepTitle
                           ? locale.startsWith("zh")
@@ -6123,9 +6195,9 @@ export function ImmigrationAIWorkspace({
                       onBusinessSaved={recordBusinessSave}
                       onBusinessTargetChange={handleBusinessFocus}
                       onMaterialNavigate={navigateToGuidance}
-                      onOpenStudentTask={openStudentTaskByStep}
                       onMaterialProgress={handleMaterialProgress}
                       onOpenArtifactOwner={openArtifactOwner}
+                      onOpenStudentTask={openStudentTaskByStep}
                       onReturnToPreviousView={returnToPreviousProjectView}
                       onSelectView={handleSheetAwareSelectProjectView}
                       presentation="section"

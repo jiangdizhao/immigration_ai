@@ -1,11 +1,5 @@
 "use client";
-
-import {
-  copyReadyGsText,
-  editableGsSections,
-  gsQuestions,
-  gsWordCount,
-} from "@/lib/student-500/preparation/gs-questions";
+import { useSession } from "next-auth/react";
 import {
   useEffect,
   useLayoutEffect,
@@ -13,11 +7,18 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { useSession } from "next-auth/react";
 import {
   type Student500GsSuggestion,
   Student500ReviewedDraft,
 } from "@/components/student-500-reviewed-draft";
+
+import {
+  copyReadyGsText,
+  editableGsSections,
+  gsQuestions,
+  gsWordCount,
+} from "@/lib/student-500/preparation/gs-questions";
+import { baselineParameters } from "@/lib/student-500/requirement-parameters";
 import type { BusinessSave } from "@/lib/workspace/project-guidance";
 import {
   createStudent500PreparationController,
@@ -34,6 +35,14 @@ import {
   schoolContextRequestFromRecord,
 } from "@/lib/workspace/student-500-preparation";
 import { getWorkspaceCopy, type WorkspaceCopy } from "@/lib/workspace-copy";
+import {
+  notifySavedStep,
+  usePreparationCheck,
+} from "./student-500-check-result";
+import {
+  useStudentWorkingDraft,
+  WorkingDraftStatus,
+} from "./student-500-working-draft";
 
 type PanelCopy = WorkspaceCopy["student500"];
 
@@ -496,6 +505,7 @@ export function PreparationDraft({
   handlers,
   view,
   onDirtyChange,
+  registerStepSave,
   saveError,
   pending = false,
   mutationPending = false,
@@ -505,6 +515,7 @@ export function PreparationDraft({
   handlers: PreparationHandlers;
   view: PreparationView;
   onDirtyChange?: (dirty: boolean) => void;
+  registerStepSave?: (save: (() => Promise<boolean>) | null) => void;
   saveError?: PreparationErrorKind | null;
   pending?: boolean;
   mutationPending?: boolean;
@@ -548,6 +559,36 @@ export function PreparationDraft({
       editableGsSections((pinnedBase ?? latest)?.sections ?? []),
       edits
     );
+  const { check } = usePreparationCheck(
+    draftKey
+      ? `/api/projects/${view.projectId}/student-500-applications/${view.applicationId}`
+      : null,
+    "student500_gs",
+    String(view.applicationRevision)
+  );
+  const wordLimit =
+    check?.parameters.gsWordLimit ?? baselineParameters.gsWordLimit;
+  const checkpoint = useStudentWorkingDraft({
+    projectId: view.projectId,
+    applicationId: view.applicationId,
+    step: "student500_gs",
+    kind: "gs",
+    enabled: !readOnly,
+    baseVersion: baseDraftId ?? latest?.draftId ?? "",
+    reset: () => setEdits({}),
+    restore: (content, version) => {
+      const source = view.drafts.find((d) => d.draftId === version);
+      if (!source || source.redactedSectionCount) return;
+      if (
+        content.edits &&
+        typeof content.edits === "object" &&
+        Object.values(content.edits).every((value) => typeof value === "string")
+      ) {
+        setBaseDraftId(version);
+        setEdits(content.edits as Record<string, string>);
+      }
+    },
+  });
   const base = dirty ? (pinnedBase ?? latest) : latest;
   const editableSections = editableGsSections(base?.sections ?? []);
   const newerVersion =
@@ -598,6 +639,12 @@ export function PreparationDraft({
       return;
     }
     setBaseDraftId(dirty ? (baseDraftId ?? base.draftId) : base.draftId);
+    const explicitEdits = Object.fromEntries(
+      Object.entries(edits).filter(
+        ([key, wording]) => generated[key] !== wording
+      )
+    );
+    checkpoint.edit({ edits: { ...explicitEdits, [sectionKey]: text } });
     setEdits((current) => {
       const updated = { ...current, [sectionKey]: text };
       if (missingBase) {
@@ -673,34 +720,51 @@ export function PreparationDraft({
     setHistory(sections);
   }
 
-  async function save() {
+  async function save(): Promise<boolean> {
+    if (!dirty && !base?.stale) return true;
     if (
       !base ||
       newerVersion ||
+      checkpoint.status === "conflict" ||
+      checkpoint.status === "blocked" ||
       readOnly ||
       pending ||
-      (!dirty && !base.stale)
-    ) {
-      return;
-    }
+      generating
+    )
+      return false;
+    const sequence = checkpoint.editSequence();
     const saved = await handlers.saveDraft(
       base.draftId,
       changedPreparationSections(editableSections, edits)
     );
-    if (saved === true) {
+    if (saved === true && checkpoint.editSequence() === sequence) {
+      notifySavedStep(view.projectId, view.applicationId, "student500_gs");
+      checkpoint.edit(null);
       setEdits({});
       setGenerated({});
       setGenerationGaps({});
       setGenerationSources({});
       setBaseDraftId(null);
+      return true;
     }
+    return false;
   }
+  const latestSave = useRef(save);
+  latestSave.current = save;
+  useEffect(() => {
+    if (!registerStepSave) return;
+    registerStepSave(() => latestSave.current());
+    return () => registerStepSave(null);
+  }, [registerStepSave]);
 
   const nextUnansweredQuestion =
     base?.redactedSectionCount === 0
       ? gsQuestions.find(
           (question, index) =>
-            index < 3 &&
+            (index < 4 ||
+              (index === 4 &&
+                check?.requirements.find((r) => r.id === "gs_extra")
+                  ?.applicability === "applicable")) &&
             !base.sections.some(
               (section) =>
                 (question.sections as readonly string[]).includes(
@@ -716,6 +780,21 @@ export function PreparationDraft({
       <h4 className="text-xs font-semibold text-slate-900">
         {copy.prepDraftHeading}
       </h4>
+      <WorkingDraftStatus draft={checkpoint} zh={zh} />
+      {(historyId ?? latest?.draftId) && (
+        <div className="flex gap-3 text-sm">
+          {["docx", "pdf"].map((format) => (
+            <a
+              className="underline"
+              href={`/api/projects/${view.projectId}/student-500-applications/${view.applicationId}/preparation/drafts/${historyId ?? latest?.draftId}?format=${format}`}
+              key={format}
+            >
+              {zh ? "下载已保存版本" : "Download saved version"} ·{" "}
+              {format.toUpperCase()}
+            </a>
+          ))}
+        </div>
+      )}
       {!readOnly && !base?.stale && handlers.prepareDraft ? (
         <Student500ReviewedDraft
           applicationId={view.applicationId}
@@ -752,18 +831,18 @@ export function PreparationDraft({
           ) : null}
           <div
             className="rounded border border-slate-200 p-2 text-xs"
-            data-testid="prep-gs-question-guide"
             data-guidance-control={
               nextUnansweredQuestion ? undefined : "student500-gs-responses"
             }
+            data-testid="prep-gs-question-guide"
           >
             <p className="font-semibold">
               {zh ? "官方答题提纲" : "Official questions"}
             </p>
             <p>
               {zh
-                ? "请用英文作答，每题最多 150 词。下方工作草稿仍可编辑。"
-                : "Answer in English, up to 150 words per question. Edit the working sections below."}
+                ? `请用英文作答，每题最多 ${wordLimit} 词。下方工作草稿仍可编辑。`
+                : `Answer in English, up to ${wordLimit} words per question. Edit the working sections below.`}
             </p>
             <ol className="ml-4 list-decimal space-y-1">
               {gsQuestions.map((question) => {
@@ -783,10 +862,10 @@ export function PreparationDraft({
                 const words = gsWordCount(source);
                 return (
                   <li
+                    className={words > wordLimit ? "text-amber-900" : undefined}
                     key={question.en}
-                    className={words > 150 ? "text-amber-900" : undefined}
                   >
-                    {zh ? question.zh : question.en} · {words}/150{" "}
+                    {zh ? question.zh : question.en} · {words}/{wordLimit}{" "}
                     {zh ? "词" : "words"}
                     {words === 0 && (zh ? " · 尚无答案" : " · No answer yet")}
                   </li>
@@ -820,13 +899,13 @@ export function PreparationDraft({
                       </span>
                       <textarea
                         className="mt-1 h-24 w-full rounded-lg border border-slate-300 px-2 py-1 text-[11px] text-slate-900"
-                        data-testid={`prep-draft-section-${section.sectionKey}`}
                         data-guidance-control={
                           section.sectionKey ===
                           nextUnansweredQuestion?.sections[0]
                             ? "student500-gs-responses"
                             : undefined
                         }
+                        data-testid={`prep-draft-section-${section.sectionKey}`}
                         disabled={pending || generating}
                         onChange={(event) => {
                           setEditedSection(
@@ -881,7 +960,6 @@ export function PreparationDraft({
                         </p>
                         <button
                           className="underline"
-                          type="button"
                           disabled={readOnly || pending || generating}
                           onClick={() =>
                             setEditedSection(
@@ -889,6 +967,7 @@ export function PreparationDraft({
                               generated[section.sectionKey]
                             )
                           }
+                          type="button"
                         >
                           {zh ? "使用此建议" : "Use this wording"}
                         </button>
@@ -981,25 +1060,29 @@ export function PreparationDraft({
               )}
             </div>
           ) : null}
-          <button
-            className="rounded-lg bg-[#001736] px-3 py-1.5 text-xs font-semibold text-white"
-            data-testid="prep-draft-save"
-            disabled={
-              pending ||
-              generating ||
-              readOnly ||
-              newerVersion ||
-              (!dirty && !base.stale)
-            }
-            onClick={save}
-            type="button"
-          >
-            {base.stale && !dirty
-              ? locale.startsWith("zh")
-                ? "已核对，保存为新版本"
-                : "Mark reviewed and save a new version"
-              : copy.prepDraftSave}
-          </button>
+          {!registerStepSave && (
+            <button
+              className="rounded-lg bg-[#001736] px-3 py-1.5 text-xs font-semibold text-white"
+              data-testid="prep-draft-save"
+              disabled={
+                pending ||
+                generating ||
+                readOnly ||
+                checkpoint.status === "blocked" ||
+                checkpoint.status === "conflict" ||
+                newerVersion ||
+                (!dirty && !base.stale)
+              }
+              onClick={save}
+              type="button"
+            >
+              {base.stale && !dirty
+                ? locale.startsWith("zh")
+                  ? "已核对，保存为新版本"
+                  : "Mark reviewed and save a new version"
+                : copy.prepDraftSave}
+            </button>
+          )}
           {dirty ? (
             <button
               className="ml-2 rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
@@ -1057,6 +1140,8 @@ export function PreparationDraft({
                 </strong>
                 <p className="whitespace-pre-wrap">{section.text}</p>
                 {readOnly ||
+                checkpoint.status === "blocked" ||
+                checkpoint.status === "conflict" ||
                 newerVersion ||
                 !section.text ||
                 !base?.sections.some(
@@ -1295,6 +1380,7 @@ export function Student500PreparationView({
   locale,
   state,
   onDraftDirtyChange,
+  registerStepSave,
   factLabels,
 }: {
   copy: PanelCopy;
@@ -1312,6 +1398,7 @@ export function Student500PreparationView({
   pendingKind?: string | null;
   state: PreparationSnapshot;
   onDraftDirtyChange?: (dirty: boolean) => void;
+  registerStepSave?: (save: (() => Promise<boolean>) | null) => void;
 }) {
   if (state.loading && !state.view) {
     return (
@@ -1417,9 +1504,10 @@ export function Student500PreparationView({
         copy={copy}
         handlers={handlers}
         locale={locale}
-        onDirtyChange={onDraftDirtyChange}
-        pending={state.loading || state.pendingAction !== null}
         mutationPending={state.pendingAction !== null}
+        onDirtyChange={onDraftDirtyChange}
+        registerStepSave={registerStepSave}
+        pending={state.loading || state.pendingAction !== null}
         saveError={state.error}
         view={view}
       />
@@ -1466,6 +1554,7 @@ export function Student500PreparationSection({
   onDirtyChange,
   onChanged,
   onSaved,
+  registerStepSave,
   locale = "en",
 }: {
   applicationId: string;
@@ -1477,6 +1566,7 @@ export function Student500PreparationSection({
   onDirtyChange?: (dirty: boolean) => void;
   onChanged?: () => void;
   onSaved?: (save: BusinessSave) => void;
+  registerStepSave?: (save: (() => Promise<boolean>) | null) => void;
 }) {
   const [controller] = useState(() => createStudent500PreparationController());
   const state = useSyncExternalStore(
@@ -1688,6 +1778,7 @@ export function Student500PreparationSection({
       handlers={handlers}
       locale={locale}
       onDraftDirtyChange={onDirtyChange}
+      registerStepSave={registerStepSave}
       onSaveRecord={() => saveStudyAssociation().catch(() => undefined)}
       onSelectRecord={setProposedRecord}
       pendingKind={pendingKind}

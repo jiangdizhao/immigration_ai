@@ -6,6 +6,9 @@ import {
   ChevronDown,
   ChevronRight,
   CircleDashed,
+  Circle,
+  Clock3,
+  ClipboardCheck,
   CircleHelp,
   FileText,
   GraduationCap,
@@ -173,6 +176,80 @@ function ProjectedTaskList({
     <ol className="space-y-1.5" data-testid="project-workflow-task-list">
       {tasks.map((task) => {
         const selected = selectedTaskId === task.taskId;
+        if (task.targetKind === "student500_application") {
+          const status = task.student500Status?.status ?? "review";
+          const zh = locale.startsWith("zh");
+          const appearance = {
+            not_started: [
+              "bg-slate-100 text-slate-700",
+              "Not started",
+              "尚未开始",
+              Circle,
+            ],
+            in_progress: [
+              "bg-amber-50 text-amber-950",
+              "In progress",
+              "进行中",
+              Clock3,
+            ],
+            correction: [
+              "bg-red-50 text-red-950",
+              "Needs correction",
+              "需修改",
+              TriangleAlert,
+            ],
+            complete: [
+              "bg-emerald-50 text-emerald-950",
+              "Current preparation checks completed",
+              "本轮检查完成",
+              CheckCircle2,
+            ],
+            review: [
+              "bg-amber-100 text-amber-950",
+              "Review required",
+              "待核对",
+              ClipboardCheck,
+            ],
+          } as const;
+          const [color, en, chinese, Icon] = appearance[status];
+          return (
+            <li key={task.taskId}>
+              <button
+                aria-pressed={selected}
+                className={`flex min-h-11 w-full min-w-0 items-start gap-2 rounded-lg border px-2.5 py-2 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 focus-visible:ring-offset-1 ${color} ${selected ? "border-blue-700 ring-2 ring-blue-700" : "border-transparent"}`}
+                data-testid="project-workflow-navigation-task"
+                data-workflow-task-id={task.taskId}
+                data-business-status={status}
+                disabled={navigationBusy}
+                onClick={() => onSelectTask(task.taskId)}
+                type="button"
+              >
+                <Icon
+                  aria-hidden="true"
+                  className={`mt-0.5 size-4 shrink-0 ${status === "correction" ? "text-red-700" : status === "complete" ? "text-emerald-700" : status === "not_started" ? "text-slate-500" : "text-amber-700"}`}
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="block text-xs font-semibold leading-4">
+                    {copy.stepTitles[task.stepKey]}
+                  </span>
+                  <span className="mt-1 block break-words text-[10px] font-semibold leading-4">
+                    {zh ? chinese : en}
+                  </span>
+                  {status !== "complete" && (
+                    <span className="block break-words text-[10px] leading-4">
+                      {zh
+                        ? status === "correction"
+                          ? "核对并更正不一致的资料。"
+                          : taskStatus(task, locale)
+                        : (task.student500Status?.action ??
+                          taskStatus(task, locale))}
+                    </span>
+                  )}
+                </span>
+              </button>
+            </li>
+          );
+        }
         return (
           <li key={task.taskId}>
             <button

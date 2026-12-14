@@ -1,7 +1,9 @@
+import { navigationCheck } from "@/lib/student-500/navigation-status";
 import {
   isProjectDocumentActorAllowed,
   projectDocumentCatalogReadiness,
 } from "@/lib/project-documents/configured-runtime";
+import { currentPreparationCheck } from "@/lib/student-500/current-preparation-check";
 import "server-only";
 
 import { auth } from "@/app/(auth)/auth";
@@ -362,7 +364,29 @@ async function readStudent500(input: {
           applicationId: entry.applicationId,
           projectId: input.projectId,
         });
-        const progress = savedProgress?.get(entry.applicationId);
+        const saved = savedProgress?.get(entry.applicationId);
+        let progress: ProjectStateStudent500Input["savedProgress"] = saved;
+        if (saved && detail.status !== "archived") {
+          const check = await currentPreparationCheck({
+            ...input,
+            applicationId: entry.applicationId,
+          }).catch(() => null);
+          progress = { ...saved, navigationCheck: navigationCheck(check) };
+          if (check) {
+            progress = {
+              ...saved,
+              navigationCheck: navigationCheck(check),
+              english:
+                saved.english ||
+                check.requirements.some(
+                  (r) => r.id === "test" && r.applicability === "not_applicable"
+                ),
+              detailGaps: check.findings.map((f) =>
+                f.id === "course_dates" ? "course_date_conflict" : f.id
+              ),
+            };
+          }
+        }
         return {
           ...student500ProjectStateInput(detail),
           ...(progress ? { savedProgress: progress } : {}),

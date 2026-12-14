@@ -1,4 +1,7 @@
-import type { DocumentInterpretation } from "@/lib/project-documents/interpretation";
+import type {
+  ReviewedDocumentField,
+  DocumentInterpretation,
+} from "@/lib/project-documents/interpretation";
 import type { Student500PreparationDetails } from "./preparation-details";
 
 type Evidence = NonNullable<Student500PreparationDetails["evidence"]>[number];
@@ -19,6 +22,10 @@ export function evidenceCategories(
     english_result: "english",
     funding_declaration: "finance",
     study_plan: "study",
+    coe_record: "study",
+    passport: "identity",
+    family_relationship_record: "identity",
+    oshc: "other",
   };
   const category = typeCategories[proposal.documentType];
   if (category) categories.add(category);
@@ -59,6 +66,96 @@ export function evidenceCategories(
       categories.add("background");
   }
   return [...categories];
+}
+
+/** Matches supported fields and the interpreted document type for one exact version.
+ * These associations indicate relevance, not authenticity or legal sufficiency. */
+export function matchingRequirements(
+  proposal: DocumentInterpretation | undefined,
+  fields: readonly ReviewedDocumentField[]
+): string[] {
+  if (!proposal || proposal.subject === "other_or_unclear") return [];
+  const has = (...keys: string[]) =>
+    fields.some(
+      (field) =>
+        field.suggestionStatus === "supported" && keys.includes(field.key)
+    );
+  const applicant = proposal.subject === "applicant";
+  const result: string[] = [];
+  if (
+    applicant &&
+    ["resume", "qualification", "transcript"].includes(proposal.documentType) &&
+    has(
+      "education_record",
+      "education_institution",
+      "qualification",
+      "education_period"
+    )
+  )
+    result.push("education");
+  if (
+    applicant &&
+    proposal.documentType === "resume" &&
+    has("employment_record", "employer", "employment_role", "employment_period")
+  )
+    result.push("employment_support");
+  if (
+    applicant &&
+    proposal.documentType === "resume" &&
+    has(
+      "education_record",
+      "employment_record",
+      "education_institution",
+      "qualification",
+      "employer",
+      "employment_role"
+    )
+  )
+    result.push("gs_support");
+  if (
+    applicant &&
+    proposal.documentType === "passport" &&
+    has("passport_number", "passport_name")
+  )
+    result.push("identity");
+  if (
+    applicant &&
+    proposal.documentType === "coe_record" &&
+    has("coe_reference")
+  )
+    result.push("course");
+  if (
+    applicant &&
+    proposal.documentType === "english_result" &&
+    has("english_overall")
+  )
+    result.push("test");
+  if (proposal.documentType === "funding_declaration" && has("available_funds"))
+    result.push("funds");
+  if (
+    proposal.documentType === "family_relationship_record" &&
+    has("family_relationship")
+  )
+    result.push("family");
+  if (
+    proposal.documentType === "funding_declaration" &&
+    fields.some(
+      (field) =>
+        field.suggestionStatus === "supported" &&
+        field.key === "sponsor_relationship" &&
+        ["parent", "mother", "father", "spouse", "partner", "child"].includes(
+          field.value.trim().toLowerCase()
+        )
+    )
+  )
+    result.push("family");
+  if (
+    applicant &&
+    proposal.documentType === "oshc" &&
+    has("oshc_policy", "oshc_provider")
+  )
+    result.push("cover");
+  return result;
 }
 
 export function combineEvidence(

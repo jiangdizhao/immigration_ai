@@ -38,6 +38,10 @@ export const interpretationFieldLabels = {
   employment_role: ["Work role", "工作岗位"],
   employment_period: ["Employment period", "工作期间"],
   sponsor_relationship: ["Financial supporter", "资金支持人与申请人的关系"],
+  family_relationship: [
+    "Family relationship stated in the document",
+    "文件所述家庭关系",
+  ],
   available_funds: ["Reported funds", "申报的可用资金"],
   funds_source: ["Source of funds", "资金来源"],
   tuition_budget: ["Tuition budget", "学费预算"],
@@ -77,6 +81,7 @@ export const interpretationDocumentLabels = {
   study_plan: ["Study plan", "学习计划"],
   coe_record: ["Offer or CoE record", "录取或 CoE 记录"],
   passport: ["Passport information", "护照资料"],
+  family_relationship_record: ["Family relationship record", "家庭关系证明"],
   oshc: ["OSHC record", "OSHC 记录"],
   other: ["Other document", "其他文件"],
 } as const;
@@ -145,6 +150,8 @@ export function canReviewInterpretationField(
   key: InterpretationFieldKey
 ) {
   if (key.startsWith("passport_")) return document.documentType === "passport";
+  if (key === "family_relationship")
+    return document.documentType === "family_relationship_record";
   if (key.startsWith("oshc_")) return document.documentType === "oshc";
   if (
     [

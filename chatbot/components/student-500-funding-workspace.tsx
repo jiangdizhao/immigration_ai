@@ -76,6 +76,7 @@ export function Student500FundingWorkspace({
       <label className="block">
         {text("Evidence route to prepare", "拟准备的证明路径")}
         <select
+          data-testid="student500-field-fundingPath"
           className={inputClass}
           disabled={disabled}
           onChange={(event) =>
@@ -99,8 +100,8 @@ export function Student500FundingWorkspace({
         <div className="space-y-2">
           <p>
             {text(
-              "Check official government evidence of a parent’s, spouse’s or de facto partner’s personal income. The reference is AUD 87,856 without secondary applicants or AUD 102,500 with them. The documents and stated income must meet the 12-month rules.",
-              "请核对父母、配偶或事实伴侣的政府个人收入证明。没有副申请人时参考 87,856 澳元，有副申请人时参考 102,500 澳元。证明签发及收入期间须符合 12 个月规则。"
+              "Check the government income record for the eligible parent or partner. Confirm the applicable current income reference and required evidence period against the official source.",
+              "请核对符合要求的父母或伴侣的政府收入证明，并通过官方来源确认当前适用的收入参考及证明期间。"
             )}
           </p>
           <label className="block">
@@ -315,13 +316,13 @@ export function Student500FundingWorkspace({
           {text("Add funding contribution", "添加资金来源")}
         </button>
       ) : null}
-      <div
+      <details
         className="space-y-2 rounded bg-slate-50 p-2"
         data-testid="student500-funding-guidance"
       >
-        <p className="font-medium">
-          {text("Supporting material to consider", "可准备的支持材料")}
-        </p>
+        <summary className="cursor-pointer font-medium">
+          {text("Supporting material", "支持材料")}
+        </summary>
         {items.length === 0 ? (
           <p>
             {text(
@@ -370,15 +371,15 @@ export function Student500FundingWorkspace({
             )}
           </p>
         ) : null}
-        {needsAccount ? (
-          <p className="text-amber-950">
-            {text(
-              "Clarify the account holder, currency and actual access before comparing funds.",
-              "比较资金前，请确认账户持有人、币种及实际支配权限。"
-            )}
-          </p>
-        ) : null}
-      </div>
+      </details>
+      {needsAccount ? (
+        <p className="text-amber-950">
+          {text(
+            "Clarify the account holder, currency and actual access before comparing funds.",
+            "比较资金前，请确认账户持有人、币种及实际支配权限。"
+          )}
+        </p>
+      ) : null}
     </section>
   );
 }

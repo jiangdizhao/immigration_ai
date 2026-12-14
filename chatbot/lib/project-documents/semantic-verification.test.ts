@@ -463,3 +463,34 @@ test("provisional suggestions remain separate from supported knowledge through t
     []
   );
 });
+
+test("unchanged customer confirmation keeps a supported document value distinguishable from a correction", () => {
+  const verification: NonNullable<Parameters<typeof reviewedInterpretationFields>[2]> = {
+    status: "completed",
+    outcomes: ["supported", "supported", "supported", "supported"],
+  };
+  const accepted = reviewedInterpretationFields(
+    proposal,
+    [{ index: 0, decision: "accept", value: "North Institute" }],
+    verification,
+    true,
+    true
+  );
+  assert.equal(
+    accepted.find((field) => field.key === "education_institution")
+      ?.suggestionStatus,
+    "supported"
+  );
+  const corrected = reviewedInterpretationFields(
+    proposal,
+    [{ index: 0, decision: "accept", value: "Another Institute" }],
+    verification,
+    true,
+    true
+  );
+  assert.notEqual(
+    corrected.find((field) => field.key === "education_institution")
+      ?.suggestionStatus,
+    "supported"
+  );
+});

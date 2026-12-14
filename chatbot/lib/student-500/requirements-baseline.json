@@ -1,0 +1,767 @@
+{
+  "version": "baseline-2026-12-14",
+  "reviewedOn": "2026-12-14",
+  "sources": {
+    "S01": {
+      "title": "[S01] Home Affairs：Student 500，Eligibility / Step by step",
+      "url": "https://immi.homeaffairs.gov.au/visas/getting-a-visa/visa-listing/student-500"
+    },
+    "S02": {
+      "title": "[S02] Home Affairs：Document Checklist Tool",
+      "url": "https://immi.homeaffairs.gov.au/visas/web-evidentiary-tool"
+    },
+    "S03": {
+      "title": "[S03] Home Affairs：Checklist 的适用范围与课程包说明",
+      "url": "https://immi.homeaffairs.gov.au/visas/getting-a-visa/visa-listing/student-500/disclaimer-for-document-checklist"
+    },
+    "S04": {
+      "title": "[S04] Home Affairs：2026-10-02 学生签申请新规事实说明",
+      "url": "https://immi.homeaffairs.gov.au/Visa-subsite/files/changes-to-student-visa-applications-factsheet.pdf"
+    },
+    "S05": {
+      "title": "[S05] LIN 26/102：限制境内申请的签证类别，s6",
+      "url": "https://www.legislation.gov.au/F2026L01348/asmade/2026-10-01/text/original/epub/OEBPS/document_1/document_1.html"
+    },
+    "S06": {
+      "title": "[S06] Migration Regulations 1994：reg 2.07AF、Schedule 1 item 1222；2026-11-13 合编",
+      "url": "https://www.legislation.gov.au/F1996B03551/2026-11-13/2026-11-13/text/original/epub/OEBPS/document_1/document_1.html"
+    },
+    "S07": {
+      "title": "[S07] LIN 20/158：2026-10-02 合编，ss16–23，境内及家庭例外",
+      "url": "https://www.legislation.gov.au/F2020L00955/2026-10-02/2026-10-02/text/original/epub/OEBPS/document_1/document_1.html"
+    },
+    "S08": {
+      "title": "[S08] Home Affairs：家庭成员新规",
+      "url": "https://immi.homeaffairs.gov.au/visas/getting-a-visa/visa-listing/changes-to-student-visa-application-rules-500-590/family-members"
+    },
+    "S09": {
+      "title": "[S09] Home Affairs：在澳申请新规",
+      "url": "https://immi.homeaffairs.gov.au/visas/getting-a-visa/visa-listing/changes-to-student-visa-application-rules-500-590/applying-in-australia"
+    },
+    "S10": {
+      "title": "[S10] Home Affairs：未满 18 岁的监护、同意和福利安排",
+      "url": "https://immi.homeaffairs.gov.au/visas/getting-a-visa/visa-listing/student-500/welfare-arrangements-students-under-18"
+    },
+    "S11": {
+      "title": "[S11] LIN 25/090：英语考试、豁免及新旧分数表；2025-08-07 生效",
+      "url": "https://www.legislation.gov.au/F2025L00906/asmade/2025-08-06/text/original/epub/OEBPS/document_1/document_1.html"
+    },
+    "S12": {
+      "title": "[S12] LIN 19/198：资金能力 ss6、10、11；最新合编 2024-05-10",
+      "url": "https://www.legislation.gov.au/F2019L01366/2024-05-10/2024-05-10/text/original/epub/OEBPS/document_1/document_1.html"
+    },
+    "S13": {
+      "title": "[S13] Home Affairs：Genuine Student requirement",
+      "url": "https://immi.homeaffairs.gov.au/visas/getting-a-visa/visa-listing/student-500/genuine-student-requirement"
+    },
+    "S14": {
+      "title": "[S14] PrivateHealth.gov.au：OSHC、Medicare 与特殊安排",
+      "url": "https://privatehealth.gov.au/health_insurance/overseas/overseas_student_health_cover.htm"
+    },
+    "S15": {
+      "title": "[S15] Home Affairs：体检、HAP ID 与提前体检",
+      "url": "https://immi.homeaffairs.gov.au/help-support/meeting-our-requirements/health/arrange-your-health-examinations"
+    },
+    "S16": {
+      "title": "[S16] Home Affairs：品行要求及警察证明",
+      "url": "https://immi.homeaffairs.gov.au/help-support/meeting-our-requirements/character/"
+    },
+    "S17": {
+      "title": "[S17] Home Affairs：ImmiAccount 附件格式、大小与上传规则",
+      "url": "https://immi.homeaffairs.gov.au/help-support/applying-online-or-on-paper/online/attach-documents-to-your-application"
+    },
+    "S18": {
+      "title": "[S18] Home Affairs：Australian Values Statement",
+      "url": "https://immi.homeaffairs.gov.au/help-support/meeting-our-requirements/australian-values"
+    },
+    "S19": {
+      "title": "[S19] Home Affairs：学生签通常停留期限及 OSHC 关联",
+      "url": "https://immi.homeaffairs.gov.au/visas/getting-a-visa/visa-listing/student-500/length-of-stay"
+    },
+    "S20": {
+      "title": "[S20] Migration Regulations 1994：500.213–500.217、500.315；2026-11-13 合编",
+      "url": "https://www.legislation.gov.au/F1996B03551/2026-11-13/2026-11-13/text/original/epub/OEBPS/document_2/document_2.html"
+    },
+    "S21": {
+      "title": "[S21] Home Affairs：Form 80，按处理办公室要求填写",
+      "url": "https://immi.homeaffairs.gov.au/form-listing/forms/80.pdf"
+    },
+    "S22": {
+      "title": "[S22] Home Affairs：英语考试形式与通用要求",
+      "url": "https://immi.homeaffairs.gov.au/help-support/meeting-our-requirements/english-language"
+    },
+    "S23": {
+      "title": "[S23] Home Affairs：Form 1229，未成年人父母同意及身份支持文件",
+      "url": "https://immi.homeaffairs.gov.au/form-listing/forms/1229.pdf"
+    }
+  },
+  "requirements": [
+    {
+      "id": "route",
+      "step": "student500_planning",
+      "title": "申请路径",
+      "information": "当前国家与合法身份；拟递交日期及所在地；首次/再次学生签；是否曾持学生签。",
+      "evidence": "主要是填写。规划用的预计入境日和停留截止日用于保险、资金及福利安排；不统一要求购票证明。",
+      "condition": "always",
+      "sources": [
+        "S01",
+        "S04",
+        "S05",
+        "S06",
+        "S07",
+        "S09"
+      ]
+    },
+    {
+      "id": "current_visa",
+      "step": "student500_planning",
+      "title": "当前签证",
+      "information": "在澳时：subclass、stream、主/附属身份、到期日、签证条件及 substantive visa 状态。",
+      "evidence": "批准信或 VEVO 信息用于核对；这是系统核查证据，不是所有申请人的统一官方必传附件。",
+      "condition": "onshore",
+      "sources": [
+        "S01",
+        "S04",
+        "S05",
+        "S06",
+        "S07",
+        "S09"
+      ]
+    },
+    {
+      "id": "exceptions",
+      "step": "student500_planning",
+      "title": "历史及例外",
+      "information": "澳洲及他国签证、拒签、取消、逾期/违反条件；过去 10 年旅行记录；需要时记录复审决定。",
+      "evidence": "有相关事件时补决定书、通知与解释。境内再申请者还需明确其适用例外及依据。",
+      "condition": "unknown",
+      "sources": [
+        "S01",
+        "S04",
+        "S05",
+        "S06",
+        "S07",
+        "S09"
+      ]
+    },
+    {
+      "id": "identity",
+      "step": "student500_identity",
+      "title": "身份及联系",
+      "information": "护照姓名、性别、出生日期/地点、国籍、护照号码/签发/到期、其他护照/国籍/身份证、曾用名；住址、通讯地址、电话、邮箱。",
+      "evidence": "护照个人资料页；持有的身份证明按清单提供；改名才补改名依据。联系地址主要填表，不统一强制水电账单。",
+      "condition": "always",
+      "sources": [
+        "S01",
+        "S08",
+        "S10",
+        "S23"
+      ]
+    },
+    {
+      "id": "family",
+      "step": "student500_identity",
+      "title": "家庭与关系",
+      "information": "婚姻状态；家庭单位成员的姓名、生日、国籍、关系及是否申请；按表单填写父母、兄弟姐妹情况。",
+      "evidence": "配偶/伴侣关系、出生、收养或监护证据按实际情况提供。非随行家庭单位成员仍须声明；父母兄弟姐妹信息不等于其具有附属申请资格。",
+      "condition": "family",
+      "sources": [
+        "S01",
+        "S08",
+        "S10",
+        "S23"
+      ]
+    },
+    {
+      "id": "minors",
+      "step": "student500_identity",
+      "title": "随行及未成年",
+      "information": "逐人所在地、当前签证、年龄；是否符合随行例外；未成年时父母同意与在澳福利安排。",
+      "evidence": "按路径提供 1229/法定声明、单独监护证明，以及 CAAW、157N、AASES 或政府支持函。父母同意与福利安排分别核对。",
+      "condition": "minor",
+      "sources": [
+        "S01",
+        "S08",
+        "S10",
+        "S23"
+      ]
+    },
+    {
+      "id": "representative",
+      "step": "student500_identity",
+      "title": "学校及代理",
+      "information": "学龄随行孩子的学习安排；是否聘请专业人士或指定收件人。",
+      "evidence": "随行学龄孩子拟停留超过 3 个月时，核对学校入学/教育安排。代理关系适用时用 956；仅授权收信可能用 956A，按实际表单和清单提供。",
+      "condition": "unknown",
+      "sources": [
+        "S01",
+        "S08",
+        "S10",
+        "S23"
+      ]
+    },
+    {
+      "id": "course",
+      "step": "student500_study",
+      "title": "课程资料",
+      "information": "院校、课程名、教育类别、CRICOS provider/course code、CoE code、起止日期；所有课程及顺序；费用与已付款。",
+      "evidence": "普通路径为 CRICOS 登记的全日制课程；递交时提供所有适用课程 CoE，决定时仍须有效。Offer 不作普遍替代；CoE 取消或课程已结束时重新核对。",
+      "condition": "always",
+      "sources": [
+        "S01",
+        "S02",
+        "S07"
+      ]
+    },
+    {
+      "id": "special_course",
+      "step": "student500_study",
+      "title": "特殊学习路径",
+      "information": "DFAT/Defence、secondary exchange、论文评阅等特殊情况。",
+      "evidence": "分别使用政府支持函、AASES、院校要求留澳论文评阅的信等适用替代证据。",
+      "condition": "unknown",
+      "sources": [
+        "S01",
+        "S02",
+        "S07"
+      ]
+    },
+    {
+      "id": "progression",
+      "step": "student500_study",
+      "title": "课程升级/研究",
+      "information": "前课及后课的 AQF、完成状态和院校类型；院校 default/延长情况；研究主题。",
+      "evidence": "依赖境内 course progression 时需前课完成证明。研究学生需研究题目资料及 CV。日期和课程名称应与其他步骤一致。",
+      "condition": "unknown",
+      "sources": [
+        "S01",
+        "S02",
+        "S07"
+      ]
+    },
+    {
+      "id": "education",
+      "step": "student500_education",
+      "title": "教育",
+      "information": "最高学历、历次相关学习/培训的院校、国家、专业、起止和完成状态；全部澳洲学习及转课/转校情况。",
+      "evidence": "按实际状态关联成绩单、学历/完成证书或在读证明。不是每人都必须同时提供所有种类。课程升级例外的完成证据具有独立必要性。",
+      "condition": "always",
+      "sources": [
+        "S01",
+        "S13"
+      ]
+    },
+    {
+      "id": "employment",
+      "step": "student500_education",
+      "title": "工作及空档",
+      "information": "离校后的工作、学习、待业等时间线；当前/最近雇主、地址、岗位、起止及可联系证明人。",
+      "evidence": "与所述经历相关的合同、工资单、雇主证明或自雇资料；无工作经历可明确填写，不要求虚构工作证明。",
+      "condition": "always",
+      "sources": [
+        "S01",
+        "S13"
+      ]
+    },
+    {
+      "id": "employment_support",
+      "step": "student500_education",
+      "title": "支持材料",
+      "information": "换课原因、学业进展、澳洲学年内超过两个月的学习空档及未来职业方向。",
+      "evidence": "有对应事实才补解释/证据。普通申请的 CV 是可用支持材料；研究申请另有 CV 要求。",
+      "condition": "employment",
+      "sources": [
+        "S01",
+        "S13"
+      ]
+    },
+    {
+      "id": "english_route",
+      "step": "student500_english",
+      "title": "适用路线",
+      "information": "护照/国籍、所有课程类别和授课语言；考试或豁免路线；个人清单是否要求随递交提供。",
+      "evidence": "先核对适用性。暂不要求附成绩不等于英语条件不适用；豁免事实也需要相应依据。",
+      "condition": "always",
+      "sources": [
+        "S01",
+        "S02",
+        "S11",
+        "S22"
+      ]
+    },
+    {
+      "id": "test",
+      "step": "student500_english",
+      "title": "考试",
+      "information": "考试名、考试日、形式/地点、成绩、报告编号；ELICOS 周数与开课日；foundation / eligible pathway 信息。",
+      "evidence": "适用考试成绩报告；LANGUAGECERT Academic 需 certificate 和 report。降分路径用 CoE/课程资料证明。",
+      "condition": "test",
+      "sources": [
+        "S01",
+        "S02",
+        "S11",
+        "S22"
+      ]
+    },
+    {
+      "id": "exemption",
+      "step": "student500_english",
+      "title": "豁免",
+      "information": "符合规定的国籍、学校/ELICOS/非英语/研究课程、政府资助/交换，或规定的英语学习经历。",
+      "evidence": "护照、CoE/课程说明、AASES/支持函，或成绩/完成/英语授课证据，按豁免类型选择。",
+      "condition": "exemption",
+      "sources": [
+        "S01",
+        "S02",
+        "S11",
+        "S22"
+      ]
+    },
+    {
+      "id": "budget",
+      "step": "student500_finance",
+      "title": "事实及预算",
+      "information": "资金来源与持有人；资助关系；停留时间；剩余学费和已付款；共同申请的人数、子女和学校费；旅行费及其他在澳家庭成员支持需要。",
+      "evidence": "相关事实应填写。是否要随递交附资金证据，以个人清单及 ImmiAccount 要求为准；官方仍可后续要求。",
+      "condition": "always",
+      "sources": [
+        "S01",
+        "S12",
+        "S20"
+      ]
+    },
+    {
+      "id": "funds",
+      "step": "student500_finance",
+      "title": "资金路线",
+      "information": "金融机构存款、金融机构/政府贷款、奖学金或其他资金支持，可按实际组合。",
+      "evidence": "相应存款/账户交易、贷款合同/放款或奖学金决定；必要时证明来源、关系和真实可支配性。单日余额不足以说明积累来源。",
+      "condition": "funds",
+      "sources": [
+        "S01",
+        "S12",
+        "S20"
+      ]
+    },
+    {
+      "id": "income",
+      "step": "student500_finance",
+      "title": "收入替代路线",
+      "information": "父母、配偶或 de facto 的前 12 个月个人年收入。",
+      "evidence": "递交前 12 个月内签发的政府收入文件，如税务评估。银行流水或雇主信不能替代本路线的政府文件。两位父母均工作时，可按官网口径考虑合并收入。",
+      "condition": "income",
+      "sources": [
+        "S01",
+        "S12",
+        "S20"
+      ]
+    },
+    {
+      "id": "deductions",
+      "step": "student500_finance",
+      "title": "特殊及抵扣",
+      "information": "AASES/DFAT/Defence；已付学费；学龄子女实际免学费资格。",
+      "evidence": "支持函/AASES 按特殊路线使用；随行家庭也需满足对应资金/支持要求。扣除已付学费需收据或 CoE 依据；不能凭口头说已付。",
+      "condition": "unknown",
+      "sources": [
+        "S01",
+        "S12",
+        "S20"
+      ]
+    },
+    {
+      "id": "cover",
+      "step": "student500_other",
+      "title": "OSHC",
+      "information": "安排人、保险公司、起止日期、受保人/单人或家庭保障；本人/代理安排时保单号。",
+      "evidence": "保单、保险确认或学校安排的有效依据。学校安排时不把保单号设为必填。声称特殊豁免者提供对应资格依据。",
+      "condition": "always",
+      "sources": [
+        "S02",
+        "S14",
+        "S15",
+        "S16",
+        "S19",
+        "S21"
+      ]
+    },
+    {
+      "id": "health",
+      "step": "student500_other",
+      "title": "健康声明",
+      "information": "逐项健康声明；相关病史/接触/预计医疗照护及在医疗、养老、残障或托幼领域的工作学习；既往体检情况，如已有 HAP ID 则填写。",
+      "evidence": "有官方体检/补查要求时记录转介、检查项目、期限和完成进度；符合条件也可提前体检。不是统一要求上传医院体检报告。",
+      "condition": "always",
+      "sources": [
+        "S02",
+        "S14",
+        "S15",
+        "S16",
+        "S19",
+        "S21"
+      ]
+    },
+    {
+      "id": "character",
+      "step": "student500_other",
+      "title": "品行声明",
+      "information": "指控/定罪、保护令、通缉、儿童性犯罪、刑事/暴力组织、安全/战争罪、军警服役和训练、偷渡贩运、遣返逾期及政府债务等适用问题。",
+      "evidence": "有相关事实时补说明、法院/服役等证据；Police Certificate、Form 80/1221 等按个案清单或官方要求触发。",
+      "condition": "always",
+      "sources": [
+        "S02",
+        "S14",
+        "S15",
+        "S16",
+        "S19",
+        "S21"
+      ]
+    },
+    {
+      "id": "gs_core",
+      "step": "student500_gs",
+      "title": "四个基本问题",
+      "information": "当前家庭/社区/就业/经济情况；为何在澳读该课程和选该院校并理解学习生活要求；课程对未来的价值；其他相关信息。",
+      "evidence": "首先是表内回答。英文，每题最多 150 词；官方偏好直接在表内回答，而非另附一篇独立 GS 声明。",
+      "condition": "always",
+      "sources": [
+        "S13"
+      ]
+    },
+    {
+      "id": "gs_extra",
+      "step": "student500_gs",
+      "title": "附加问题",
+      "information": "曾持学生签证，或在澳由非学生签证申请时，提供对应附加说明。",
+      "evidence": "关联此前学习、转课/转校、进展、间隔和签证记录。不能只检查“当前境内非 500”而漏掉曾持学生签的人。",
+      "condition": "prior_visa",
+      "sources": [
+        "S13"
+      ]
+    },
+    {
+      "id": "gs_support",
+      "step": "student500_gs",
+      "title": "支持证据",
+      "information": "每项重要事实与第 1–7 步已确认信息对应。",
+      "evidence": "按实际内容复用 CoE、学历、工作、家庭、经济等证据。未来工作 offer 只是可能的支持材料，不是人人必交。",
+      "condition": "always",
+      "sources": [
+        "S13"
+      ]
+    },
+    {
+      "id": "personal_list",
+      "step": "student500_review",
+      "title": "个人清单",
+      "information": "重新确认护照国、最终主课程院校、申请日期/地点、特殊类别、随行资格及当前官方附件清单。",
+      "evidence": "核对前述文件和个案要求；不新增一份所谓“递交前检查证明”。英语/资金若在清单中要求随递交附上，应按时提供。",
+      "condition": "always",
+      "sources": [
+        "S01",
+        "S02",
+        "S03",
+        "S17",
+        "S18"
+      ]
+    },
+    {
+      "id": "consistency",
+      "step": "student500_review",
+      "title": "一致与可用",
+      "information": "身份、家庭、课程、时间线、资金、保险和 GS 一致；文件完整、可读、有效；译文与原件对应。",
+      "evidence": "非英文材料提供英文翻译并保留原文。一般线上申请不统一要求公证/认证；特定正式要求另行处理。",
+      "condition": "always",
+      "sources": [
+        "S01",
+        "S02",
+        "S03",
+        "S17",
+        "S18"
+      ]
+    },
+    {
+      "id": "declarations",
+      "step": "student500_review",
+      "title": "本人声明",
+      "information": "申请人阅读并确认真实、完整、签证条件及适用的 Australian Values Statement；确认待办和正式递交/付款状态。",
+      "evidence": "声明通常在表内完成。系统生成摘要、检查完成或资料包，不替代本人声明、正式上传递交和费用支付。",
+      "condition": "always",
+      "sources": [
+        "S01",
+        "S02",
+        "S03",
+        "S17",
+        "S18"
+      ]
+    },
+    {
+      "id": "scope",
+      "step": "student500_package",
+      "title": "确认范围",
+      "information": "使用第 1–9 步已确认的信息、文件版本和未解决事项。",
+      "evidence": "原则上不再索取新的个人材料；用户需确认导出的是当前版本。",
+      "condition": "always",
+      "sources": [
+        "S17"
+      ]
+    },
+    {
+      "id": "package",
+      "step": "student500_package",
+      "title": "生成成果",
+      "information": "申请信息摘要、GS 按题回答、文件索引、原始证据与译文、未完成事项、生成日期。",
+      "evidence": "这些是本项目交接材料。可生成便于审阅的 Word/PDF 和下载 ZIP；它们不是官方新增必交文件。",
+      "condition": "always",
+      "sources": [
+        "S17"
+      ]
+    },
+    {
+      "id": "handoff",
+      "step": "student500_package",
+      "title": "正式上传",
+      "information": "按申请人及证据类别逐件上传官方接受的文件。",
+      "evidence": "普通文件每件最多 5 MB；数码照片 70 KB–3.5 MB；多数申请每人最多 60 件。PDF 不得加密/受保护；ZIP 不在官方支持格式清单中。",
+      "condition": "always",
+      "sources": [
+        "S17"
+      ]
+    }
+  ],
+  "referenceTables": {
+    "onshore": [
+      [
+        "境内进一步申请类别",
+        "需核对的关键条件"
+      ],
+      [
+        "完成主课程",
+        "申请时持 500；原主课或同院校且符合签证条件的替代主课已开始未完成；在相应原 CoE 结束日之后最多 12 个月内完成。收集原/新 CoE 和院校进度说明。"
+      ],
+      [
+        "DFAT / Defence",
+        "相应政府资助身份与支持函。"
+      ],
+      [
+        "博士",
+        "申请时已注册通往 doctoral degree 的课程。研究硕士不自动适用博士例外。"
+      ],
+      [
+        "中小学",
+        "学校课程、年级、年龄；联动未成年福利安排。"
+      ],
+      [
+        "课程升级",
+        "已完成原主课或符合原签证条件的替代主课；最多一门未来课程。有 AQF 的升至更高 AQF，前课为高等教育时后课也须为高等教育机构提供的高等教育课程；无 AQF 的升至有 AQF，或学校毕业后升至无 AQF 的相应分支。"
+      ],
+      [
+        "院校 default",
+        "default 当天在读；因此未完成课程；在 default 后十二个月内申请，且未曾因同次 default 申请。收集通知、日期、当时 CoE 和后续安排。"
+      ]
+    ],
+    "englishFrom20250807": [
+      [
+        "考试",
+        "标准",
+        "B 档",
+        "C 档"
+      ],
+      [
+        "IELTS Academic / General Training",
+        "6.0",
+        "5.5",
+        "5.0"
+      ],
+      [
+        "PTE Academic",
+        "47",
+        "39",
+        "31"
+      ],
+      [
+        "TOEFL iBT",
+        "67",
+        "51",
+        "37"
+      ],
+      [
+        "C1 Advanced",
+        "161",
+        "不接受此降分档",
+        "不接受此降分档"
+      ],
+      [
+        "CELPIP General",
+        "7",
+        "6",
+        "5"
+      ],
+      [
+        "LANGUAGECERT Academic",
+        "61",
+        "54",
+        "46"
+      ],
+      [
+        "MET",
+        "53",
+        "49",
+        "44"
+      ],
+      [
+        "OET",
+        "1210",
+        "1090",
+        "1020"
+      ]
+    ],
+    "englishBefore20250807": [
+      [
+        "考试",
+        "标准",
+        "B 档",
+        "C 档"
+      ],
+      [
+        "IELTS",
+        "6.0",
+        "5.5",
+        "5.0"
+      ],
+      [
+        "PTE Academic",
+        "50",
+        "42",
+        "36"
+      ],
+      [
+        "TOEFL iBT",
+        "64",
+        "46",
+        "35"
+      ],
+      [
+        "Cambridge CAE",
+        "169",
+        "162",
+        "154"
+      ],
+      [
+        "OET",
+        "各项至少 B",
+        "各项至少 B",
+        "各项至少 B"
+      ]
+    ],
+    "funds": [
+      [
+        "项目",
+        "当前金额或规则（AUD）"
+      ],
+      [
+        "主申生活费",
+        "29,710 / 年"
+      ],
+      [
+        "配偶或 de facto",
+        "10,394 / 年"
+      ],
+      [
+        "每名子女生活费",
+        "4,449 / 年"
+      ],
+      [
+        "每名学龄子女学校费",
+        "13,502 / 年；符合法定类别且政府学校实际免学费时可按零计"
+      ],
+      [
+        "学费",
+        "首十二个月或不足十二个月的剩余学费，减有证据的已付款；境内课程已开始时从递交日计算相应期间。"
+      ],
+      [
+        "不足一年",
+        "生活费及相关学校费按年金额 ÷ 365 × 适用天数。"
+      ],
+      [
+        "旅行",
+        "计入本人及适用家庭成员旅行费用；旅行预算与生活费、学费分别记录。"
+      ],
+      [
+        "收入替代路线",
+        "无共同附属申请：87,856 / 年；有共同附属申请：102,500 / 年；须符合政府收入文件与收入期间要求。"
+      ]
+    ],
+    "coverDates": [
+      [
+        "课程情况",
+        "官方通常停留安排"
+      ],
+      [
+        "至少十个月，11–12 月结束",
+        "通常到下一年 3 月 15 日。"
+      ],
+      [
+        "至少十个月，1–10 月结束",
+        "通常课程结束后再两个月。"
+      ],
+      [
+        "不足十个月",
+        "通常课程结束后再一个月。"
+      ],
+      [
+        "研究型研究生",
+        "通常在对应常规期限基础上再增加六个月，用于论文评阅。"
+      ]
+    ]
+  },
+  "qualifications": [
+    "附录 A：申请路径与家庭分支",
+    "以下分支用于确定需要进一步收集的事实与证据。复杂身份、过渡规则及合法停留问题保留专业核对，不能只凭文件数量自动通过。",
+    "签证类别：现行限制境内申请的名单包括 400、407、408、417、457、462、482、485、600、601、602、651、771、988；403 仅指定 Domestic Worker 外交/领事 stream；995 是指定主申请人范围。500 附属转主申也受限制。须按 subclass、stream、主附身份核对，不只读取“签证名称”。",
+    "课程打包：境内进一步申请并非凡符合例外就可打包；官网列出的允许类别包括中小学、博士和 provider default。课程升级路径只有一门未来课程。课程衔接间隔属于需核对事项，不能仅凭天数忽略正常学年/招生安排。",
+    "依据：[S05]；[S06]；[S07]；[S09]",
+    "家庭分支需保存的条件",
+    "博士、DFAT/Defence、全额外国政府资助、指定国籍、既有家属续签/过渡安排是不同依据。外国政府资助须覆盖该申请一门课程的全部费用，或多门课程每门均为全额资助；普通大学奖学金不等同此例外。",
+    "资格分开核对：指定国家或全额外国政府资助的家属例外，不单独产生在澳递交资格；主申请人和在澳家属仍须分别符合境内申请条件。",
+    "指定国家：密克罗尼西亚联邦、斐济、基里巴斯、瑙鲁、帕劳、巴布亚新几内亚、马绍尔群岛、萨摩亚、所罗门群岛、汤加、图瓦卢、瓦努阿图、东帝汶，以及文莱、柬埔寨、印度尼西亚、老挝、马来西亚、缅甸、菲律宾、新加坡、泰国、越南。东帝汶在官网与法规中的分组位置不同，不应重复或漏掉。",
+    "既有家属：保存主申和家属当前 500 主/附身份、对应关系、是否在澳、2026-10-02 前持签/递交及后续获签日期；在澳出生孩子还需出生与父母身份事实。完成课程或 provider default 的既有家庭分支与一般过渡保护分别核对。",
+    "共同条件：家属申请必须与主申请同时、同地合并；家属在澳时还要核查其自身申请资格。附属孩子应未婚且未满 18 岁，接近 18 岁的须考虑决定时年龄。获签后的 subsequent entrant 不能作为新申请的默认后续路径。",
+    "依据：[S01]；[S06]；[S07]；[S08]",
+    "学校学生：一般申请时至少 6 岁；开始 Year 9/10/11/12 时分别须未满 17/18/19/20 岁，适用交换学生的条文例外另核。学龄附属孩子拟停留超过三个月时需要教育安排证据。",
+    "依据：[S20]",
+    "未成年支持文件：1229/父母同意应关联显示父母姓名的出生证明及同意人的官方身份证明，至少一份父母身份证明应含签名；照片要求按适用清单核对。1229 表本身列明 certified copies，应作为特定表单要求核对。选择 157N 时，还需监护人护照、关系和在澳身份依据；非父母/法定监护人的提名人按要求补警察证明，不能仅凭一张表判齐全。",
+    "依据：[S10]；[S23]",
+    "附录 B：英语规则的版本与替代",
+    "以下分数是 Student 500 签证相关门槛；不覆盖院校自身入学标准。列 B 适用于符合法定条件的至少十周 ELICOS、standard/extended foundation 或指定 eligible pathway；列 C 适用于符合法定条件的至少二十周 ELICOS。",
+    "2025-08-07 当日及之后考试",
+    "2025-08-06 及之前考试",
+    "依据：[S11]",
+    "豁免类别：规定五国（英、美、加、新西兰、爱尔兰）公民且持有效相应护照；规定单一非英语/ELICOS/学校/研究生研究课程；DFAT/Defence/交换；在规定七国（上述五国加澳洲、南非）成功完成至少五年以英语授课的学习；或近两年符合条文的澳洲英语授课高中毕业资格、Certificate IV 及以上课程的实质部分。保留完成时间、授课语言、签证身份和证明，按具体条款核对。",
+    "ELICOS 时间条件：现行 s6(3) 的十周路径关注搭配主课的 ELICOS 在递交后开课；s6(4) 的二十周路径关注搭配的主课在递交后开课。旧考试过渡规则另按 s8 判断。指定 pathway 以法令 Schedule 2 的 CRICOS course code 匹配。",
+    "有效性：成绩随递交提供，以递交前两年为窗口；未随递交提供，以决定前两年为窗口。考试日在 2025-08-07 前后决定使用哪张表，不能把所有旧成绩延长成三年有效。",
+    "考试方式：不接受整场居家/远程监考版本。2026-01-21 起 TOEFL 报名需选择 Taking TOEFL for Australia；2023-07-26 至 2024-05-04 的 TOEFL 不接受。2024-02-12 至 2025-08-06 的 C1 Advanced 还须核查纸笔考试要求。LANGUAGECERT Academic 上传 certificate 和 report。",
+    "依据：[S01]；[S11]；[S22]",
+    "附录 C：资金计算口径",
+    "资金路线的计算结构：应证明可用资金覆盖适用期间生活费、未付学费、旅行及子女学校费。避免将同一笔已付学费、存款和奖学金重复计算。此处第一年证明金额不等于整个留学期间的实际总预算。",
+    "家庭范围：上表法定附属申请金额针对与主申共同申请者；持续资金要求还涉及将在澳的其他家庭单位成员，不能因其未共同申请就忽略实际支持需要。",
+    "学校费免计：需实际在州/领地政府学校获豁免，并且主申请人属于博士、DFAT、Defence 或适用 Commonwealth 资助类别；不是只因孩子上公校便自动为零。",
+    "版本：核查时 Federal Register 的最新资金合编仍为 F2024C00445（2024-05-10）。本次没有把网页残留的 subsequent entrant 资金段落当成仍开放该申请路径的依据；当前申请资格须先按 2026 新规确定。",
+    "依据：[S01]；[S12]；[S20]；[S08]",
+    "附录 D：保险日期及文件交接",
+    "OSHC 须覆盖预期在澳停留；课程结束后拟获准的额外停留时间也需有保障。官方通常日期如下，最终以实际签证决定、保险和适用福利安排为准。",
+    "单次学生签通常上限六年，tertiary 一般五年、合适课程包可六年；这不是“累计持任何临时签在澳满六年即不合格”的规则。不要新增这样的历史累计时间拦截。",
+    "依据：[S19]",
+    "附件整理：原件与英文译文配对；同一多页文件完整合并；保留可读副本。官方可接受 PDF、DOC/DOCX、JPG、PNG 等，普通文件不超过 5 MB；ZIP 不作为政府附件。此项目可以保留较大的原件，但政府上传版本需符合当前平台限制。",
+    "上传进度与草稿：ImmiAccount 上传成功通常显示 Received；该平台未递交附件的三十天保存机制与本项目草稿保存分开。系统自己的自动保存不应依赖政府平台，也不应替申请人完成真实性声明。",
+    "依据：[S17]"
+  ],
+  "parameters": {
+    "gsWordLimit": 150,
+    "standardIelts": 6,
+    "studentAnnualAud": 29710,
+    "partnerAnnualAud": 10394,
+    "childAnnualAud": 4449,
+    "schoolAnnualAud": 13502
+  }
+}

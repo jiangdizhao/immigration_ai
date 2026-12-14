@@ -1,3 +1,4 @@
+import { student500WorkspaceStepForTask } from "@/lib/projects/stage-keys";
 import type {
   ProjectState,
   ProjectStateAdmission,
@@ -301,6 +302,7 @@ export type WorkflowSourceRevisionV1 = {
 };
 
 export type WorkflowTaskProjectionV1 = {
+  student500Status?: import("@/lib/student-500/navigation-status").NavigationCheck[string];
   taskId: string;
   workflowKind: ProjectWorkflowKind;
   definitionVersion: typeof PROJECT_WORKFLOW_DEFINITION_VERSION;
@@ -1634,9 +1636,15 @@ function student500Tasks(
   };
   return tasks.map((entry) => {
     const indicator = indicators[entry.stepKey];
-    return indicator
-      ? { ...entry, reasonCodes: [...entry.reasonCodes, indicator] }
-      : entry;
+    const workspaceStep = student500WorkspaceStepForTask(entry.stepKey);
+    const student500Status = workspaceStep
+      ? progress?.navigationCheck?.[workspaceStep]
+      : undefined;
+    return {
+      ...entry,
+      ...(student500Status ? { student500Status } : {}),
+      ...(indicator ? { reasonCodes: [...entry.reasonCodes, indicator] } : {}),
+    };
   });
 }
 

@@ -1,11 +1,12 @@
-import { automaticEvidence } from "@/lib/student-500/automatic-evidence-runtime";
-import { combineEvidence } from "@/lib/student-500/automatic-evidence";
 import { projectFoundationRepository } from "@/lib/db/project-foundation";
 import {
   projectDocumentReadiness,
   projectDocuments,
 } from "@/lib/project-documents/configured-runtime";
 import { checkIpRateLimit } from "@/lib/ratelimit";
+import { combineEvidence } from "@/lib/student-500/automatic-evidence";
+import { automaticEvidence } from "@/lib/student-500/automatic-evidence-runtime";
+import { currentPreparationCheck } from "@/lib/student-500/current-preparation-check";
 import { student500PreparationDetailsForOwner } from "@/lib/student-500/postgres-repository";
 import { student500PreparationService } from "@/lib/student-500/preparation/runtime";
 import {
@@ -54,7 +55,14 @@ export async function GET(request: Request, context: RouteContext) {
       (await projectDocumentReadiness()) === "available"
         ? projectDocuments?.application
         : null;
+    const check = await currentPreparationCheck(scope);
+    if (
+      check.applicationRevision !== saved.applicationRevision ||
+      check.detailsRevision !== (current?.revision ?? 0)
+    )
+      return preparationResponse({ status: "changed" }, 409);
     const zip = await student500Download({
+      check,
       context: saved.context,
       details: {
         ...(current?.details ?? {}),
@@ -95,6 +103,8 @@ export async function GET(request: Request, context: RouteContext) {
         documents?.download({ ...scope, assetId, versionId }) ??
         Promise.resolve(null),
       async stillCurrent() {
+        if ((await currentPreparationCheck(scope)).identity !== check.identity)
+          return false;
         const fresh = await student500PreparationDetailsForOwner(scope);
         if (
           !fresh ||

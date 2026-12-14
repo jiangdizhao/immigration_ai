@@ -1,3 +1,41 @@
+## Student 500 workspace simplification · local candidate · 15 December 2026
+
+All ten steps use more compact requirement cards, grouped document fields and expandable supporting details. An offline synthetic browser fixture covered English, finance and conflict displays in both languages; it does not replace an authenticated customer journey. See /home/rico/STUDENT500_OPTIMIZATION_2026_12_14.md for evidence and limits. No deployment or migration; `LIVE_PRODUCTION_NO_GO` remains.
+
+---
+
+## Student 500 customer workspace checks · local candidate · 15 December 2026
+
+All ten steps now present scoped shared preparation results, evidence states and next actions; source comparisons remain separate from legal sufficiency. A synthetic browser exercised English evidence, conflict correction, funding and Chinese display. See /home/rico/STUDENT500_OPTIMIZATION_2026_12_14.md for tests, screenshots and limits. No deployment or migration; `LIVE_PRODUCTION_NO_GO` remains.
+
+---
+
+## Student 500 navigation status · local candidate · 14 December 2026
+
+The ten Student 500 navigation cards now project the shared preparation check into explicit business statuses, with a separate blue selection ring. Missing information is amber, actionable inconsistencies are red, unavailable or inconclusive checks remain review-required, and green requires current applicable checks. A synthetic saved date conflict changed red and cleared after correction; English and Chinese visual fixtures cover all five statuses. See /home/rico/STUDENT500_OPTIMIZATION_2026_12_14.md for evidence and limitations. No deployment or migration; `LIVE_PRODUCTION_NO_GO` remains.
+
+---
+
+## Student 500 optimization · task 2 resumed · 14 December 2026
+
+The local candidate now provides bounded current official HTML/PDF refresh, conservative supported-parameter activation, a disabled scheduler template, requirement-specific exact-version document matching, and a single step action that saves basic and preparation data transactionally. A synthetic authenticated browser exercised durable drafts, combined saving, successive uploads and a source conflict, AI-grant revocation, historical GS files and the preparation ZIP. See the cumulative record at /home/rico/STUDENT500_OPTIMIZATION_2026_12_14.md for the exact evidence and limits. The isolated ledger remains at 0063; no deployment or scheduler activation occurred. `LIVE_PRODUCTION_NO_GO` continues.
+
+---
+
+## Student 500 optimization · task 2 incomplete (superseded progress) · 14 December 2026
+
+A focused correction now keeps category-only evidence in review, compares supported authorized source fields with saved values, and prevents an unchanged as-made source from being marked current. Task 2 remains incomplete. Current-source discovery including PDF, unified step saving, and authenticated browser acceptance still require implementation and validation. The isolated database guard passed with no migration. See the cumulative record at /home/rico/STUDENT500_OPTIMIZATION_2026_12_14.md. `LIVE_PRODUCTION_NO_GO` continues.
+
+---
+
+## Student 500 optimization · implementation task 1 · 14 December 2026
+
+Local candidate on `phase16-student500-end-to-end-agent` at `73ba7bd1` adds scoped working drafts, ten-step conditional requirements, public rule refresh, a shared preparation check, upload-session consent choices and versioned GS DOCX/PDF. The isolated product-test ledger reaches 0063. Its reviewed baseline covers 23 sources. The fetched GS source remains a candidate for review.
+
+Focused tests cover draft concurrency and recovery, authorization, rule changes, issue deduplication and ZIP contents. The two bounded live scenarios used two provider requests and two public search calls. The private Fast turn used zero searches. The [cumulative implementation record](/home/rico/STUDENT500_OPTIMIZATION_2026_12_14.md) identifies the candidate, build and validation evidence, operator commands and outstanding task 2 acceptance. Scheduler installation and deployment remain pending. `LIVE_PRODUCTION_NO_GO` continues.
+
+---
+
 <!-- BEGIN PHASE16_1_FINAL_FINANCE_CORRECTION_2026_12_13 -->
 ## Phase 16-1 · Stage 3 final Finance correction, 13 December 2026
 

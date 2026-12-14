@@ -18,9 +18,15 @@ export function preparationResponse(body: object, status = 200) {
   });
 }
 
-export async function preparationScope(params: unknown) {
+export async function preparationScope(params: unknown, allowNewDraft = false) {
   const session = await auth();
-  const scope = preparationScopeSchema.safeParse(params);
+  const scope = (
+    allowNewDraft
+      ? preparationScopeSchema.extend({
+          applicationId: z.union([z.string().uuid(), z.literal("new")]),
+        })
+      : preparationScopeSchema
+  ).safeParse(params);
   if (session?.user.type !== "regular" || session.user.role !== "user") {
     return preparationResponse({ status: "unauthorized" }, 401);
   }

@@ -71,13 +71,16 @@ export function officialGsResponseText(
   context?: Partial<
     Pick<Student500Context, "applicationPlace" | "currentVisaSubclass">
   >,
-  zh = false
+  zh = false,
+  wordLimit = 150,
+  previousStudentVisa = false
 ) {
   const extraRequired =
-    context?.applicationPlace === "onshore" &&
-    Boolean(
-      context.currentVisaSubclass && context.currentVisaSubclass !== "500"
-    );
+    previousStudentVisa ||
+    (context?.applicationPlace === "onshore" &&
+      Boolean(
+        context.currentVisaSubclass && context.currentVisaSubclass !== "500"
+      ));
   const language = zh ? "zh" : "en";
   return gsQuestions
     .map((question, index) => {
@@ -103,7 +106,7 @@ export function officialGsResponseText(
             : zh
               ? "[未填其他信息]"
               : "[No additional wording saved]";
-      return `${question[language]} — ${words}/150 ${zh ? "词" : "words"}\n${text || placeholder}`;
+      return `${question[language]} — ${words}/${wordLimit} ${zh ? "词" : "words"}\n${text || placeholder}`;
     })
     .join("\n\n");
 }

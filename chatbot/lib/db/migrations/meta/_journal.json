@@ -435,6 +435,20 @@
       "when": 1796947200000,
       "tag": "0061_phase16_student500_preparation",
       "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1797206400000,
+      "tag": "0062_student500_working_preparation",
+      "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1797206401000,
+      "tag": "0063_student500_check_stamp",
+      "breakpoints": true
     }
   ]
 }

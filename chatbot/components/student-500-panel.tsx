@@ -1,5 +1,6 @@
 "use client";
 
+import { notifySavedStep } from "./student-500-check-result";
 import {
   AlertTriangle,
   BookOpenCheck,
@@ -12,6 +13,7 @@ import { useSession } from "next-auth/react";
 import {
   type Dispatch,
   type SetStateAction,
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -45,6 +47,10 @@ import {
   type Student500StepRead,
   Student500StepWorkspace,
 } from "./student-500-step-workspace";
+import {
+  useStudentWorkingDraft,
+  WorkingDraftStatus,
+} from "./student-500-working-draft";
 
 function ageBandOnDate(birthDate: string, asOfDate: string | null) {
   const birth = parseDocumentDate(birthDate);
@@ -993,6 +999,15 @@ function Student500PanelInstance({
   fileUpload?: Student500FileUpload;
 }) {
   const { data: session } = useSession();
+  const gsStepSave = useRef<(() => Promise<boolean>) | null>(null);
+  const [gsSaveReady, setGsSaveReady] = useState(false);
+  const registerGsStepSave = useCallback(
+    (save: (() => Promise<boolean>) | null) => {
+      gsStepSave.current = save;
+      setGsSaveReady(Boolean(save));
+    },
+    []
+  );
   const workingKey = session?.user?.id
     ? JSON.stringify([session.user.id, projectId])
     : null;
@@ -1197,6 +1212,36 @@ function Student500PanelInstance({
     }
   }
 
+  const basicDraft = useStudentWorkingDraft({
+    projectId,
+    applicationId: creating
+      ? "new"
+      : editing
+        ? snapshot.detail?.applicationId
+        : null,
+    step: workflowStep ?? "student500_planning",
+    kind: "basic",
+    baseVersion: String(editing ? (editIdentity.current.revision ?? 0) : 0),
+    enabled: enabled && (creating || (editing && editStep === workflowStep)),
+    reset: () => {
+      if (creating) setCreateDraft(EMPTY_STUDENT_500_DRAFT);
+      else if (snapshot.detail)
+        setEditDraft(draftFromStudent500Context(snapshot.detail.context));
+    },
+    restore: (value, base) => {
+      if (
+        !value.draft ||
+        typeof value.draft !== "object" ||
+        !Array.isArray((value.draft as Student500Draft).historyFlags)
+      )
+        return;
+      if (creating) setCreateDraft(value.draft as Student500Draft);
+      else {
+        editIdentity.current.revision = Number(base);
+        setEditDraft(value.draft as Student500Draft);
+      }
+    },
+  });
   if (!enabled) {
     return null;
   }
@@ -1229,6 +1274,13 @@ function Student500PanelInstance({
           onChanged?.();
         }
       }
+      if (saved)
+        notifySavedStep(
+          projectId,
+          saved.applicationId,
+          workflowStep ?? "student500_planning"
+        );
+      basicDraft.edit(null);
       setCreating(false);
       setCreateDraft(EMPTY_STUDENT_500_DRAFT);
     }
@@ -1260,6 +1312,12 @@ function Student500PanelInstance({
           onChanged?.();
         }
       }
+      notifySavedStep(
+        projectId,
+        detail.applicationId,
+        workflowStep ?? "student500_planning"
+      );
+      basicDraft.edit(null);
       closeCircumstances();
     }
   }
@@ -1323,13 +1381,17 @@ function Student500PanelInstance({
               : "Application circumstances"
             : copy.edit}
         </h4>
+        <WorkingDraftStatus draft={basicDraft} zh={locale.startsWith("zh")} />
         <Student500DraftForm
           copy={copy}
           draft={editDraft}
           idPrefix="student500-edit"
           linkState={linkState}
           links={links}
-          onChange={(next) => applyDraft(next, setEditDraft)}
+          onChange={(next) => {
+            applyDraft(next, setEditDraft);
+            basicDraft.edit({ draft: next });
+          }}
           onLoadLinks={loadLinks}
           scope={
             workflowStep === "student500_identity"
@@ -1345,7 +1407,14 @@ function Student500PanelInstance({
           <Student500ReviewedInformation
             draft={editDraft}
             locale={locale}
-            onChange={setEditDraft}
+            onChange={(next) => {
+              setEditDraft((current) => {
+                const updated =
+                  typeof next === "function" ? next(current) : next;
+                basicDraft.edit({ draft: updated });
+                return updated;
+              });
+            }}
             projectId={projectId}
             statements={customerStatements}
           />
@@ -1358,15 +1427,26 @@ function Student500PanelInstance({
           </p>
         ) : null}
         <div className="flex gap-2">
-          <button
-            className="rounded-lg bg-[#001736] px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-50"
-            data-testid="student500-edit-submit"
-            disabled={busy || detail.revision !== editIdentity.current.revision}
-            onClick={() => submitUpdate().catch(() => undefined)}
-            type="button"
-          >
-            {busy ? copy.saving : copy.save}
-          </button>
+          {!workflowStep && (
+            <button
+              className="rounded-lg bg-[#001736] px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-50"
+              data-testid="student500-edit-submit"
+              disabled={
+                busy ||
+                detail.revision !== editIdentity.current.revision ||
+                basicDraft.status === "conflict" ||
+                basicDraft.status === "blocked"
+              }
+              onClick={() => submitUpdate().catch(() => undefined)}
+              type="button"
+            >
+              {busy
+                ? copy.saving
+                : locale.startsWith("zh")
+                  ? "保存并检查本步骤"
+                  : "Save and check this step"}
+            </button>
+          )}
           <button
             className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold text-slate-700"
             onClick={closeCircumstances}
@@ -1446,15 +1526,19 @@ function Student500PanelInstance({
           <p className="text-sm leading-4 text-slate-600">
             {copy.createDescription}
           </p>
+          <WorkingDraftStatus draft={basicDraft} zh={locale.startsWith("zh")} />
           <Student500DraftForm
             copy={copy}
             draft={createDraft}
             idPrefix="student500-create"
-            scope="entry"
             linkState={linkState}
             links={links}
-            onChange={(next) => applyDraft(next, setCreateDraft)}
+            onChange={(next) => {
+              applyDraft(next, setCreateDraft);
+              basicDraft.edit({ draft: next });
+            }}
             onLoadLinks={loadLinks}
+            scope="entry"
           />
           <div className="flex gap-2">
             <button
@@ -1570,7 +1654,6 @@ function Student500PanelInstance({
       {detail && workflowStep ? (
         <Student500StepWorkspace
           application={detail}
-          settledRead={settledStepRead}
           contextEditor={
             !archived &&
             [
@@ -1600,6 +1683,37 @@ function Student500PanelInstance({
                 ))
               : undefined
           }
+          gsLoading={workflowStep === "student500_gs" && !gsSaveReady}
+          saveGs={
+            workflowStep === "student500_gs"
+              ? () =>
+                  gsStepSave.current
+                    ? gsStepSave.current()
+                    : Promise.resolve(false)
+              : undefined
+          }
+          basicChange={
+            editing &&
+            editStep === workflowStep &&
+            detail.applicationId === editIdentity.current.applicationId
+              ? {
+                  context: editDraft,
+                  expectedApplicationRevision:
+                    editIdentity.current.revision ?? 0,
+                  editSequence: basicDraft.editSequence(),
+                  conflict:
+                    detail.revision !== editIdentity.current.revision ||
+                    basicDraft.status === "conflict" ||
+                    basicDraft.status === "blocked",
+                  saved: (sequence) => {
+                    if (basicDraft.editSequence() === sequence) {
+                      basicDraft.edit(null);
+                      closeCircumstances();
+                    }
+                  },
+                }
+              : undefined
+          }
           fileUpload={fileUpload}
           key={`${detail.applicationId}:${workflowStep}`}
           locale={locale}
@@ -1617,6 +1731,7 @@ function Student500PanelInstance({
               : undefined
           }
           onSaved={onSaved}
+          settledRead={settledStepRead}
           step={workflowStep}
         />
       ) : null}
@@ -1639,6 +1754,9 @@ function Student500PanelInstance({
           locale={locale}
           onChanged={onChanged}
           onDirtyChange={setPreparationDirty}
+          registerStepSave={
+            workflowStep === "student500_gs" ? registerGsStepSave : undefined
+          }
           onSaved={onSaved}
           projectId={projectId}
         />

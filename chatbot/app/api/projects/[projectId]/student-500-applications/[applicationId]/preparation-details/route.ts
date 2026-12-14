@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { student500ContextSchema } from "@/lib/student-500/http";
 import { automaticEvidence } from "@/lib/student-500/automatic-evidence-runtime";
 import { student500PreparationDetailsForOwner } from "@/lib/student-500/postgres-repository";
 import { student500PreparationDetailsSchema } from "@/lib/student-500/preparation-details";
@@ -18,6 +19,13 @@ const changeSchema = z
     expectedRevision: z.number().int().nonnegative().safe(),
     operationId: z.string().uuid(),
     details: student500PreparationDetailsSchema,
+    applicationContext: z
+      .object({
+        expectedApplicationRevision: z.number().int().positive().safe(),
+        context: student500ContextSchema,
+      })
+      .strict()
+      .optional(),
     adoptPrefill: z.record(z.string(), z.string().max(2000)).optional(),
     evidenceDeclaration: z
       .object({

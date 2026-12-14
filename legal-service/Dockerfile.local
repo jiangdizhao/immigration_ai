@@ -18,6 +18,8 @@ RUN pip install --no-cache-dir --upgrade pip \
 
 COPY legal-service/app ./app
 COPY legal-service/scripts ./scripts
+COPY chatbot/lib/student-500/requirements-baseline.json ./student500/requirements-baseline.json
+ENV STUDENT500_REQUIREMENTS_CATALOG=/app/student500/requirements-baseline.json
 # Exact legal lookup requires the tracked canonical corpus coverage report at runtime.
 COPY legal-service/artifacts/canonical_corpus_coverage_report.json ./artifacts/canonical_corpus_coverage_report.json
 # Generated from the reviewed ignored YAML at build time; the FastAPI matcher

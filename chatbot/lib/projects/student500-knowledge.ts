@@ -1,3 +1,4 @@
+import { requirementBundle } from "@/lib/student-500/preparation-check";
 import {
   financeContextFundingLines,
   fundingPreparationLines,
@@ -14,6 +15,7 @@ import {
   projectDocuments,
 } from "@/lib/project-documents/configured-runtime";
 import { schoolAdmissionsService } from "@/lib/school-admissions/runtime";
+import { currentPreparationCheck } from "@/lib/student-500/current-preparation-check";
 import {
   student500PreparationDetailsForOwner,
   student500PreparationDetailsRevision,
@@ -152,7 +154,7 @@ export async function readStudent500Knowledge(scope: KnowledgeScope): Promise<{
     if (isStudent500WorkspaceStep(stage.stageKey)) {
       const source = student500WorkspaceSources[stage.stageKey];
       append(
-        `Public official ${source.role}, source checked ${student500SourceChecked}`,
+        `Public official ${source.role}, reviewed baseline ${student500SourceChecked}`,
         `${source.en} ${source.url}`,
         30
       );
@@ -207,6 +209,7 @@ export async function readStudent500Knowledge(scope: KnowledgeScope): Promise<{
       }
     }
   }
+  const checks = new Map<string, string>();
   const detailsRevisions = new Map<string, number>();
   for (const application of applications.filter(
     ({ status }) => status !== "archived"
@@ -225,6 +228,88 @@ export async function readStudent500Knowledge(scope: KnowledgeScope): Promise<{
       (preparation && application.revision !== preparation.applicationRevision)
     ) {
       continue;
+    }
+    const check = await currentPreparationCheck(ownerScope).catch(() => null);
+    if (
+      check &&
+      saved &&
+      check.applicationRevision === saved.applicationRevision &&
+      check.detailsRevision === savedRevision
+    ) {
+      checks.set(application.applicationId, check.identity);
+      const issues = check.findings.filter(
+        (f) =>
+          !stage ||
+          ["student500_review", "student500_package"].includes(
+            stage.stageKey
+          ) ||
+          f.step === stage.stageKey
+      );
+      append(
+        "Saved preparation check (use when asked; unknown applicability is not a missing document)",
+        [
+          check.ruleVersion,
+          check.refreshState === "checked"
+            ? "Official requirements have been checked against published versions."
+            : "Some official requirements are stale, pending, unavailable or require review; do not describe them as current.",
+          `Dated preparation references (use only when the relevant source is checked): ${JSON.stringify(check.parameters)}`,
+          ...check.requirements
+            .filter(
+              (r) =>
+                r.applicability !== "applicable" &&
+                (!stage ||
+                  requirementBundle.requirements.find((b) => b.id === r.id)
+                    ?.step === stage.stageKey)
+            )
+            .map((r) => `${r.id}: ${r.applicability}`),
+        ].join("\n"),
+        52
+      );
+      const completed = check.positiveChecks.filter(
+        (p) =>
+          !stage ||
+          ["student500_review", "student500_package"].includes(
+            stage.stageKey
+          ) ||
+          p.step === stage.stageKey
+      );
+      const boundedLines = (lines: string[]) => {
+        const kept: string[] = [];
+        let length = 0;
+        for (const line of lines) {
+          if (length + line.length + 1 > 1000) continue;
+          kept.push(line);
+          length += line.length + 1;
+        }
+        const omitted = lines.length - kept.length;
+        return (
+          kept.join("\n") +
+          (omitted
+            ? `\n${omitted} additional items are available in the workspace.`
+            : "")
+        );
+      };
+      if (completed.length) {
+        append(
+          "Completed preparation checks (specific scope only; not legal sufficiency)",
+          boundedLines(
+            completed.map(
+              (p) =>
+                `${p.kind} (${p.step}) · ${p.requirementId}${p.field ? ` · ${p.field}` : ""}${p.value ? `: ${p.value}` : ""}${p.documentName ? ` · ${p.documentName}` : ""}`
+            )
+          ),
+          20
+        );
+      }
+      for (const kind of ["issue", "missing", "review"] as const) {
+        const group = issues.filter((f) => f.classification === kind);
+        if (group.length)
+          append(
+            `Preparation check ${kind} findings`,
+            boundedLines(group.map((f) => `${f.step}: ${f.basis} ${f.action}`)),
+            kind === "issue" ? 54 : kind === "missing" ? 25 : 22
+          );
+      }
     }
     detailsRevisions.set(application.applicationId, savedRevision);
     append(
@@ -250,10 +335,26 @@ export async function readStudent500Knowledge(scope: KnowledgeScope): Promise<{
       }
     }
     if (latest) {
-      const recorded = student500PreparationComparison(
-        latest.details,
-        application.context
-      );
+      const rawRecorded =
+        check?.comparison ??
+        student500PreparationComparison(latest.details, application.context);
+      const recorded = {
+        ...rawRecorded,
+        comparison:
+          check?.topicStates.S12 === "checked" &&
+          check.requirements.some(
+            (r) => r.id === "funds" && r.applicability === "applicable"
+          )
+            ? rawRecorded.comparison
+            : null,
+        english:
+          check?.topicStates.S11 === "checked" &&
+          check.requirements.some(
+            (r) => r.id === "test" && r.applicability === "applicable"
+          )
+            ? rawRecorded.english
+            : null,
+      };
       if (
         stage &&
         [
@@ -349,6 +450,13 @@ export async function readStudent500Knowledge(scope: KnowledgeScope): Promise<{
   return {
     excerpts,
     async validateBeforeDispatch() {
+      for (const [applicationId, identity] of checks) {
+        if (
+          (await currentPreparationCheck({ ...scope, applicationId }))
+            .identity !== identity
+        )
+          return false;
+      }
       const [revisionsMatch, currentApplications] = await Promise.all([
         Promise.all(
           [...detailsRevisions].map(

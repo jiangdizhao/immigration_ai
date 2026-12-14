@@ -1,3 +1,4 @@
+import type { WorkingDraft } from "./optimization-contracts";
 // biome-ignore-all lint/suspicious/useAwait: this adapter implements an asynchronous persistence port.
 import "server-only";
 
@@ -17,6 +18,8 @@ import {
 import {
   STUDENT_500_MAX_APPLICATIONS_PER_PROJECT,
   type Student500Context,
+  type Student500ContextInput,
+  normalizeStudent500Context,
   Student500Error,
   type Student500HistoryFlagEntry,
 } from "./contracts";
@@ -407,6 +410,56 @@ type PreparationDetailsScope = {
   applicationId: string;
 };
 
+/** Lock and authorize the complete draft identity before reading or replacing content. */
+export async function student500WorkingDraft(
+  scope: PreparationDetailsScope,
+  key: Pick<WorkingDraft, "step" | "kind">,
+  change?: Pick<WorkingDraft, "operationId" | "baseVersion" | "content"> & {
+    expectedRevision: number;
+  }
+) {
+  return getLazyDatabase().transaction(async (tx) => {
+    await lockProjectAuthority(tx, scope);
+    if (scope.applicationId !== "new") {
+      const app = await lockApplication(tx, {
+        ...scope,
+        ownerUserId: scope.actorUserId,
+      });
+      if (app.status === "archived") fail("application_archived");
+    } else if (key.kind !== "basic") fail("application_not_found");
+    const table = sql`"Student500WorkingDraft"`;
+    const where = sql`"actorUserId"=${scope.actorUserId} and "projectId"=${scope.projectId}
+      and "applicationKey"=${scope.applicationId} and step=${key.step} and kind=${key.kind}`;
+    const [current] = await tx.execute<WorkingDraft>(
+      sql`select * from ${table} where ${where}`
+    );
+    if (!change) return current ?? null;
+    const json =
+      change.content === null ? null : JSON.stringify(change.content);
+    if (current?.operationId === change.operationId) {
+      const [replay] = await tx.execute<{ matches: boolean }>(
+        sql`select content is not distinct from ${json}::jsonb as matches from ${table} where ${where}`
+      );
+      if (
+        !replay.matches ||
+        current.baseVersion !== change.baseVersion ||
+        current.revision !== change.expectedRevision + 1
+      )
+        fail("idempotency_conflict");
+      return current;
+    }
+    if ((current?.revision ?? 0) !== change.expectedRevision)
+      fail("revision_conflict");
+    const [saved] = await tx.execute<WorkingDraft>(sql`insert into ${table}
+      ("projectId","actorUserId","applicationKey","applicationId",step,kind,revision,"baseVersion","operationId",content)
+      values (${scope.projectId},${scope.actorUserId},${scope.applicationId},${scope.applicationId === "new" ? null : scope.applicationId},${key.step},${key.kind},${change.expectedRevision + 1},${change.baseVersion},${change.operationId},${json}::jsonb)
+      on conflict ("projectId","actorUserId","applicationKey",step,kind) do update set
+      revision=excluded.revision,"baseVersion"=excluded."baseVersion","operationId"=excluded."operationId",content=excluded.content,"acknowledgedAt"=clock_timestamp()
+      returning *`);
+    return saved;
+  });
+}
+
 const preparationDetailsSchemaReady = sql`select to_regclass('public."Student500PreparationDetails"') is not null as ready`;
 
 /** Reads currentness metadata without loading preparation text or version history. */
@@ -467,6 +520,10 @@ export async function student500PreparationDetailsForOwner(
     expectedRevision: number;
     operationId: string;
     details: Student500PreparationDetails;
+    applicationContext?: {
+      expectedApplicationRevision: number;
+      context: Student500ContextInput;
+    };
     evidenceDeclaration?: {
       key:
         | "coeStatus"
@@ -508,7 +565,7 @@ export async function student500PreparationDetailsForOwner(
         from "Student500PreparationDetails" where "applicationId" = ${scope.applicationId}
           and "operationId" = ${change.operationId}
       `);
-      if (prior && !change.evidenceDeclaration) {
+      if (prior && !change.evidenceDeclaration && !change.applicationContext) {
         const [combinedOperation] = await tx
           .select({ id: student500ApplicationOperation.id })
           .from(student500ApplicationOperation)
@@ -539,7 +596,7 @@ export async function student500PreparationDetailsForOwner(
         fail("idempotency_conflict");
       }
       let claim: { operationRecordId: string; replayed: boolean } | null = null;
-      if (change.evidenceDeclaration) {
+      if (change.evidenceDeclaration || change.applicationContext) {
         const requestSha256 = createHash("sha256")
           .update(
             JSON.stringify({
@@ -549,6 +606,7 @@ export async function student500PreparationDetailsForOwner(
               expectedRevision: change.expectedRevision,
               details,
               evidenceDeclaration: change.evidenceDeclaration,
+              applicationContext: change.applicationContext,
             })
           )
           .digest("hex");
@@ -566,9 +624,12 @@ export async function student500PreparationDetailsForOwner(
       }
       if (!prior) {
         if (
-          change.evidenceDeclaration &&
-          application.revision !==
-            change.evidenceDeclaration.expectedApplicationRevision
+          (change.evidenceDeclaration &&
+            application.revision !==
+              change.evidenceDeclaration.expectedApplicationRevision) ||
+          (change.applicationContext &&
+            application.revision !==
+              change.applicationContext.expectedApplicationRevision)
         ) {
           fail("revision_conflict");
         }
@@ -580,12 +641,39 @@ export async function student500PreparationDetailsForOwner(
           insert into "Student500PreparationDetails" ("projectId", "applicationId", "revision", "operationId", "details")
           values (${scope.projectId}, ${scope.applicationId}, ${current + 1}, ${change.operationId}, ${stored}::jsonb)
         `);
-        if (change.evidenceDeclaration && claim) {
-          const declaration = change.evidenceDeclaration;
+        if (
+          (change.evidenceDeclaration || change.applicationContext) &&
+          claim
+        ) {
+          const context = normalizeStudent500Context({
+            ...(change.applicationContext?.context ??
+              toRecord(application).context),
+            ...(change.evidenceDeclaration
+              ? {
+                  [change.evidenceDeclaration.key]:
+                    change.evidenceDeclaration.value,
+                }
+              : {}),
+          });
+          if (context.schoolApplicationId) {
+            const [linked] = await tx
+              .select({ id: schoolApplication.id })
+              .from(schoolApplication)
+              .where(
+                and(
+                  eq(schoolApplication.id, context.schoolApplicationId),
+                  eq(schoolApplication.projectId, scope.projectId),
+                  eq(schoolApplication.ownerUserId, scope.actorUserId)
+                )
+              )
+              .for("share")
+              .limit(1);
+            if (!linked) fail("reference_unavailable");
+          }
           const [updated] = await tx
             .update(student500Application)
             .set({
-              [declaration.key]: declaration.value,
+              ...contextColumns(context),
               revision: application.revision + 1,
               status: "in_progress",
               updatedAt: new Date(),

@@ -5,10 +5,8 @@ import {
   type Student500PreparationDetails,
   student500FundsComparison,
 } from "./preparation-details";
-import {
-  compareStandardIelts,
-  student500SourceChecked,
-} from "./workspace-requirements";
+import { baselineParameters } from "./requirement-parameters";
+import { compareStandardIelts } from "./workspace-requirements";
 
 const providers = {
   self: ["Applicant", "申请人"],
@@ -69,13 +67,15 @@ export function student500PreparationComparison(
   context: Pick<
     Student500Context,
     "asOfDate" | "dependants" | keyof typeof preparationDeclarations
-  >
+  >,
+  parameters = baselineParameters
 ) {
   const contributions = details.fundingContributions ?? [];
   const comparison = student500FundsComparison(
     details,
     context.dependants,
-    context.asOfDate
+    context.asOfDate,
+    parameters
   );
   const referenceDate = context.asOfDate;
   const stayDays = details.stayDays
@@ -108,14 +108,15 @@ export function student500PreparationComparison(
   return {
     comparison,
     reportedTotal,
+    standardIelts: parameters.standardIelts,
     itemizedDifference,
     contributions,
     referenceDate,
     stayDays,
     referenceIsLaterThanSourceCheck: Boolean(
-      referenceDate && referenceDate > student500SourceChecked
+      referenceDate && referenceDate > parameters.fundsCheckedThrough
     ),
-    english: compareStandardIelts(details, referenceDate),
+    english: compareStandardIelts(details, referenceDate, parameters),
     coverSpansCourse:
       details.healthCoverStart &&
       details.healthCoverEnd &&
@@ -257,8 +258,8 @@ export function recordedTestAndCoverLines(
   return [
     preparation.english
       ? zh
-        ? `已填雅思总分 ${preparation.english.score}，标准路径参考为 6.0。考试日期${preparation.english.withinTwoYears ? "在" : "不在"}计划递交日期前两年内。`
-        : `Reported IELTS ${preparation.english.score}; standard-route reference 6.0. Test date ${preparation.english.withinTwoYears ? "within" : "outside"} two years before the recorded reference date.`
+        ? `已填雅思总分 ${preparation.english.score}，标准路径参考为 ${preparation.standardIelts.toFixed(1)}。考试日期${preparation.english.withinTwoYears ? "在" : "不在"}计划递交日期前两年内。`
+        : `Reported IELTS ${preparation.english.score}; standard-route reference ${preparation.standardIelts.toFixed(1)}. Test date ${preparation.english.withinTwoYears ? "within" : "outside"} two years before the recorded reference date.`
       : "",
     preparation.coverSpansCourse !== null
       ? preparation.coverSpansCourse

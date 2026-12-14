@@ -167,6 +167,7 @@ const predicateByField: Partial<Record<InterpretationFieldKey, string>> = {
   employment_role: "role",
   employment_period: "period",
   sponsor_relationship: "relationship",
+  family_relationship: "relationship",
   available_funds: "balance",
   intended_school: "institution",
   intended_course: "course",
@@ -314,6 +315,7 @@ export function reviewedInterpretationFields(
         ![
           "funding_intentions",
           "sponsor_relationship",
+          "family_relationship",
           "funds_source",
         ].includes(field.key))
     ) {
@@ -326,6 +328,14 @@ export function reviewedInterpretationFields(
         ordinal: field.sources[0].ordinal,
         corrected: confirmed && entry.value !== field.value,
         ...(extracted || provisional ? { extracted: true as const } : {}),
+        ...(confirmed &&
+        includeProvisionalSuggestions &&
+        entry.value === field.value &&
+        (verification?.status === "completed" ||
+          verification?.status === "incomplete") &&
+        verification.outcomes?.[index] === "supported"
+          ? { suggestionStatus: "supported" as const }
+          : {}),
         ...(provisional
           ? {
               suggestionStatus: extracted

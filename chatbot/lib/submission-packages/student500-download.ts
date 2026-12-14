@@ -1,15 +1,3 @@
-import {
-  EMPTY_STUDENT_500_CONTEXT,
-  type Student500Context,
-} from "@/lib/student-500/contracts";
-import {
-  evidenceDeclarationLine,
-  fundingPreparationLines,
-  preparationSourceNotes,
-  recordedRequirementLines,
-  student500PreparationComparison,
-} from "@/lib/student-500/preparation-comparison";
-import { officialGsResponseText } from "@/lib/student-500/preparation/gs-questions";
 import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
 import { ZipFile } from "yazl";
@@ -17,7 +5,21 @@ import type {
   ProjectDocumentDownload,
   ProjectDocumentPublicMetadata,
 } from "@/lib/project-documents/http";
+import {
+  EMPTY_STUDENT_500_CONTEXT,
+  type Student500Context,
+} from "@/lib/student-500/contracts";
+import type { PreparationCheck } from "@/lib/student-500/optimization-contracts";
+import { gsDocx, gsPdf } from "@/lib/student-500/preparation/gs-document";
+import { officialGsResponseText } from "@/lib/student-500/preparation/gs-questions";
 import type { DraftVersionView } from "@/lib/student-500/preparation/service";
+import {
+  evidenceDeclarationLine,
+  fundingPreparationLines,
+  preparationSourceNotes,
+  recordedRequirementLines,
+  student500PreparationComparison,
+} from "@/lib/student-500/preparation-comparison";
 import {
   preparationDetailGaps,
   type Student500PreparationDetails,
@@ -80,6 +82,7 @@ function checklistText(value: string): string {
 }
 
 export async function student500Download(input: {
+  check?: PreparationCheck & { wordLimit: number };
   details: Student500PreparationDetails;
   applicationRevision: number;
   detailsRevision: number;
@@ -101,12 +104,18 @@ export async function student500Download(input: {
     kind: string;
   }[] = [];
   const reported = { ...EMPTY_STUDENT_500_CONTEXT, ...input.context };
-  const comparison = student500PreparationComparison(input.details, reported);
+  const comparison =
+    input.check?.comparison ??
+    student500PreparationComparison(input.details, reported);
   const fundingLines = fundingPreparationLines(comparison);
   const recorded = recordedRequirementLines(comparison);
   const sourceNotes = preparationSourceNotes(input.sourceReasons ?? []);
   const outstanding = new Set([
-    ...preparationDetailGaps(input.details),
+    ...(input.check
+      ? input.check.findings.map(
+          (f) => `${f.classification}: ${f.basis} ${f.action}`
+        )
+      : preparationDetailGaps(input.details)),
     ...comparison.declarations
       .filter(({ state }) => state !== "reported_held")
       .map((entry) => evidenceDeclarationLine(entry)),
@@ -210,16 +219,29 @@ export async function student500Download(input: {
     !input.draft.redactedSectionCount &&
     input.draft.sections.some((section) => section.text.trim())
   ) {
-    entries.push({
-      path: "05_Genuine_Student/Response_working_draft.txt",
-      bytes: Buffer.from(
-        `${officialGsResponseText(input.draft.sections, reported)}\n`
-      ),
-      version: input.draft.draftId,
-      kind: "working draft for manual form entry",
-    });
+    const text = officialGsResponseText(
+      input.draft.sections,
+      reported,
+      false,
+      input.check?.wordLimit ?? 150,
+      input.details.previousStudentVisa === "yes"
+    );
+    const docx = await gsDocx(text);
+    const pdf = await gsPdf(docx);
+    for (const [extension, bytes] of [
+      ["txt", Buffer.from(text + "\n")],
+      ["docx", docx],
+      ["pdf", pdf],
+    ] as const) {
+      entries.push({
+        path: `05_Genuine_Student/Response_working_draft.${extension}`,
+        bytes,
+        version: input.draft.draftId,
+        kind: "working draft for manual form entry",
+      });
+    }
     outstanding.add(
-      "Review current Genuine Student wording and check the applicable questions and 150-word English response limits."
+      `Review current Genuine Student wording and check the applicable questions and ${input.check?.wordLimit ?? 150}-word English response limits.`
     );
   } else {
     outstanding.add("Prepare or refresh the Genuine Student responses.");
@@ -342,6 +364,12 @@ export async function student500Download(input: {
       ].join("\n")
     ),
   });
+  if (input.check)
+    entries.push({
+      path: "Preparation_Check.json",
+      kind: "versioned preparation check",
+      bytes: Buffer.from(JSON.stringify(input.check, null, 2)),
+    });
   const manifest = entries.map(({ path, bytes, version, kind }) => ({
     path,
     kind,

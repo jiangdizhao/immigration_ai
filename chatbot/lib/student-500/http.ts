@@ -31,7 +31,7 @@ const UUID = z.string().regex(UUID_PATTERN);
 const OperationId = z.string().min(1).max(128).regex(OPERATION_ID_PATTERN);
 const ExpectedRevision = z.number().int().positive().safe();
 
-const contextSchema = z
+export const student500ContextSchema = z
   .object({
     applicantAgeBand: z.enum(STUDENT_500_AGE_BANDS).optional(),
     applicationPlace: z.enum(STUDENT_500_APPLICATION_PLACES).optional(),
@@ -60,11 +60,14 @@ const contextSchema = z
   .strict();
 
 const createBody = z
-  .object({ context: contextSchema.optional(), operationId: OperationId })
+  .object({
+    context: student500ContextSchema.optional(),
+    operationId: OperationId,
+  })
   .strict();
 const updateBody = z
   .object({
-    context: contextSchema.optional(),
+    context: student500ContextSchema.optional(),
     expectedRevision: ExpectedRevision,
     operationId: OperationId,
   })

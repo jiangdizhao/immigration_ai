@@ -346,6 +346,21 @@ const student500Schema = z
         funding: z.boolean(),
         insurance: z.boolean(),
         detailGaps: stringList.optional(),
+        navigationCheck: z
+          .record(
+            z.string(),
+            z.object({
+              status: z.enum([
+                "not_started",
+                "in_progress",
+                "correction",
+                "complete",
+                "review",
+              ]),
+              action: z.string().optional(),
+            })
+          )
+          .optional(),
       })
       .optional(),
     applicationId: nonEmptyString,

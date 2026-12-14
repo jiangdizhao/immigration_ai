@@ -1,0 +1,40 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Disabled schedule for the Student 500 public requirements worker.
+Parameters:
+  ClusterArn:
+    Type: String
+  TaskDefinitionArn:
+    Type: String
+  SchedulerRoleArn:
+    Type: String
+  ContainerName:
+    Type: String
+  SubnetIds:
+    Type: List<AWS::EC2::Subnet::Id>
+  SecurityGroupIds:
+    Type: List<AWS::EC2::SecurityGroup::Id>
+Resources:
+  Student500RequirementsRefresh:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      State: DISABLED
+      FlexibleTimeWindow:
+        Mode: 'OFF'
+      ScheduleExpression: rate(1 hour)
+      Target:
+        Arn: !Ref ClusterArn
+        RoleArn: !Ref SchedulerRoleArn
+        EcsParameters:
+          TaskDefinitionArn: !Ref TaskDefinitionArn
+          LaunchType: FARGATE
+          TaskCount: 1
+          NetworkConfiguration:
+            AwsvpcConfiguration:
+              AssignPublicIp: DISABLED
+              Subnets: !Ref SubnetIds
+              SecurityGroups: !Ref SecurityGroupIds
+        RetryPolicy:
+          MaximumRetryAttempts: 0
+          MaximumEventAgeInSeconds: 3600
+        Input: !Sub |
+          {"containerOverrides":[{"name":"${ContainerName}","command":["python","-m","scripts.student500_requirements","due"]}]}

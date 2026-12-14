@@ -845,6 +845,7 @@ class OpenAIResponsesAdapter(ProviderInterface):
         timeout_ms: float,
         registry: RequestEvidenceRegistry | None = None,
         previous_response_id: str | None = None,
+        max_output_tokens: int | None = None,
     ) -> ProviderResponse:
         """Make a provider call through the OpenAI Responses API."""
         start = time.perf_counter()
@@ -904,6 +905,8 @@ class OpenAIResponsesAdapter(ProviderInterface):
                 params["tools"].append(ft)
             if previous_response_id:
                 params["previous_response_id"] = previous_response_id
+            if max_output_tokens is not None:
+                params["max_output_tokens"] = max_output_tokens
             if timeout_ms > 0:
                 params["timeout"] = timeout_ms / 1000.0
 

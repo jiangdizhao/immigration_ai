@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { student500SourceChecked } from "./workspace-requirements";
+import { baselineParameters } from "./requirement-parameters";
 
 export const student500EvidenceCategories = [
   "background",
@@ -60,6 +60,12 @@ export type FundingContribution = z.infer<typeof fundingContribution>;
 
 export const student500PreparationDetailsSchema = z
   .object({
+    employmentStatus: z.enum(["has_work", "no_work"]).optional(),
+    englishRoute: z.enum(["test", "official_exemption", "unknown"]).optional(),
+    exemptionVersion: z.string().uuid().optional(),
+    previousStudentVisa: z.enum(["yes", "no", "unknown"]).optional(),
+    personalChecklistReference: text.optional(),
+    officialRequestReference: text.optional(),
     currentName: text.optional(),
     previousNames: text.optional(),
     passportCountry: text.optional(),
@@ -166,7 +172,9 @@ export function preparationDetailGaps(details: Student500PreparationDetails) {
     ...(!details.educationHistory && !details.background
       ? ["education_history"]
       : []),
-    ...(details.employmentHistory ? [] : ["employment_history"]),
+    ...(details.employmentHistory || details.employmentStatus === "no_work"
+      ? []
+      : ["employment_history"]),
     ...(details.background ? [] : ["applicant_background"]),
     ...(details.studyObjective ? [] : ["study_objective"]),
     ...(!details.provider ||
@@ -216,12 +224,13 @@ export function preparationDetailGaps(details: Student500PreparationDetails) {
 export function student500FundsComparison(
   details: Student500PreparationDetails,
   dependants: string,
-  referenceDate: string | null
+  referenceDate: string | null,
+  parameters = baselineParameters
 ) {
   if (
     !referenceDate ||
     referenceDate < "2024-05-10" ||
-    referenceDate > student500SourceChecked ||
+    referenceDate > parameters.fundsCheckedThrough ||
     details.fundingPath === "annual_income" ||
     !details.useStandardFundsBasis ||
     dependants === "unknown" ||
@@ -250,10 +259,12 @@ export function student500FundsComparison(
     return null;
   }
   const annual =
-    2_971_000 +
+    100 * parameters.studentAnnualAud +
     (family
-      ? 1_039_400 * Number(details.accompanyingPartners) +
-        444_900 * Number(details.accompanyingChildren)
+      ? 100 *
+          parameters.partnerAnnualAud *
+          Number(details.accompanyingPartners) +
+        100 * parameters.childAnnualAud * Number(details.accompanyingChildren)
       : 0);
   const living = Math.round((annual * days) / 365);
   const cents = (value: string) => Math.round(Number(value) * 100);
@@ -280,7 +291,7 @@ export function student500SavedProgress(details: Student500PreparationDetails) {
     ),
     education: Boolean(
       (details.educationHistory || details.background) &&
-        details.employmentHistory
+        (details.employmentHistory || details.employmentStatus === "no_work")
     ),
     study: Boolean(
       details.provider &&
@@ -300,4 +311,7 @@ export function student500SavedProgress(details: Student500PreparationDetails) {
 export type Student500SavedProgress = Omit<
   ReturnType<typeof student500SavedProgress>,
   "detailGaps"
-> & { detailGaps?: string[] };
+> & {
+  detailGaps?: string[];
+  navigationCheck?: import("./navigation-status").NavigationCheck;
+};

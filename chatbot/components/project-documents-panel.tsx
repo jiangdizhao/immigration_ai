@@ -35,8 +35,8 @@ import {
 import {
   type ProjectDocumentRow as DocumentRow,
   formatProjectDocumentSize,
-  parseProjectDocumentExtraction,
   isDocumentVerificationPending,
+  parseProjectDocumentExtraction,
   parseProjectDocumentRows,
   projectDocumentAddedLabel,
   projectDocumentTypeLabel,
@@ -292,6 +292,14 @@ function ProjectDocumentsPanelInstance({
     en: string;
     zh: string;
   }>();
+  const [reuseChoices, setReuseChoices] = useState(false);
+  const batchRevision = useRef<number | null>(null);
+  const clearBatch = useCallback(() => {
+    batchRevision.current = null;
+    setReuseChoices(false);
+    setLocalConsent(false);
+    setProjectAiConsent(false);
+  }, []);
   const acceptedNotice = useRef<string | undefined>(undefined);
   const uploadOperation = useRef<string | null>(null);
   const mounted = useRef(false);
@@ -435,8 +443,10 @@ function ProjectDocumentsPanelInstance({
     setFile(nextFile);
     setUploadRejected(false);
     if (local) {
-      setLocalConsent(false);
-      setProjectAiConsent(false);
+      if (!reuseChoices) {
+        setLocalConsent(false);
+        setProjectAiConsent(false);
+      }
       setProgress(null);
     }
   }
@@ -473,6 +483,11 @@ function ProjectDocumentsPanelInstance({
         }
         if (requestGeneration.current.isCurrent(requestId)) {
           if (Number.isSafeInteger(body.uploadProjectRevision)) {
+            if (
+              batchRevision.current !== null &&
+              batchRevision.current !== body.uploadProjectRevision
+            )
+              clearBatch();
             setRevision((current) =>
               Math.max(current, body.uploadProjectRevision)
             );
@@ -486,9 +501,14 @@ function ProjectDocumentsPanelInstance({
           ) {
             setNotice(nextNotice);
             if (acceptedNotice.current !== nextNotice.version) {
-              setLocalConsent(false);
+              clearBatch();
             }
           } else {
+            if (
+              acceptedNotice.current &&
+              acceptedNotice.current !== "local-synthetic-files-v1"
+            )
+              clearBatch();
             setNotice(undefined);
           }
           setNoticeLoaded(true);
@@ -524,6 +544,7 @@ function ProjectDocumentsPanelInstance({
           (!quiet || permissionLost) &&
           requestGeneration.current.isCurrent(requestId)
         ) {
+          if (permissionLost) clearBatch();
           if (permissionLost || offset === 0) {
             setNoticeLoaded(false);
             setNextOffset(null);
@@ -538,14 +559,19 @@ function ProjectDocumentsPanelInstance({
         }
       }
     },
-    [enabled, endpoint, local, paginated]
+    [enabled, endpoint, local, paginated, clearBatch]
   );
 
   useEffect(() => {
+    if (
+      batchRevision.current !== null &&
+      projectRevision > batchRevision.current
+    )
+      clearBatch();
     setRevision((current) => Math.max(current, projectRevision));
     refresh().catch(() => setError(true));
     return () => requestGeneration.current.invalidate();
-  }, [projectRevision, refresh]);
+  }, [projectRevision, refresh, clearBatch]);
 
   async function uploadDocument(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -591,6 +617,10 @@ function ProjectDocumentsPanelInstance({
         body: file,
       });
       if (!response.ok) {
+        if ([401, 403, 404, 409].includes(response.status)) {
+          clearBatch();
+          await refresh();
+        }
         if ([400, 413, 415].includes(response.status)) {
           if (mounted.current) {
             setUploadRejected(true);
@@ -646,12 +676,15 @@ function ProjectDocumentsPanelInstance({
         });
       }
       if (typeof receipt?.projectRevision === "number") {
+        if (reuseChoices) batchRevision.current = receipt.projectRevision;
         setRevision(receipt.projectRevision);
       }
       uploadOperation.current = null;
       setFile(null);
-      setLocalConsent(false);
-      setProjectAiConsent(false);
+      if (!reuseChoices) {
+        setLocalConsent(false);
+        setProjectAiConsent(false);
+      }
       const rows = await refresh();
       if (mounted.current) {
         const uploaded = rows?.find(
@@ -867,6 +900,7 @@ function ProjectDocumentsPanelInstance({
   }
 
   async function revokeAiUse(grantId: string) {
+    clearBatch();
     setBusy(true);
     setError(false);
     try {
@@ -1110,8 +1144,9 @@ function ProjectDocumentsPanelInstance({
             disabled={busy}
             onChange={(event) => {
               acceptedNotice.current = event.target.checked
-                ? notice?.version
+                ? (notice?.version ?? "local-synthetic-files-v1")
                 : undefined;
+              if (!event.target.checked) clearBatch();
               setLocalConsent(event.target.checked);
             }}
             type="checkbox"
@@ -1145,6 +1180,22 @@ function ProjectDocumentsPanelInstance({
           </label>
         </div>
       ) : null}
+      {local && noticeLoaded && (
+        <label className="flex gap-2 text-sm">
+          <input
+            checked={reuseChoices}
+            disabled={busy || !localConsent}
+            onChange={(e) => {
+              setReuseChoices(e.target.checked);
+              batchRevision.current = e.target.checked ? revision : null;
+            }}
+            type="checkbox"
+          />
+          {zh
+            ? "在本次项目上传中沿用上述选项"
+            : "Use these choices for subsequent files in this Project upload session"}
+        </label>
+      )}
       <button
         aria-describedby={uploadStatus ? uploadStatusId : undefined}
         className="rounded-lg bg-[#001736] px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"

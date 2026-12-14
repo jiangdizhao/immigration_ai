@@ -1,4 +1,5 @@
 import type { Student500WorkspaceStep } from "@/lib/projects/stage-keys";
+import { baselineParameters } from "./requirement-parameters";
 
 const homeAffairs =
   "https://immi.homeaffairs.gov.au/visas/getting-a-visa/visa-listing/student-500";
@@ -7,7 +8,9 @@ export const student500Checklist =
 export const immiAccountLoginUrl = "https://online.immi.gov.au/lusc/login";
 export const immiAccountAttachmentsUrl =
   "https://immi.homeaffairs.gov.au/help-support/applying-online-or-on-paper/online/attach-documents-to-your-application";
-export const student500SourceChecked = "2026-12-12";
+
+import baseline from "./requirements-baseline.json";
+export const student500SourceChecked = baseline.reviewedOn;
 
 export const student500StepNames: Record<
   Student500WorkspaceStep,
@@ -59,20 +62,20 @@ export const student500WorkspaceSources: Record<
   student500_english: {
     url: "https://www.legislation.gov.au/F2025L00906/asmade/text",
     role: "instrument",
-    en: "If test evidence applies, use the instrument's table for your test date and pathway. The standard IELTS overall score is 6.0. Reduced thresholds and exemptions depend on circumstances. The two-year period can run to lodgement or decision depending on when evidence is provided.",
-    zh: "需要考试证明时，按考试日期和课程路径核对法规表格。标准雅思总分为 6.0；降分及豁免取决于实际条件。两年期限的截止日取决于证明何时提供。",
+    en: "If test evidence applies, use the instrument's table for your test date and pathway. Reduced thresholds and exemptions depend on circumstances. The two-year period can run to lodgement or decision depending on when evidence is provided.",
+    zh: "需要考试证明时，按考试日期和课程路径核对法规表格。降分及豁免取决于实际条件。两年期限的截止日取决于证明何时提供。",
   },
   student500_finance: {
     url: "https://www.legislation.gov.au/F2019L01366/latest",
     role: "instrument",
-    en: "Under the standard funds route, check travel, tuition after evidenced payments and living costs. Annual living amounts are AUD 29,710 for the student, AUD 10,394 for a partner and AUD 4,449 for each child. For applicable school-age dependants, the annual school-cost reference is AUD 13,502. Check shorter stays, any fee exception and actual access to funds separately.",
-    zh: "标准资金路径需核对旅费、扣除有凭证付款后的学费及生活费。年度生活费为学生 29,710 澳元、伴侣 10,394 澳元、每名子女 4,449 澳元。适用时，每名学龄子女的年度学费参考为 13,502 澳元。另需核对短期停留、费用例外及资金实际支配权限。",
+    en: "Under the standard funds route, check travel, tuition after evidenced payments and living costs. Use the amounts in the dated preparation check for the relevant household members. Check shorter stays, any fee exception and actual access to funds separately.",
+    zh: "标准资金路径需核对旅费、扣除有凭证付款后的学费及生活费。各家庭成员的参考金额以本次准备检查中的适用版本为准。另需核对短期停留、费用例外及资金实际支配权限。",
   },
   student500_gs: {
     url: `${homeAffairs}/genuine-student-requirement`,
     role: "guidance",
-    en: "Prepare English responses about current circumstances, the course and provider, expected benefits and other relevant information. Home Affairs limits each response to 150 words. An additional question may apply based on past visas or an onshore application.",
-    zh: "请以英文准备现状、选择课程及院校的原因、课程带来的益处及其他情况。每题最多 150 词。签证历史或澳洲境内递交情况可能触发额外问题。",
+    en: "Prepare English responses about current circumstances, the course and provider, expected benefits and other relevant information. Check the word limit shown beside each response. An additional question may apply based on past visas or an onshore application.",
+    zh: "请以英文准备现状、选择课程及院校的原因、课程带来的益处及其他情况。请核对每题旁显示的词数上限。签证历史或澳洲境内递交情况可能触发额外问题。",
   },
   student500_other: {
     url: homeAffairs,
@@ -94,6 +97,19 @@ export const student500WorkspaceSources: Record<
   },
 };
 
+/** Accept an unambiguous overall band, including the saved component-score format. */
+export function parseIeltsOverall(value?: string): number | null {
+  const text = value?.trim() ?? "";
+  const plain = /^(?:[0-8](?:\.[05])?|9(?:\.0)?)$/.exec(text);
+  const labelled = [
+    ...text.matchAll(
+      /(?:^|[·;,\n])\s*(?:overall|总分)\s*[:：]?\s*([0-8](?:\.[05])?|9(?:\.0)?)(?=\s*(?:[·;,\n]|$))/gi
+    ),
+  ];
+  if (plain) return Number(plain[0]);
+  return labelled.length === 1 ? Number(labelled[0][1]) : null;
+}
+
 /** Compare the stated score to the public standard-route reference only. */
 export function compareStandardIelts(
   details: {
@@ -101,11 +117,12 @@ export function compareStandardIelts(
     englishScore?: string;
     englishDate?: string;
   },
-  applicationDate: string | null
+  applicationDate: string | null,
+  parameters = baselineParameters
 ) {
   if (
     !applicationDate ||
-    applicationDate > student500SourceChecked ||
+    applicationDate > parameters.englishCheckedThrough ||
     !details.englishDate ||
     details.englishDate < "2025-08-07" ||
     details.englishDate > applicationDate ||
@@ -115,16 +132,14 @@ export function compareStandardIelts(
   ) {
     return null;
   }
-  const value = /^(?:overall\s+)?([0-9](?:\.[05])?)(?:\s*[;,]|$)/i.exec(
-    details.englishScore?.trim() ?? ""
-  )?.[1];
-  if (!value) {
+  const value = parseIeltsOverall(details.englishScore);
+  if (value === null) {
     return null;
   }
   const earliest = new Date(`${applicationDate}T00:00:00Z`);
   earliest.setUTCFullYear(earliest.getUTCFullYear() - 2);
   return {
-    score: Number(value),
+    score: value,
     withinTwoYears: details.englishDate >= earliest.toISOString().slice(0, 10),
   };
 }

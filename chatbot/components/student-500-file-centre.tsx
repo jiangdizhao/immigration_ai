@@ -1,6 +1,5 @@
 "use client";
 
-import { officialGsResponseText } from "@/lib/student-500/preparation/gs-questions";
 import { FileText, FolderOpen, RefreshCw } from "lucide-react";
 import { useSession } from "next-auth/react";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
@@ -10,6 +9,7 @@ import {
   type Student500WorkspaceStep,
 } from "@/lib/projects/stage-keys";
 import { combineEvidence } from "@/lib/student-500/automatic-evidence";
+import { officialGsResponseText } from "@/lib/student-500/preparation/gs-questions";
 import type { Student500PreparationDetailsVersion } from "@/lib/student-500/preparation-details";
 import { student500StepNames } from "@/lib/student-500/workspace-requirements";
 import type { ProjectArtifactsSummary } from "@/lib/workspace/project-artifacts";
@@ -680,6 +680,20 @@ function Student500FileCentreInstance({
                           : "Application information changed. Review this draft."}
                       </p>
                     ) : null}
+                    {selectedArtifact.kind === "gs" && (
+                      <div className="flex gap-3 text-sm">
+                        {["docx", "pdf"].map((format) => (
+                          <a
+                            className="underline"
+                            href={`/api/projects/${projectId}/student-500-applications/${selectedArtifact.applicationId}/preparation/drafts/${selectedArtifact.id}?format=${format}`}
+                            key={format}
+                          >
+                            {" "}
+                            {format.toUpperCase()} · v{selectedArtifact.version}
+                          </a>
+                        ))}
+                      </div>
+                    )}
                     <SavedText
                       artifact={selectedArtifact}
                       key={selectedArtifact.id}

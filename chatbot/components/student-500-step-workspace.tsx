@@ -1,24 +1,25 @@
 "use client";
 
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { navigationCheck } from "@/lib/student-500/navigation-status";
 import { useSession } from "next-auth/react";
+import { createPortal } from "react-dom";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import type { Student500WorkspaceStep } from "@/lib/projects/stage-keys";
 import {
   combineEvidence,
   distinctOriginals,
 } from "@/lib/student-500/automatic-evidence";
-import { Button } from "@/components/ui/button";
-import type { Student500WorkspaceStep } from "@/lib/projects/stage-keys";
-import {
-  preparationDetailGaps,
-  type Student500PreparationDetails,
-  type Student500PreparationDetailsVersion,
-} from "@/lib/student-500/preparation-details";
 import {
   fundingPreparationLines,
   preparationSourceNotes,
   recordedTestAndCoverLines,
   student500PreparationComparison,
 } from "@/lib/student-500/preparation-comparison";
+import type {
+  Student500PreparationDetails,
+  Student500PreparationDetailsVersion,
+} from "@/lib/student-500/preparation-details";
 import type { PreparationPrefill } from "@/lib/student-500/preparation-prefill";
 import {
   immiAccountLoginUrl,
@@ -27,16 +28,24 @@ import {
   student500WorkspaceSources,
 } from "@/lib/student-500/workspace-requirements";
 import {
-  type ProjectDocumentRow,
   isDocumentVerificationPending,
+  type ProjectDocumentRow,
   parseProjectDocumentRows,
 } from "@/lib/workspace/project-documents-view";
 import type { BusinessSave } from "@/lib/workspace/project-guidance";
 import type { Student500ApplicationSummary } from "@/lib/workspace/student-500";
-
 import type { WorkspaceCopy } from "@/lib/workspace-copy";
 import { ProjectDocumentsPanel } from "./project-documents-panel";
+import {
+  StepCheckResult,
+  preparationFindingText,
+  usePreparationCheck,
+} from "./student-500-check-result";
 import { Student500FundingWorkspace } from "./student-500-funding-workspace";
+import {
+  useStudentWorkingDraft,
+  WorkingDraftStatus,
+} from "./student-500-working-draft";
 
 export type Student500FileUpload = {
   projectRevision: number;
@@ -175,6 +184,18 @@ const fields: Partial<Record<Student500WorkspaceStep, Field[]>> = {
       "long",
     ],
   ],
+  student500_review: [
+    [
+      "personalChecklistReference",
+      "Personal checklist reference and date",
+      "个人清单参考及日期",
+    ],
+    [
+      "officialRequestReference",
+      "Official request and due date (if received)",
+      "正式补件要求及期限（如有）",
+    ],
+  ],
   student500_other: [
     [
       "healthCover",
@@ -207,56 +228,6 @@ const groupedGuideFields: Record<string, readonly FieldKey[]> = {
     "fundingSource",
   ],
 };
-const gapTasks: Partial<Record<string, Student500WorkspaceStep>> = {
-  identity_details: "student500_identity",
-  education_history: "student500_education",
-  employment_history: "student500_education",
-  applicant_background: "student500_education",
-  study_objective: "student500_study",
-  study_details: "student500_study",
-  course_date_conflict: "student500_study",
-  english_details: "student500_english",
-  finance_details: "student500_finance",
-  finance_income_evidence: "student500_finance",
-  funding_clarification: "student500_finance",
-  health_cover: "student500_other",
-};
-const gapLabels: Record<string, [string, string]> = {
-  study_objective: ["Describe the study objective", "说明学习目标"],
-  funding_clarification: [
-    "Clarify funding provider, source or access",
-    "核对资助人、资金来源或支配方式",
-  ],
-  finance_income_evidence: [
-    "Add the relative and qualifying personal income evidence",
-    "补充亲属及其个人收入证明",
-  ],
-  identity_details: [
-    "Passport country, number or expiry",
-    "护照签发国、号码或到期日",
-  ],
-  education_history: ["Education history", "教育经历"],
-  employment_history: ["Employment history or gaps", "工作经历或空档"],
-  applicant_background: ["Applicant background", "申请人背景"],
-  study_details: ["Provider, course or dates", "院校、课程或日期"],
-  course_date_conflict: [
-    "Course end date precedes the start date",
-    "结束日期早于开课日期",
-  ],
-  english_details: [
-    "English test details or possible exemption",
-    "英语考试详情或可能的豁免",
-  ],
-  finance_details: [
-    "Tuition, funds, currency or funding source",
-    "学费、可用资金、币种或资金来源",
-  ],
-  health_cover: [
-    "Health cover details or possible exception",
-    "医疗保险详情或可能的例外",
-  ],
-};
-
 const declarationKeys = {
   student500_study: "coeStatus",
   student500_english: "englishEvidence",
@@ -357,6 +328,9 @@ export function Student500StepWorkspace({
   application,
   settledRead,
   contextEditor,
+  basicChange,
+  saveGs,
+  gsLoading,
   step,
   locale,
   onDirty,
@@ -369,6 +343,15 @@ export function Student500StepWorkspace({
   application: Student500ApplicationSummary;
   settledRead: { current: Student500StepRead | null };
   contextEditor?: ReactNode;
+  saveGs?: () => Promise<boolean>;
+  gsLoading?: boolean;
+  basicChange?: {
+    context: import("@/lib/workspace/student-500").Student500Draft;
+    expectedApplicationRevision: number;
+    editSequence: number | undefined;
+    conflict: boolean;
+    saved: (sequence: number | undefined) => void;
+  };
   step: Student500WorkspaceStep;
   locale: string;
   onDirty: (dirty: boolean) => void;
@@ -396,6 +379,16 @@ export function Student500StepWorkspace({
     : null;
   const zh = locale.startsWith("zh");
   const sectionRef = useRef<HTMLElement>(null);
+  const [saveHost, setSaveHost] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    setSaveHost(
+      sectionRef.current
+        ?.closest('[data-testid="project-task-workspace"]')
+        ?.querySelector<HTMLElement>(
+          '[data-testid="student500-save-action-slot"]'
+        ) ?? null
+    );
+  }, [step]);
   useEffect(() => {
     sectionRef.current
       ?.closest<HTMLElement>('[data-testid="project-task-existing-workspace"]')
@@ -407,6 +400,9 @@ export function Student500StepWorkspace({
     Student500PreparationDetailsVersion[]
   >([]);
   const [draft, setDraft] = useState<Student500PreparationDetails>({});
+  const draftRef = useRef(draft);
+  const localEditEpoch = useRef(0);
+  draftRef.current = draft;
   const [prefill, setPrefill] = useState<PreparationPrefill>({});
   const [suggestedEvidence, setSuggestedEvidence] = useState<
     NonNullable<Student500PreparationDetails["evidence"]>
@@ -429,6 +425,9 @@ export function Student500StepWorkspace({
   }, [documents]);
   const documentReadDenied = useRef(false);
   const authenticationLost = useRef(false);
+  const [checkError, setCheckError] = useState(false);
+  const [gsSaveError, setGsSaveError] = useState(false);
+  const [gsPartialSaved, setGsPartialSaved] = useState(false);
   const [status, setStatus] = useState<
     "loading" | "ready" | "saving" | "unavailable" | "error" | "conflict"
   >("loading");
@@ -448,9 +447,49 @@ export function Student500StepWorkspace({
   const dirty =
     JSON.stringify(draft) !== JSON.stringify(saved?.details ?? {}) ||
     declarationDirty;
+  const [checkEpoch, refreshCheck] = useState(0);
   const [reload, setReload] = useState(0);
   const endpoint = `/api/projects/${application.projectId}/student-500-applications/${application.applicationId}`;
   const fileEndpoint = `/api/projects/${application.projectId}/documents`;
+  const checkpoint = useStudentWorkingDraft({
+    projectId: application.projectId,
+    applicationId: application.applicationId,
+    step,
+    kind: "preparation",
+    enabled:
+      loadedReadScope === readScope &&
+      status !== "loading" &&
+      status !== "unavailable" &&
+      application.status !== "archived",
+    baseVersion: JSON.stringify([saved?.revision ?? 0, applicationRevision]),
+    reset: () => {
+      setDraft(saved?.details ?? {});
+      setDeclaration(savedDeclaration);
+    },
+    restore: (value, base) => {
+      if (!value.details || typeof value.details !== "object") return;
+      localEditEpoch.current += 1;
+      setDraft(value.details as Student500PreparationDetails);
+      if (
+        value.declaration === "unknown" ||
+        value.declaration === "reported_held" ||
+        value.declaration === "reported_not_held"
+      )
+        setDeclaration(value.declaration);
+      if (base !== JSON.stringify([saved?.revision ?? 0, applicationRevision]))
+        setStatus("conflict");
+    },
+  });
+  function editDetails(
+    value: Student500PreparationDetails,
+    nextDeclaration = declaration
+  ) {
+    localEditEpoch.current += 1;
+    draftRef.current = value;
+    setDraft(value);
+    setDeclaration(nextDeclaration);
+    checkpoint.edit({ details: value, declaration: nextDeclaration });
+  }
   const stepFields = fields[step] ?? [];
   const guidanceFields = new Map(
     Object.entries(groupedGuideFields).flatMap(([gap, keys]) => {
@@ -482,11 +521,48 @@ export function Student500StepWorkspace({
     : distinctOriginals(selected);
   const archived = application.status === "archived";
   const applicantDetails = saved?.details ?? {};
-  const assessment = student500PreparationComparison(applicantDetails, {
-    ...application.context,
-    ...(declarationKey ? { [declarationKey]: savedDeclaration } : {}),
-  });
-  const { comparison, english, detailGaps: allGaps } = assessment;
+  const currentCheck = usePreparationCheck(
+    readScope && loadedReadScope === readScope && status !== "unavailable"
+      ? endpoint
+      : null,
+    step,
+    JSON.stringify([
+      checkEpoch,
+      application.revision,
+      saved?.revision,
+      documentState,
+      documents.map((d) => [
+        d.versionId,
+        d.interpretationStatus,
+        d.downloadAvailable,
+        d.aiGrantId,
+      ]),
+    ])
+  );
+  const rawAssessment =
+    currentCheck.check?.comparison ??
+    student500PreparationComparison(applicantDetails, {
+      ...application.context,
+      ...(declarationKey ? { [declarationKey]: savedDeclaration } : {}),
+    });
+  const assessment = {
+    ...rawAssessment,
+    comparison:
+      currentCheck.check?.topicStates.S12 === "checked" &&
+      currentCheck.check.requirements.some(
+        (r) => r.id === "funds" && r.applicability === "applicable"
+      )
+        ? rawAssessment.comparison
+        : null,
+    english:
+      currentCheck.check?.topicStates.S11 === "checked" &&
+      currentCheck.check.requirements.some(
+        (r) => r.id === "test" && r.applicability === "applicable"
+      )
+        ? rawAssessment.english
+        : null,
+  };
+  const { comparison, english } = assessment;
   const currency = new Intl.NumberFormat(locale, {
     style: "currency",
     currency: "AUD",
@@ -529,7 +605,8 @@ export function Student500StepWorkspace({
       draftKey,
       intended.filter((item) => !available.includes(item))
     );
-    setDraft((current) => ({
+    const current = draftRef.current;
+    editDetails({
       ...current,
       evidence: [
         ...(current.evidence ?? []).filter((entry) => !matches(entry)),
@@ -538,7 +615,7 @@ export function Student500StepWorkspace({
       evidenceExclusions: (current.evidenceExclusions ?? []).filter(
         (entry) => !matches(entry)
       ),
-    }));
+    });
     setUploadedFile("linked");
   }, [archived, category, documents, draftKey, selected.length, status]);
 
@@ -570,16 +647,16 @@ export function Student500StepWorkspace({
       entry.assetId === file.assetId &&
       entry.versionId === file.versionId &&
       entry.category === category;
-    setDraft((current) => ({
-      ...current,
-      evidenceExclusions: (current.evidenceExclusions ?? []).filter(
+    editDetails({
+      ...draft,
+      evidenceExclusions: (draft.evidenceExclusions ?? []).filter(
         (entry) => !matches(entry)
       ),
       evidence: [
-        ...(current.evidence ?? []).filter((entry) => !matches(entry)),
+        ...(draft.evidence ?? []).filter((entry) => !matches(entry)),
         { assetId: file.assetId, versionId: file.versionId, category },
       ],
-    }));
+    });
     return true;
   }
 
@@ -592,6 +669,7 @@ export function Student500StepWorkspace({
     authenticationLost.current = false;
     const controller = new AbortController();
     const epoch = stepReadEpoch(readScope);
+    const editsAtRead = localEditEpoch.current;
     const suggestionRequest = ++suggestionRead.current;
     function apply(result: Student500StepRead["details"]) {
       setLoadedReadScope(readScope);
@@ -602,19 +680,23 @@ export function Student500StepWorkspace({
       setVersions(result.versions);
       const currentRevision = result.versions[0]?.revision ?? 0;
       const working = workingDrafts.get(draftKey ?? "");
-      setDraft(working?.details ?? result.versions[0]?.details ?? {});
+      const changedSinceRead = localEditEpoch.current !== editsAtRead;
+      if (!changedSinceRead)
+        setDraft(working?.details ?? result.versions[0]?.details ?? {});
       const currentDeclaration = declarationKey
         ? result.context[declarationKey]
         : "unknown";
       setSavedDeclaration(currentDeclaration);
-      setDeclaration(working?.declaration ?? currentDeclaration);
+      if (!changedSinceRead)
+        setDeclaration(working?.declaration ?? currentDeclaration);
       setApplicationRevision(result.applicationRevision);
       setStatus(
-        working &&
-          (working.revision !== currentRevision ||
-            (working.declaration !== undefined &&
-              working.declaration !== working.savedDeclaration &&
-              working.applicationRevision !== result.applicationRevision))
+        (changedSinceRead && saved && saved.revision !== currentRevision) ||
+          (working &&
+            (working.revision !== currentRevision ||
+              (working.declaration !== undefined &&
+                working.declaration !== working.savedDeclaration &&
+                working.applicationRevision !== result.applicationRevision)))
           ? "conflict"
           : "ready"
       );
@@ -894,21 +976,21 @@ export function Student500StepWorkspace({
         return;
       const available = result.prefill ?? {};
       setPrefill(available);
-      setDraft((current) => {
-        const confirmed = stepFields.flatMap(([key]) => {
-          const offered = prefill[key];
-          const fresh = available[key];
-          return current[key] === undefined &&
-            offered?.value &&
-            fresh?.value === offered.value &&
-            offered.candidates.some(
-              ({ status }) => status === "checking" || status === "unavailable"
-            )
-            ? [[key, offered.value]]
-            : [];
-        });
-        return { ...current, ...Object.fromEntries(confirmed) };
+      const current = draftRef.current;
+      const confirmed = stepFields.flatMap(([key]) => {
+        const offered = prefill[key];
+        const fresh = available[key];
+        return current[key] === undefined &&
+          offered?.value &&
+          fresh?.value === offered.value &&
+          offered.candidates.some(
+            ({ status }) => status === "checking" || status === "unavailable"
+          )
+          ? [[key, offered.value]]
+          : [];
       });
+      if (confirmed.length)
+        editDetails({ ...current, ...Object.fromEntries(confirmed) });
     } catch {
       if (
         section?.isConnected &&
@@ -921,7 +1003,55 @@ export function Student500StepWorkspace({
     }
   }
 
+  async function checkSaved() {
+    const checked = await fetch(`${endpoint}/check?step=${step}`, {
+      method: "POST",
+      cache: "no-store",
+    }).catch((error) => {
+      window.dispatchEvent(
+        new CustomEvent("student500-preparation-checked", { detail: endpoint })
+      );
+      throw error;
+    });
+    if (!checked.ok) {
+      setCheckError(true);
+      window.dispatchEvent(
+        new CustomEvent("student500-preparation-checked", { detail: endpoint })
+      );
+      return null;
+    }
+    setCheckError(false);
+    const { check } = await checked.json();
+    refreshCheck((n) => n + 1);
+    window.dispatchEvent(
+      new CustomEvent("student500-preparation-checked", { detail: endpoint })
+    );
+    return check as import("@/lib/student-500/optimization-contracts").PreparationCheck;
+  }
   async function save() {
+    if (!dirty && !Object.keys(adoptPrefill).length && !basicChange) {
+      setStatus("saving");
+      try {
+        if (saveGs && !(await saveGs())) {
+          setGsPartialSaved(false);
+          setGsSaveError(true);
+          return;
+        }
+        setGsSaveError(false);
+        await checkSaved();
+      } catch {
+        setCheckError(true);
+      } finally {
+        setStatus("ready");
+      }
+      return;
+    }
+    if (basicChange?.conflict) {
+      setStatus("conflict");
+      return;
+    }
+    const submittedSequence = checkpoint.editSequence();
+    const submittedBasic = basicChange;
     if (readScope) invalidateStepReads(readScope);
     setStatus("saving");
     try {
@@ -933,6 +1063,15 @@ export function Student500StepWorkspace({
           operationId: crypto.randomUUID(),
           details: draft,
           adoptPrefill,
+          ...(submittedBasic
+            ? {
+                applicationContext: {
+                  context: submittedBasic.context,
+                  expectedApplicationRevision:
+                    submittedBasic.expectedApplicationRevision,
+                },
+              }
+            : {}),
           ...(declarationDirty && declarationKey
             ? {
                 evidenceDeclaration: {
@@ -958,33 +1097,38 @@ export function Student500StepWorkspace({
           details: { versions, context, applicationRevision },
         };
       }
-      if (draftKey) workingDrafts.delete(draftKey);
+      const changedDuringSave = checkpoint.editSequence() !== submittedSequence;
+      if (!changedDuringSave) {
+        if (draftKey) workingDrafts.delete(draftKey);
+        checkpoint.edit(null);
+        setDraft(result.versions[0]?.details ?? {});
+        if (declarationKey) setDeclaration(result.context[declarationKey]);
+      }
+      submittedBasic?.saved(submittedBasic.editSequence);
       setVersions(result.versions);
       setUploadedFile(null);
       setPrefill({});
-      setDraft(result.versions[0]?.details ?? {});
       setApplicationRevision(result.applicationRevision);
-      if (declarationKey) {
-        setSavedDeclaration(result.context[declarationKey]);
-        setDeclaration(result.context[declarationKey]);
+      if (declarationKey) setSavedDeclaration(result.context[declarationKey]);
+      if (saveGs && !(await saveGs())) {
+        setGsPartialSaved(true);
+        setGsSaveError(true);
+        if (declarationDirty || submittedBasic) onApplicationChanged?.();
+        setStatus(changedDuringSave ? "conflict" : "ready");
+        return;
       }
-      if (declarationDirty) onApplicationChanged?.();
-      setStatus("ready");
-      const details: Student500PreparationDetails =
-        result.versions[0]?.details ?? {};
+      setGsSaveError(false);
+      const check = await checkSaved().catch(() => {
+        setCheckError(true);
+        return null;
+      });
+      if (declarationDirty || submittedBasic) onApplicationChanged?.();
+      setStatus(changedDuringSave ? "conflict" : "ready");
       onSaved?.({
         kind: "student500_application",
         targetId: application.applicationId,
         operation: "details",
-        preparationGaps: [
-          ...preparationDetailGaps(details),
-          ...(["finance", "english"] as const)
-            .filter(
-              (category) =>
-                !details.evidence?.some((entry) => entry.category === category)
-            )
-            .map((category) => `${category}_evidence`),
-        ],
+        ...(check ? { preparationGaps: check.findings.map((f) => f.id) } : {}),
       });
     } catch {
       setStatus("error");
@@ -1014,37 +1158,121 @@ export function Student500StepWorkspace({
     }
   }
 
-  let stepStatus = zh ? "待复核" : "Review needed";
-  if (category && stepFields.length > 0) {
-    stepStatus = stepFields.some(([key]) => Boolean(saved?.details[key]))
-      ? zh
-        ? "已记录部分或全部信息，待核对"
-        : "Information recorded · check applicability"
-      : zh
-        ? "尚未填写"
-        : "Information missing";
-  }
+  const issueSummary = currentCheck.check?.findings.find(
+    (f) => f.step === step && f.classification === "issue"
+  );
+  const overviewStatus =
+    navigationCheck(currentCheck.check)[step]?.status ?? "review";
+  const stepStatus = {
+    not_started: zh ? "尚未开始" : "Not started",
+    in_progress: zh ? "进行中" : "In progress",
+    correction: zh ? "需修改" : "Needs correction",
+    complete: zh ? "本轮检查完成" : "Current preparation checks completed",
+    review: zh ? "待核对" : "Review required",
+  }[overviewStatus];
 
   return (
     <section
-      ref={sectionRef}
       className="space-y-3 rounded-lg border border-slate-200 bg-white p-3"
       data-testid={`student500-step-${step}`}
+      ref={sectionRef}
     >
+      {gsSaveError && (
+        <p role="alert">
+          {gsPartialSaved
+            ? zh
+              ? "部分资料已保存，但 GS 草稿未保存。请检查草稿并重试。"
+              : "Some information was saved, but the GS draft was not. Check the draft and retry."
+            : zh
+              ? "GS 草稿未保存。请检查草稿并重试。"
+              : "The GS draft could not be saved. Check the draft and retry."}
+        </p>
+      )}
+      {checkError && (
+        <p role="alert">
+          {zh
+            ? "正式资料已保存，检查暂不可用。"
+            : "Saved information is available. The check could not be completed."}
+        </p>
+      )}
+      {!archived &&
+        (saveHost ? (
+          createPortal(
+            <Button
+              disabled={
+                status === "saving" ||
+                gsLoading ||
+                basicChange?.conflict ||
+                status === "conflict" ||
+                checkpoint.status === "conflict" ||
+                checkpoint.status === "blocked"
+              }
+              onClick={save}
+              size="sm"
+              type="button"
+            >
+              {status === "saving"
+                ? zh
+                  ? "保存中…"
+                  : "Saving…"
+                : zh
+                  ? "保存并检查本步骤"
+                  : "Save and check this step"}
+            </Button>,
+            saveHost
+          )
+        ) : (
+          <div>
+            <Button
+              disabled={
+                status === "saving" ||
+                gsLoading ||
+                basicChange?.conflict ||
+                status === "conflict" ||
+                checkpoint.status === "conflict" ||
+                checkpoint.status === "blocked"
+              }
+              onClick={save}
+              size="sm"
+              type="button"
+            >
+              {status === "saving"
+                ? zh
+                  ? "保存中…"
+                  : "Saving…"
+                : zh
+                  ? "保存并检查本步骤"
+                  : "Save and check this step"}
+            </Button>
+          </div>
+        ))}
       <div>
         <h3 className="font-semibold text-slate-950">
           {student500StepNames[step][language]}
         </h3>
-        <p className="text-xs text-slate-600">{stepStatus}</p>
+        <p className="text-xs font-medium text-slate-700">{stepStatus}</p>
+        {issueSummary && (
+          <p className="mt-1 text-sm text-red-900" role="status">
+            {preparationFindingText(issueSummary, zh)}
+          </p>
+        )}
       </div>
+      <WorkingDraftStatus draft={checkpoint} zh={zh} />
+      <StepCheckResult
+        {...currentCheck}
+        onSelect={onOpenTask}
+        onOpenFiles={onOpenFiles}
+        step={step}
+        zh={zh}
+        mode="requirements"
+      />
       <section
         className="rounded-md bg-blue-50 p-3 text-sm leading-relaxed text-blue-950"
         data-testid="student500-visible-requirements"
       >
         <h4 className="font-medium">
-          {zh ? "要求与官方来源" : "Requirements and official sources"}
+          {zh ? "准备信息" : "Preparation details"}
         </h4>
-        <p className="mt-2">{zh ? source.zh : source.en}</p>
         {step === "student500_study" ? (
           <p className="mt-2">
             {savedDeclaration === "reported_held"
@@ -1059,8 +1287,8 @@ export function Student500StepWorkspace({
         {step === "student500_english" && english ? (
           <p className="mt-2" data-testid="student500-english-comparison">
             {zh
-              ? `按已记录日期，标准雅思参考为 6.0；已填 ${english.score}。该考试日期${english.withinTwoYears ? "在" : "不在"}参考递交日期前两年内。请核对实际适用路径。`
-              : `Recorded IELTS overall ${english.score} against the 6.0 standard-route reference. The test date is ${english.withinTwoYears ? "within" : "outside"} two years before the planned application date. Check the applicable pathway.`}
+              ? `按已记录日期，标准雅思参考为 ${assessment.standardIelts.toFixed(1)}；已填 ${english.score}。该考试日期${english.withinTwoYears ? "在" : "不在"}参考递交日期前两年内。请核对实际适用路径。`
+              : `Recorded IELTS overall ${english.score} against the ${assessment.standardIelts.toFixed(1)} standard-route reference. The test date is ${english.withinTwoYears ? "within" : "outside"} two years before the planned application date. Check the applicable pathway.`}
           </p>
         ) : null}
         {step === "student500_other" && assessment.coverSpansCourse !== null ? (
@@ -1088,8 +1316,8 @@ export function Student500StepWorkspace({
                   ? "已记录有随行家属。请分别核对每人的生活、旅费和适用的学龄子女费用。"
                   : "Accompanying family is recorded. Check living costs and travel for each person and applicable school costs."
                 : zh
-                  ? "请保存适用的资金路径、递交日期和同币种的金额后比较。"
-                  : "Save the applicable funds basis, planned application date and AUD amounts to compare figures."}
+                  ? "目前无法进行参考金额比较。请查看下方检查中列出的具体待办事项。"
+                  : "A reference comparison is not yet available. See the specific outstanding items in the check below."}
             </p>
           ))}
         {step === "student500_finance" || review ? (
@@ -1111,6 +1339,7 @@ export function Student500StepWorkspace({
           <summary className="cursor-pointer">
             {zh ? "查看官方来源" : "View official source"}
           </summary>
+          <p className="mt-1">{zh ? source.zh : source.en}</p>
           <a
             className="underline"
             href={source.url}
@@ -1126,11 +1355,37 @@ export function Student500StepWorkspace({
                 : "Home Affairs guidance"}
           </a>
           <span className="ml-2 text-xs">
-            {zh ? "来源核查日期" : "Source checked"} {student500SourceChecked}
+            {zh ? "初始资料核对日期" : "Baseline reviewed"}{" "}
+            {student500SourceChecked}
           </span>
         </details>
       </section>
+      <h4 className="font-semibold text-slate-950">
+        {zh ? "申请资料" : "Application information"}
+      </h4>
       {contextEditor}
+      {step === "student500_english" &&
+        (!draft.englishRoute || draft.englishRoute === "unknown") &&
+        currentCheck.check?.positiveChecks?.some(
+          (p) => p.requirementId === "test" && p.kind === "evidence_provided"
+        ) &&
+        !archived && (
+          <div className="rounded-md bg-blue-50 p-2 text-sm">
+            <p>
+              {zh
+                ? "已识别英语成绩单，请确认是否使用考试成绩。"
+                : "Test report identified. Confirm if you will use this result."}
+            </p>
+            <Button
+              size="sm"
+              type="button"
+              variant="outline"
+              onClick={() => editDetails({ ...draft, englishRoute: "test" })}
+            >
+              {zh ? "选择考试成绩路径" : "Select test-result pathway"}
+            </Button>
+          </div>
+        )}
       {status === "unavailable" ||
       status === "loading" ||
       loadedReadScope !== readScope ? (
@@ -1149,10 +1404,105 @@ export function Student500StepWorkspace({
             <Student500FundingWorkspace
               disabled={archived || status === "saving"}
               draft={draft}
-              onChange={setDraft}
+              onChange={editDetails}
               zh={zh}
             />
           ) : null}
+          {(
+            [
+              [
+                "student500_education",
+                "employmentStatus",
+                "Employment history / 工作经历",
+                [
+                  ["has_work", "Has worked / 有工作经历"],
+                  ["no_work", "No employment history / 无工作经历"],
+                ],
+              ],
+              [
+                "student500_english",
+                "englishRoute",
+                "English evidence pathway / 英语证明路径",
+                [
+                  ["test", "Test / 考试"],
+                  [
+                    "official_exemption",
+                    "Official exemption confirmed by applicant / 已核对正式豁免",
+                  ],
+                ],
+              ],
+              [
+                "student500_gs",
+                "previousStudentVisa",
+                "Previously held a Student visa / 曾持学生签证",
+                [
+                  ["yes", "Yes / 是"],
+                  ["no", "No / 否"],
+                ],
+              ],
+            ] as const
+          )
+            .filter(([target]) => target === step)
+            .map(([, field, label, options]) => (
+              <label className="block" key={field}>
+                {zh ? label.split(" / ")[1] : label.split(" / ")[0]}
+                <select
+                  data-testid={`student500-field-${field}`}
+                  disabled={archived}
+                  onChange={(e) =>
+                    editDetails({
+                      ...draft,
+                      [field]: e.target.value || undefined,
+                    })
+                  }
+                  value={draft[field] ?? ""}
+                >
+                  <option value="">{zh ? "待确认" : "Unknown"}</option>
+                  {options.map(([value, text]) => (
+                    <option key={value} value={value}>
+                      {zh ? text.split(" / ")[1] : text.split(" / ")[0]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ))}
+          {step === "student500_english" &&
+            draft.englishRoute === "official_exemption" && (
+              <label>
+                {zh ? "豁免证明" : "Exemption evidence"}
+                <select
+                  disabled={archived}
+                  onChange={(e) =>
+                    editDetails({
+                      ...draft,
+                      exemptionVersion: e.target.value || undefined,
+                    })
+                  }
+                  value={draft.exemptionVersion ?? ""}
+                >
+                  <option value="">
+                    {zh
+                      ? "选择关联的文件版本"
+                      : "Select an exact linked version"}
+                  </option>
+                  {scopes
+                    .filter((e) =>
+                      documents.some(
+                        (d) =>
+                          d.versionId === e.versionId && d.downloadAvailable
+                      )
+                    )
+                    .map((e) => (
+                      <option key={e.versionId} value={e.versionId}>
+                        {
+                          documents.find((d) => d.versionId === e.versionId)
+                            ?.displayName
+                        }
+                      </option>
+                    ))}
+                </select>
+              </label>
+            )}
           {stepFields
             .filter(
               ([key]) =>
@@ -1172,7 +1522,7 @@ export function Student500StepWorkspace({
                     HTMLInputElement | HTMLTextAreaElement
                   >
                 ) =>
-                  setDraft({
+                  editDetails({
                     ...draft,
                     [key]:
                       key === "fundsCurrency"
@@ -1262,7 +1612,7 @@ export function Student500StepWorkspace({
                   checked={draft.useStandardFundsBasis ?? false}
                   disabled={archived || status === "saving"}
                   onChange={(event) =>
-                    setDraft({
+                    editDetails({
                       ...draft,
                       useStandardFundsBasis: event.target.checked,
                     })
@@ -1279,7 +1629,7 @@ export function Student500StepWorkspace({
                     checked={draft.standardFamilySharesStay ?? false}
                     disabled={archived || status === "saving"}
                     onChange={(event) =>
-                      setDraft({
+                      editDetails({
                         ...draft,
                         standardFamilySharesStay: event.target.checked,
                       })
@@ -1299,16 +1649,16 @@ export function Student500StepWorkspace({
                 ? "材料持有情况（由您申报）"
                 : "Evidence held (your declaration)"}
               <select
-                data-testid="student500-evidence-declaration"
                 aria-label={
                   zh
                     ? "材料持有情况（由您申报）"
                     : "Evidence held (your declaration)"
                 }
                 className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5"
+                data-testid="student500-evidence-declaration"
                 disabled={status === "saving"}
                 onChange={(event) =>
-                  setDeclaration(event.target.value as DeclarationValue)
+                  editDetails(draft, event.target.value as DeclarationValue)
                 }
                 value={declaration}
               >
@@ -1325,250 +1675,267 @@ export function Student500StepWorkspace({
             </label>
           ) : null}
           {category || review || step === "student500_gs" ? (
-            <div className="space-y-2 border-t border-slate-100 pt-2 text-sm">
-              <div className="flex items-center justify-between gap-2">
-                <h4 className="font-semibold">
-                  {zh ? "相关原始材料" : "Relevant originals"}
-                </h4>
-                {onOpenFiles ? (
-                  <Button
-                    onClick={onOpenFiles}
-                    size="sm"
-                    type="button"
-                    variant="outline"
-                  >
-                    {zh ? "项目文件" : "Project files"}
-                  </Button>
+            <details
+              className="border-t border-slate-100 pt-2 text-sm"
+              data-testid="student500-document-management"
+            >
+              <summary className="cursor-pointer font-semibold">
+                {zh
+                  ? "上传或管理此步骤的材料"
+                  : "Upload or manage files for this step"}
+              </summary>
+              <div className="space-y-2 pt-2">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="font-semibold">
+                    {zh ? "相关原始材料" : "Relevant originals"}
+                  </h4>
+                  {onOpenFiles ? (
+                    <Button
+                      onClick={onOpenFiles}
+                      size="sm"
+                      type="button"
+                      variant="outline"
+                    >
+                      {zh ? "项目文件" : "Project files"}
+                    </Button>
+                  ) : null}
+                </div>
+                {scopes.length === 0 ? (
+                  <p className="text-slate-600">
+                    {zh
+                      ? "此步骤暂无关联文件。"
+                      : "No files linked to this step."}
+                  </p>
                 ) : null}
-              </div>
-              {scopes.length === 0 ? (
-                <p className="text-slate-600">
-                  {zh
-                    ? "此步骤暂无关联文件。"
-                    : "No files linked to this step."}
-                </p>
-              ) : null}
-              {documentState === "unavailable" ? (
-                <p>
-                  {zh
-                    ? "文件状态暂不可用。"
-                    : "File access is currently unavailable."}
-                </p>
-              ) : null}
-              {documentState === "loading" && scopes.length ? (
-                <p role="status">
-                  {zh ? "正在加载关联文件…" : "Loading linked files…"}
-                </p>
-              ) : null}
-              {documentState === "ready"
-                ? scopes.map((entry) => {
-                    const row = documents.find(
-                      (item) =>
-                        item.assetId === entry.assetId &&
-                        item.versionId === entry.versionId &&
-                        item.lifecycle === "active"
-                    );
-                    const current = Boolean(row?.downloadAvailable);
-                    return (
-                      <div
-                        className="flex flex-wrap items-center gap-2"
-                        key={`${entry.category}:${entry.versionId}`}
-                      >
-                        {current ? (
-                          <a
-                            className="underline"
-                            href={`${fileEndpoint}/${entry.assetId}/download?versionId=${entry.versionId}`}
-                          >
-                            {row?.displayName ??
-                              (zh ? "下载原件" : "Download original")}
-                          </a>
-                        ) : (
-                          <span className="text-amber-900">
-                            {zh
-                              ? "该文件版本已失效或暂无下载权限"
-                              : "Selected version unavailable or no longer downloadable"}
-                          </span>
-                        )}
-                        {current ? (
-                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-700">
-                            {zh ? "可下载" : "Ready to download"}
-                          </span>
-                        ) : null}
-                        {!archived && (category || review) ? (
-                          <Button
-                            onClick={() => {
-                              const removed = review
-                                ? selected.filter(
-                                    (item) => item.versionId === entry.versionId
-                                  )
-                                : [entry];
-                              setDraft({
-                                ...draft,
-                                evidence: (draft.evidence ?? []).filter(
-                                  (item) =>
-                                    !removed.some(
-                                      (value) =>
-                                        item.assetId === value.assetId &&
-                                        item.versionId === value.versionId &&
-                                        item.category === value.category
+                {documentState === "unavailable" ? (
+                  <p>
+                    {zh
+                      ? "文件状态暂不可用。"
+                      : "File access is currently unavailable."}
+                  </p>
+                ) : null}
+                {documentState === "loading" && scopes.length ? (
+                  <p role="status">
+                    {zh ? "正在加载关联文件…" : "Loading linked files…"}
+                  </p>
+                ) : null}
+                {documentState === "ready"
+                  ? scopes.map((entry) => {
+                      const row = documents.find(
+                        (item) =>
+                          item.assetId === entry.assetId &&
+                          item.versionId === entry.versionId &&
+                          item.lifecycle === "active"
+                      );
+                      const current = Boolean(row?.downloadAvailable);
+                      return (
+                        <div
+                          className="flex flex-wrap items-center gap-2"
+                          key={`${entry.category}:${entry.versionId}`}
+                        >
+                          {current ? (
+                            <a
+                              className="underline"
+                              href={`${fileEndpoint}/${entry.assetId}/download?versionId=${entry.versionId}`}
+                            >
+                              {row?.displayName ??
+                                (zh ? "下载原件" : "Download original")}
+                            </a>
+                          ) : (
+                            <span className="text-amber-900">
+                              {zh
+                                ? "该文件版本已失效或暂无下载权限"
+                                : "Selected version unavailable or no longer downloadable"}
+                            </span>
+                          )}
+                          {current ? (
+                            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-700">
+                              {zh ? "可下载" : "Ready to download"}
+                            </span>
+                          ) : null}
+                          {!archived && (category || review) ? (
+                            <Button
+                              onClick={() => {
+                                const removed = review
+                                  ? selected.filter(
+                                      (item) =>
+                                        item.versionId === entry.versionId
                                     )
-                                ),
-                                evidenceExclusions: [
-                                  ...(draft.evidenceExclusions ?? []),
-                                  ...removed.filter(
-                                    (value) =>
-                                      !(draft.evidenceExclusions ?? []).some(
-                                        (item) =>
+                                  : [entry];
+                                editDetails({
+                                  ...draft,
+                                  evidence: (draft.evidence ?? []).filter(
+                                    (item) =>
+                                      !removed.some(
+                                        (value) =>
                                           item.assetId === value.assetId &&
                                           item.versionId === value.versionId &&
                                           item.category === value.category
                                       )
                                   ),
-                                ],
-                              });
-                            }}
+                                  evidenceExclusions: [
+                                    ...(draft.evidenceExclusions ?? []),
+                                    ...removed.filter(
+                                      (value) =>
+                                        !(draft.evidenceExclusions ?? []).some(
+                                          (item) =>
+                                            item.assetId === value.assetId &&
+                                            item.versionId ===
+                                              value.versionId &&
+                                            item.category === value.category
+                                        )
+                                    ),
+                                  ],
+                                });
+                              }}
+                              size="sm"
+                              type="button"
+                              variant="ghost"
+                            >
+                              {zh ? "解除关联" : "Unlink"}
+                            </Button>
+                          ) : null}
+                        </div>
+                      );
+                    })
+                  : null}
+                {review && (draft.evidenceExclusions ?? []).length ? (
+                  <div className="space-y-1">
+                    <p>{zh ? "已排除的材料" : "Excluded originals"}</p>
+                    {[
+                      ...new Set(
+                        (draft.evidenceExclusions ?? []).map(
+                          (item) => item.versionId
+                        )
+                      ),
+                    ].map((versionId) => {
+                      const row = documents.find(
+                        (item) => item.versionId === versionId
+                      );
+                      if (!row) return null;
+                      return (
+                        <div
+                          className="flex items-center gap-2"
+                          key={versionId}
+                        >
+                          <span>
+                            {row.displayName ?? (zh ? "原件" : "Original file")}{" "}
+                            · v{row.versionNumber}
+                          </span>
+                          <Button
+                            disabled={archived}
+                            onClick={() =>
+                              editDetails({
+                                ...draft,
+                                evidenceExclusions: (
+                                  draft.evidenceExclusions ?? []
+                                ).filter(
+                                  (item) => item.versionId !== versionId
+                                ),
+                              })
+                            }
                             size="sm"
                             type="button"
-                            variant="ghost"
+                            variant="outline"
                           >
-                            {zh ? "解除关联" : "Unlink"}
+                            {zh ? "重新纳入" : "Include again"}
                           </Button>
-                        ) : null}
-                      </div>
-                    );
-                  })
-                : null}
-              {review && (draft.evidenceExclusions ?? []).length ? (
-                <div className="space-y-1">
-                  <p>{zh ? "已排除的材料" : "Excluded originals"}</p>
-                  {[
-                    ...new Set(
-                      (draft.evidenceExclusions ?? []).map(
-                        (item) => item.versionId
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : null}
+                {category && !archived && fileUpload ? (
+                  <details
+                    className="rounded-lg border px-3 py-2"
+                    data-testid="student500-step-upload"
+                    onToggle={(event) => {
+                      if (event.currentTarget.open) {
+                        setUploadOpen(true);
+                      }
+                    }}
+                  >
+                    <summary className="cursor-pointer font-medium">
+                      {zh ? "上传材料到此步骤" : "Upload a file for this step"}
+                    </summary>
+                    {uploadOpen ? (
+                      <ProjectDocumentsPanel
+                        copy={fileUpload.copy}
+                        enabled
+                        local
+                        locale={locale}
+                        onUploaded={(row) => {
+                          setDocuments((current) => [
+                            ...current.filter(
+                              (item) => item.versionId !== row.versionId
+                            ),
+                            row,
+                          ]);
+                          setUploadRefresh(row.versionId);
+                          if (!row.downloadAvailable) {
+                            setUploadedFile("awaiting");
+                          }
+                        }}
+                        onUploadReceipt={
+                          draftKey
+                            ? (identity) => retainTaskUpload(draftKey, identity)
+                            : undefined
+                        }
+                        projectId={application.projectId}
+                        projectRevision={fileUpload.projectRevision}
+                        uploadOnly
+                      />
+                    ) : null}
+                  </details>
+                ) : null}
+                {uploadedFile ? (
+                  <output className="block">
+                    {uploadedFile === "linked"
+                      ? zh
+                        ? "文件已上传。保存信息以保留关联。"
+                        : "File uploaded. Save information to keep the link."
+                      : zh
+                        ? "文件已上传，可在项目文件中查看并在可用后关联。"
+                        : "File uploaded. Link it from Project files once available."}
+                  </output>
+                ) : null}
+                {category && !archived ? (
+                  <select
+                    aria-label={zh ? "关联现有文件" : "Link an existing file"}
+                    className="w-full rounded-md border p-1.5"
+                    onChange={(event) => {
+                      const file = documents.find(
+                        (item) => item.versionId === event.target.value
+                      );
+                      if (file) {
+                        linkFile(file);
+                      }
+                    }}
+                    value=""
+                  >
+                    <option value="">
+                      {zh
+                        ? "关联已通过安全检查的文件"
+                        : "Link a safety-checked file"}
+                    </option>
+                    {documents
+                      .filter(
+                        (row) =>
+                          row.downloadAvailable &&
+                          !scopes.some(
+                            (entry) => entry.versionId === row.versionId
+                          )
                       )
-                    ),
-                  ].map((versionId) => {
-                    const row = documents.find(
-                      (item) => item.versionId === versionId
-                    );
-                    if (!row) return null;
-                    return (
-                      <div key={versionId} className="flex items-center gap-2">
-                        <span>
+                      .map((row) => (
+                        <option key={row.versionId} value={row.versionId}>
                           {row.displayName ?? (zh ? "原件" : "Original file")} ·
                           v{row.versionNumber}
-                        </span>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          disabled={archived}
-                          onClick={() =>
-                            setDraft({
-                              ...draft,
-                              evidenceExclusions: (
-                                draft.evidenceExclusions ?? []
-                              ).filter((item) => item.versionId !== versionId),
-                            })
-                          }
-                        >
-                          {zh ? "重新纳入" : "Include again"}
-                        </Button>
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : null}
-              {category && !archived && fileUpload ? (
-                <details
-                  className="rounded-lg border px-3 py-2"
-                  data-testid="student500-step-upload"
-                  onToggle={(event) => {
-                    if (event.currentTarget.open) {
-                      setUploadOpen(true);
-                    }
-                  }}
-                >
-                  <summary className="cursor-pointer font-medium">
-                    {zh ? "上传材料到此步骤" : "Upload a file for this step"}
-                  </summary>
-                  {uploadOpen ? (
-                    <ProjectDocumentsPanel
-                      copy={fileUpload.copy}
-                      enabled
-                      local
-                      locale={locale}
-                      onUploaded={(row) => {
-                        setDocuments((current) => [
-                          ...current.filter(
-                            (item) => item.versionId !== row.versionId
-                          ),
-                          row,
-                        ]);
-                        setUploadRefresh(row.versionId);
-                        if (!row.downloadAvailable) {
-                          setUploadedFile("awaiting");
-                        }
-                      }}
-                      onUploadReceipt={
-                        draftKey
-                          ? (identity) => retainTaskUpload(draftKey, identity)
-                          : undefined
-                      }
-                      projectId={application.projectId}
-                      projectRevision={fileUpload.projectRevision}
-                      uploadOnly
-                    />
-                  ) : null}
-                </details>
-              ) : null}
-              {uploadedFile ? (
-                <output className="block">
-                  {uploadedFile === "linked"
-                    ? zh
-                      ? "文件已上传。保存信息以保留关联。"
-                      : "File uploaded. Save information to keep the link."
-                    : zh
-                      ? "文件已上传，可在项目文件中查看并在可用后关联。"
-                      : "File uploaded. Link it from Project files once available."}
-                </output>
-              ) : null}
-              {category && !archived ? (
-                <select
-                  aria-label={zh ? "关联现有文件" : "Link an existing file"}
-                  className="w-full rounded-md border p-1.5"
-                  onChange={(event) => {
-                    const file = documents.find(
-                      (item) => item.versionId === event.target.value
-                    );
-                    if (file) {
-                      linkFile(file);
-                    }
-                  }}
-                  value=""
-                >
-                  <option value="">
-                    {zh
-                      ? "关联已通过安全检查的文件"
-                      : "Link a safety-checked file"}
-                  </option>
-                  {documents
-                    .filter(
-                      (row) =>
-                        row.downloadAvailable &&
-                        !scopes.some(
-                          (entry) => entry.versionId === row.versionId
-                        )
-                    )
-                    .map((row) => (
-                      <option key={row.versionId} value={row.versionId}>
-                        {row.displayName ?? (zh ? "原件" : "Original file")} · v
-                        {row.versionNumber}
-                      </option>
-                    ))}
-                </select>
-              ) : null}
-            </div>
+                        </option>
+                      ))}
+                  </select>
+                ) : null}
+              </div>
+            </details>
           ) : null}
           {stepFields.some(
             ([key]) =>
@@ -1581,37 +1948,30 @@ export function Student500StepWorkspace({
               )
           ) && !archived ? (
             <Button
-              type="button"
-              variant="outline"
-              size="sm"
               disabled={confirmingPrefill}
               onClick={confirmProvisional}
+              size="sm"
+              type="button"
+              variant="outline"
             >
               {zh
                 ? "确认此步骤显示的 AI 建议"
                 : "Confirm the AI suggestions shown in this step"}
             </Button>
           ) : null}
-          {(dirty || Object.keys(adoptPrefill).length > 0) && !archived ? (
+          {archived ? (
+            saved ? (
+              <p className="text-xs text-slate-600">
+                {zh ? "已保存版本" : "Saved version"} {saved.revision}
+              </p>
+            ) : null
+          ) : (
             <div className="flex flex-wrap gap-2">
-              <Button
-                disabled={status === "saving" || status === "conflict"}
-                onClick={save}
-                size="sm"
-                type="button"
-              >
-                {status === "saving"
-                  ? zh
-                    ? "保存中…"
-                    : "Saving…"
-                  : zh
-                    ? "保存信息"
-                    : "Save information"}
-              </Button>
               <Button
                 disabled={status === "saving"}
                 onClick={() => {
                   if (draftKey) workingDrafts.delete(draftKey);
+                  checkpoint.edit(null);
                   setDraft(saved?.details ?? {});
                   setDeclaration(savedDeclaration);
                   if (status === "conflict") {
@@ -1634,11 +1994,7 @@ export function Student500StepWorkspace({
                     : "Discard edits"}
               </Button>
             </div>
-          ) : saved ? (
-            <p className="text-xs text-slate-600">
-              {zh ? "已保存版本" : "Saved version"} {saved.revision}
-            </p>
-          ) : null}
+          )}
           {status === "conflict" || status === "error" ? (
             <p className="text-sm text-amber-900" role="alert">
               {status === "conflict"
@@ -1691,8 +2047,8 @@ export function Student500StepWorkspace({
                     <li key={target}>
                       <button
                         className="text-left text-blue-800 underline"
-                        type="button"
                         onClick={() => onOpenTask?.(target)}
+                        type="button"
                       >
                         {title[language]} ·{" "}
                         {state === "reported_held"
@@ -1710,24 +2066,6 @@ export function Student500StepWorkspace({
                     </li>
                   )
                 )}
-                {allGaps.map((gap) => {
-                  const task = gapTasks[gap];
-                  return (
-                    <li key={gap}>
-                      {task && onOpenTask ? (
-                        <button
-                          className="text-left text-blue-800 underline"
-                          onClick={() => onOpenTask(task)}
-                          type="button"
-                        >
-                          {gapLabels[gap]?.[language]} →
-                        </button>
-                      ) : (
-                        gapLabels[gap]?.[language]
-                      )}
-                    </li>
-                  );
-                })}
                 <li>
                   {zh
                     ? "核对所有拟提交材料及草稿版本，并根据实际情况决定是否寻求专业复核。"
@@ -1772,6 +2110,13 @@ export function Student500StepWorkspace({
           ) : null}
         </>
       )}
+      <StepCheckResult
+        {...currentCheck}
+        onSelect={onOpenTask}
+        step={step}
+        zh={zh}
+        mode="summary"
+      />
     </section>
   );
 }
