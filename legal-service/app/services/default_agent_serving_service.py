@@ -98,7 +98,10 @@ class DefaultAgentServingService:
                 terminal_recovery_min_start_budget_ms=settings.terminal_synthesis_min_start_budget_ms,
             )
 
-            runtime_state = self._compact_state(
+            # Persisted matter state is Chat-wide, without application or
+            # source grants. Private turns use the freshly authorized Project
+            # packet for continuity. Preserve the ordinary matter lifecycle.
+            runtime_state = {} if payload.private_student500_turn else self._compact_state(
                 current_state=current_state,
                 matter=matter,
                 query_service=query_service,

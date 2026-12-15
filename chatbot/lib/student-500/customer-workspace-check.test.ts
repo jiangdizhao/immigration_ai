@@ -437,3 +437,176 @@ test("identity and CoE comparisons require the matching exact authorized documen
   );
   assert.ok(!passport.positiveChecks.some((p) => p.requirementId === "family"));
 });
+
+import { student500PreparationDetailsSchema } from "./preparation-details";
+test("conditional materials distinguish declarations, applicable evidence and unavailable checks", () => {
+  const empty = run({ evidence: [], documentFields: [] });
+  const row = (c: typeof empty, id: string) =>
+    c.requirements.find((r) => r.id === id)!;
+  assert.ok(row(empty, "exceptions").question);
+  assert.ok(!empty.findings.some((f) => f.id === "document_exceptions"));
+  const adult = run({
+    context: {
+      ...base.context,
+      dependants: "none",
+      applicantAgeBand: "adult",
+      historyDeclaration: "declared_none",
+    },
+    details: { employmentStatus: "no_work" },
+  });
+  for (const id of ["exceptions", "family", "minors", "employment_support"])
+    assert.equal(row(adult, id).applicability, "not_applicable");
+  assert.ok(adult.findings.some((f) => f.id === "family_declaration"));
+  const family = run({
+    context: {
+      ...base.context,
+      dependants: "one_or_more",
+      historyDeclaration: "declared_some",
+      applicationPlace: "onshore",
+    },
+    details: { employmentStatus: "has_work" },
+  });
+  for (const id of [
+    "exceptions",
+    "family",
+    "current_visa",
+    "employment_support",
+  ])
+    assert.equal(row(family, id).applicability, "applicable");
+  assert.match(row(family, "current_visa").guidance, /grant notice/);
+  assert.match(row(family, "education").guidance, /transcript/);
+  for (const [authorization, expected] of [
+    ["unavailable", "unavailable"],
+    ["available:ready:no-ai-grant", "no_ai"],
+    ["available:ready:grant", "provided"],
+  ]) {
+    const c = run({ evidence: [{ ...evidence[0], authorization }] });
+    assert.equal(row(c, "test").evidenceState, expected);
+  }
+});
+test("saved Chinese notes resolve only relevant GS gates, and optional gaps stay optional", () => {
+  const details = student500PreparationDetailsSchema.parse({
+    background: "我现在住在杭州，刚毕业",
+    educationHistory: "计算机学士",
+    employmentStatus: "no_work",
+    provider: "Example University",
+    course: "Master of IT",
+    studyObjective: "我希望通过该校的软件工程项目学习澳洲的开发实践",
+    gsUnderstanding: "两年课程包括项目设计与实习",
+    gsBenefits: "掌握分布式系统设计能力",
+    gsFuture: "回杭州从事后端开发",
+    gsFutureUse: "work",
+    gsOtherStatus: "none",
+    previousStudentVisa: "no",
+    gsNotesConfirmed: "confirmed",
+  });
+  const context = { ...base.context, applicationPlace: "offshore" as const };
+  const check = (patch: Partial<typeof details>) =>
+    run({ context, details: { ...details, ...patch } }).gsReadiness;
+  assert.equal(run({ details: {} }).gsReadiness.ready, false);
+  assert.equal(
+    run({ details }).gsReadiness.questions[4].applicability,
+    "unknown"
+  );
+  assert.ok(check({}).ready);
+  assert.equal(
+    check({
+      gsFuture: "我昨天吃了一个苹果，今天早上喝了牛奶。",
+      gsFutureUse: undefined,
+    }).ready,
+    false
+  );
+  assert.ok(check({}).questions[0].optional.length);
+  for (const gsFuture of ["", "TBD", "待定", details.gsBenefits])
+    assert.equal(check({ gsFuture }).ready, false);
+  assert.equal(check({ previousStudentVisa: "yes" }).ready, false);
+  assert.equal(check({ gsOther: "有研究成果需补充" }).ready, false);
+  assert.equal(check({ employmentHistory: "软件工程师" }).ready, false);
+  assert.equal(check({ gsNotesConfirmed: undefined }).ready, false);
+  assert.ok(
+    check({
+      previousStudentVisa: "yes",
+      gsVisaExplanation: "上次在澳洲学习软件设计，现在准备进一步深造",
+    }).ready
+  );
+  assert.equal(check({ employmentStatus: "has_work" }).ready, false);
+  assert.equal(
+    check({ courseStart: "2027-03-01", courseEnd: "2026-04-01" }).ready,
+    false
+  );
+});
+
+import { selectedTaskSummary } from "@/lib/projects/student500-task-summary";
+import { evidenceRefreshKey, shouldRefreshEvidence } from "./navigation-status";
+test("local summary keeps confirmed fields and separates unrelated gaps", () => {
+  const context = {
+    ...base.context,
+    applicationPlace: "offshore",
+    applicantAgeBand: "adult",
+    historyDeclaration: "declared_none",
+    entryRoute: "no_school_application",
+  } as const;
+  const details = {
+    background: "居住上海",
+    studyObjective: "工业检测",
+    course: "AI",
+    educationHistory: "计算机",
+    employmentHistory: "软件开发",
+    passportNumber: "SECRET",
+  };
+  const check = run({ context, details });
+  const s = selectedTaskSummary("student500_planning", check, context, details);
+  assert.match(s.status, /No specific task gap/);
+  assert.doesNotMatch(s.status, /oshc_evidence|health_cover/);
+  assert.match(s.facts, /2026-12-01/);
+  assert.match(s.facts, /工业检测/);
+  const incomplete = { ...context, asOfDate: null };
+  assert.match(
+    selectedTaskSummary(
+      "student500_planning",
+      run({ context: incomplete, details }),
+      incomplete,
+      details
+    ).status,
+    /as_of_date/
+  );
+  assert.match(
+    selectedTaskSummary("student500_education", check, context, details).facts,
+    /软件开发/
+  );
+  assert.doesNotMatch(
+    selectedTaskSummary("student500_identity", check, context, details).facts,
+    /SECRET/
+  );
+});
+test("verification completion refreshes matching rail without another save", () => {
+  const snapshot = (pending: boolean, score: string, revision = 4) =>
+    run({
+      detailsRevision: revision,
+      details: { ...base.details, englishRoute: "test", englishScore: score },
+      documentFields: pending ? [] : fields,
+      evidence: [
+        {
+          ...evidence[0],
+          verificationState: pending ? "verification_pending" : "completed",
+        },
+      ],
+      rules: { ...base.rules, topics: {} },
+    });
+  const before = snapshot(true, "6.0"),
+    after = snapshot(false, "6.0"),
+    corrected = snapshot(false, "7.0", 5);
+  const key = (c: typeof before, scope = "project/app") =>
+    evidenceRefreshKey(scope, 3, c.detailsRevision, c)!;
+  let rail = navigationCheck(before);
+  assert.equal(rail.student500_english.status, "review");
+  assert.ok(!shouldRefreshEvidence(key(before), key(before)));
+  assert.ok(!shouldRefreshEvidence(key(before), key(after, "project/other")));
+  assert.ok(!shouldRefreshEvidence(key(before), key(after, "other/app")));
+  assert.equal(evidenceRefreshKey("project/app", 4, 4, after), null);
+  assert.ok(!shouldRefreshEvidence(key(corrected), key(before)));
+  if (shouldRefreshEvidence(key(before), key(after)))
+    rail = navigationCheck(after);
+  assert.equal(rail.student500_english.status, "correction");
+  assert.equal(navigationCheck(corrected).student500_english.status, "review");
+});

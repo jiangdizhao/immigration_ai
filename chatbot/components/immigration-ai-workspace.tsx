@@ -1,4 +1,5 @@
 "use client";
+import { ProjectUploadSession } from "./project-upload-session";
 
 import {
   ArrowLeft,
@@ -2277,15 +2278,22 @@ export function ImmigrationAIWorkspace({
       : null;
   const [issueEpoch, setIssueEpoch] = useState(0);
   useEffect(() => {
+    let pending: number | undefined;
     const changed = (event: Event) => {
-      if ((event as CustomEvent).detail === issueEndpoint) {
+      if (!issueEndpoint || (event as CustomEvent).detail !== issueEndpoint) return;
+      window.clearTimeout(pending);
+      pending = window.setTimeout(() => {
         setIssueEpoch((n) => n + 1);
         void refreshProjectJourney();
-      }
+      }, 80);
     };
     window.addEventListener("student500-preparation-checked", changed);
-    return () =>
+    window.addEventListener("student500-evidence-changed", changed);
+    return () => {
+      window.clearTimeout(pending);
       window.removeEventListener("student500-preparation-checked", changed);
+      window.removeEventListener("student500-evidence-changed", changed);
+    };
   }, [issueEndpoint, refreshProjectJourney]);
   const openStudentTaskByStep = (
     step: Student500WorkspaceStep,
@@ -4741,6 +4749,7 @@ export function ImmigrationAIWorkspace({
   );
 
   return (
+    <ProjectUploadSession project={selectedProjectId}>
     <section
       className={cn(
         "flex min-h-0 w-full flex-1 flex-col px-3 pt-2 sm:px-4 lg:px-6 xl:h-full xl:pb-3",
@@ -6408,5 +6417,6 @@ export function ImmigrationAIWorkspace({
         </>
       )}
     </section>
+    </ProjectUploadSession>
   );
 }

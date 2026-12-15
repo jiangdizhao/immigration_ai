@@ -140,3 +140,29 @@ test("document values are compact, scoped to the matching version, and keep conf
     assert.equal((html.match(/ielts\.pdf/g) ?? []).length, 1);
   }
 });
+
+test("the application asks for an event before showing a decision-letter upload", () => {
+  const html = renderToStaticMarkup(
+    React.createElement(StepCheckResult, {
+      check: c,
+      failed: false,
+      step: "student500_planning",
+      zh: false,
+      mode: "requirements",
+    })
+  );
+  assert.match(html, /previous visa events/);
+  assert.doesNotMatch(html, /Upload or link file/);
+});
+
+import { GsInformation } from "@/components/student-500-preparation-section";
+test("GS assessment shows specific hard and optional gaps in both languages", () => {
+  for (const zh of [true, false]) {
+    const html = renderToStaticMarkup(
+      React.createElement(GsInformation, { assessment: c.gsReadiness, zh })
+    );
+    assert.match(html, zh ? /毕业后的个人计划/ : /Your plans after studying/);
+    assert.match(html, zh ? /可选补充/ : /Optional/);
+    assert.doesNotMatch(html, /Ready to draft|已可生成草稿/);
+  }
+});

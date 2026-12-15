@@ -44,6 +44,11 @@ import {
 import { activeStepContextFailureResponse } from "@/lib/projects/active-step-http";
 import { guardProjectChatIngress } from "@/lib/projects/chat-ingress";
 import { projectContextRequestPayload } from "@/lib/projects/project-context";
+import {
+  student500CurrentMessage,
+  student500ScopedDocuments,
+} from "@/lib/projects/student500-frontend-history";
+import { student500TurnProvenance } from "@/lib/projects/student500-turn-provenance";
 import { checkIpRateLimit } from "@/lib/ratelimit";
 import { FAST_LEGAL_SERVICE_TIMEOUT_MS } from "@/lib/server-http-timeouts";
 import { ActiveStepContextError } from "@/lib/workspace/active-step-context";
@@ -312,6 +317,7 @@ export async function POST(request: Request) {
           question,
           userMessageId: latestUserMessageId(safeMessages),
           assistantMode,
+          activeStepSelection: parsed.activeStepSelection,
           courseRequestIdentity: collectionRequestIdentity(parsed.courseTurn),
         })
       : { status: "unscoped" };
@@ -460,10 +466,6 @@ export async function POST(request: Request) {
       publicCourseTurn: Boolean(courseTurn),
       activeStepSelection: parsed.activeStepSelection ?? null,
     });
-    customerDocumentEvidence = workspaceContext.documents.evidence;
-    customerDocumentManifest = courseTurn
-      ? []
-      : workspaceContext.documents.manifest;
     /**
      * R1: the topic hint comes from the persisted binding snapshot, not from a
      * live lookup of the bound slug. An archived, withdrawn or superseded
@@ -475,9 +477,15 @@ export async function POST(request: Request) {
         binding: workspaceContext.policyBinding,
       }
     );
-    const customerDocumentStatus = workspaceContext.documents.status;
     const currentProjectContext =
       await workspaceContext.refreshProjectContextBeforeProvider();
+    const scopedDocuments = student500ScopedDocuments(
+      currentProjectContext,
+      workspaceContext.documents
+    );
+    customerDocumentEvidence = scopedDocuments.evidence;
+    customerDocumentManifest = courseTurn ? [] : scopedDocuments.manifest;
+    const customerDocumentStatus = scopedDocuments.status;
     const publicCoursePayload = courseTurn
       ? await courseTurnProviderPayload({
           turn: courseTurn,
@@ -506,12 +514,16 @@ export async function POST(request: Request) {
         political_gate_decision_id: gateDecision.decisionId,
         ...(publicCoursePayload ?? {
           matter_id: matterId,
-          intake_facts: parsed.intakeFacts,
-          current_intake_facts: parsed.currentIntakeFacts ?? null,
+          intake_facts: currentProjectContext?.privateStudent500
+            ? {}
+            : parsed.intakeFacts,
+          current_intake_facts: currentProjectContext?.privateStudent500
+            ? null
+            : (parsed.currentIntakeFacts ?? null),
           frontend_messages: [
             ...serializeMessages(
               currentProjectContext?.privateStudent500
-                ? safeMessages.filter((entry) => entry.role === "user")
+                ? student500CurrentMessage(safeMessages)
                 : safeMessages
             ),
             ...(policyTopicContext ? [policyTopicContext] : []),
@@ -643,6 +655,15 @@ export async function POST(request: Request) {
       : baseDebug;
     const metadata = {
       type: "metadata",
+      student500TurnProvenance: student500TurnProvenance({
+        packet: currentProjectContext,
+        actorUserId: session.user.id,
+        chatId: chatId ?? "",
+        clientTurnId,
+        turnId: turnStart.status === "proceed" ? turnStart.turnId : null,
+        userMessageId:
+          turnStart.status === "proceed" ? turnStart.userMessageId : null,
+      }),
       platformNavigation,
       ...projectOutputMetadata,
       compactSources,

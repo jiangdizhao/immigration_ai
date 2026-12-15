@@ -111,6 +111,9 @@ export async function student500Download(input: {
   const recorded = recordedRequirementLines(comparison);
   const sourceNotes = preparationSourceNotes(input.sourceReasons ?? []);
   const outstanding = new Set([
+    ...(input.check?.requirements
+      .filter((r) => r.question)
+      .map((r) => r.question![0]) ?? []),
     ...(input.check
       ? input.check.findings.map(
           (f) => `${f.classification}: ${f.basis} ${f.action}`

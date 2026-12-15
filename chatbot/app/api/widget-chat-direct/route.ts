@@ -50,6 +50,11 @@ import {
 import { activeStepContextFailureResponse } from "@/lib/projects/active-step-http";
 import { guardProjectChatIngress } from "@/lib/projects/chat-ingress";
 import { projectContextRequestPayload } from "@/lib/projects/project-context";
+import {
+  student500CurrentMessage,
+  student500ScopedDocuments,
+} from "@/lib/projects/student500-frontend-history";
+import { student500TurnProvenance } from "@/lib/projects/student500-turn-provenance";
 import { checkIpRateLimit } from "@/lib/ratelimit";
 import { premiumDeniedResponse } from "@/lib/vip/entitlement";
 import { ActiveStepContextError } from "@/lib/workspace/active-step-context";
@@ -462,6 +467,7 @@ export async function POST(request: Request) {
           question,
           userMessageId: latestUserMessageId(safeMessages),
           assistantMode,
+          activeStepSelection,
           courseRequestIdentity: collectionRequestIdentity(courseTurn),
         })
       : { status: "unscoped" };
@@ -587,13 +593,6 @@ export async function POST(request: Request) {
       publicCourseTurn: Boolean(courseTurn),
       activeStepSelection: activeStepSelection ?? null,
     });
-    const customerDocumentEvidence: CustomerDocumentEvidence =
-      workspaceContext.documents.evidence;
-    const customerDocumentManifest: CustomerDocumentManifest[] = courseTurn
-      ? []
-      : workspaceContext.documents.manifest;
-    const customerDocumentStatus = workspaceContext.documents.status;
-
     if (turnStart.status === "proceed") {
       // Premium runs one long direct-web stage; renew the lease while it runs.
       heartbeat = startWidgetTurnHeartbeat({
@@ -622,6 +621,17 @@ export async function POST(request: Request) {
 
     const currentProjectContext =
       await workspaceContext.refreshProjectContextBeforeProvider();
+    const scopedDocuments = student500ScopedDocuments(
+      currentProjectContext,
+      workspaceContext.documents
+    );
+    const customerDocumentEvidence: CustomerDocumentEvidence =
+      scopedDocuments.evidence;
+    const customerDocumentManifest: CustomerDocumentManifest[] = courseTurn
+      ? []
+      : scopedDocuments.manifest;
+    const customerDocumentStatus = scopedDocuments.status;
+
     const publicCoursePayload = courseTurn
       ? await courseTurnProviderPayload({
           turn: courseTurn,
@@ -649,12 +659,16 @@ export async function POST(request: Request) {
         political_gate_decision_id: gateDecision.decisionId,
         ...(publicCoursePayload ?? {
           matter_id: effectiveMatterId,
-          intake_facts: intakeFacts ?? {},
-          current_intake_facts: currentIntakeFacts ?? null,
+          intake_facts: currentProjectContext?.privateStudent500
+            ? {}
+            : (intakeFacts ?? {}),
+          current_intake_facts: currentProjectContext?.privateStudent500
+            ? null
+            : (currentIntakeFacts ?? null),
           frontend_messages: [
             ...serializeFrontendMessages(
               currentProjectContext?.privateStudent500
-                ? safeMessages.filter((entry) => entry.role === "user")
+                ? student500CurrentMessage(safeMessages)
                 : safeMessages
             ),
             ...(policyTopicContext ? [policyTopicContext] : []),
@@ -726,6 +740,15 @@ export async function POST(request: Request) {
       : baseDebug;
     const persistedAssistantMetadata = {
       type: "metadata",
+      student500TurnProvenance: student500TurnProvenance({
+        packet: currentProjectContext,
+        actorUserId: frontendUserId,
+        chatId: frontendChatId ?? "",
+        clientTurnId,
+        turnId: turnStart.status === "proceed" ? turnStart.turnId : null,
+        userMessageId:
+          turnStart.status === "proceed" ? turnStart.userMessageId : null,
+      }),
       platformNavigation,
       ...projectOutputMetadata,
       compactSources,

@@ -1,3 +1,36 @@
+## Implementation note — Student 500 conversation memory R4
+
+15 December 2026 · Implemented the approved R4 approach using existing ConversationTurn pairs and bounded, flattened exact-source snapshots. The validated scope is paired on leased assistant completion. Only covered, currently authorized pairs are recalled. Private modes use this packet instead of raw browser history, unscoped intake or Chat-wide legacy matter state. Historical recommendations remain distinct from confirmed information. Unattributable history remains displayable under existing permissions. No migration, model or commercial-policy change. [Offline acceptance](../../STUDENT500_CONVERSATION_MEMORY_CLOSURE_R4_REPORT.md#final-r4-offline-acceptance) supports `CROSS_TASK_MEMORY_READY_FOR_OWNER_RETEST` and retains `LIVE_PRODUCTION_NO_GO`.
+
+---
+
+## Implementation note — Student 500 cross-task memory R3
+
+15 December 2026: The local candidate conservatively withholds unproven prior browser history, narrows the provider-facing preparation check to explicitly bound document versions for multi-application Projects, and withholds unattributed Project-wide context there. A partial server-derived assistant scope marker is expressly ineligible for recall; it does not establish complete source provenance or authorize historical reuse. No new owner policy or migration decision was made. Same-chat continuity and safe cross-task retrieval remain incomplete. See [R3 report](../../STUDENT500_CROSS_TASK_MEMORY_REPAIR_R3_REPORT.md). `CROSS_TASK_MEMORY_PARTIALLY_IMPLEMENTED`; `LIVE_PRODUCTION_NO_GO`.
+
+---
+
+## Implementation note — Student 500 cross-task memory R2
+
+15 December 2026: Implemented bounded multilingual document search and relevance-aware context selection under the owner's R2 instruction. Preserve the selected task as the default focus and existing exact-version authorization. This does not establish a new authorization policy: Project-level automatic associations are reused for retrieval only when there is one application, and multi-application retrieval requires explicit saved version bindings. Existing Project-scoped checks and reused conversation history are not proven application-safe. Historical recommendations without trustworthy provenance are not recalled as facts. No migration or new owner decision; see [R2 report](../../STUDENT500_CROSS_TASK_MEMORY_REPAIR_R2_REPORT.md). `CROSS_TASK_MEMORY_PARTIALLY_IMPLEMENTED`; `LIVE_PRODUCTION_NO_GO`.
+
+---
+
+## Investigation note — Student 500 cross-task provenance
+
+No new product or owner decision was made. The 15 December cross-task investigation found multilingual lexical ties and missing application provenance for some legacy conversations and automatic Project-level document associations. Do not treat Project membership alone as evidence that a historical message or document belongs to an arbitrary Student 500 application. The existing D-P16-002 through D-P16-005 decisions remain in force. See [investigation report](../../STUDENT500_CROSS_TASK_MEMORY_REPAIR_REPORT.md). `CROSS_TASK_MEMORY_NOT_READY`; `LIVE_PRODUCTION_NO_GO`.
+
+---
+
+<!-- BEGIN D_P16_005_2026_12_15 -->
+## D-P16-005 — Student 500 task conversations and applicant control
+
+**15 December 2026 (Australia/Sydney), owner approved.** Use ten separate Project task conversations with shared authorized knowledge. Keep earlier Planning messages in place. Resolve implicit references against the server-selected task and support explicit topic changes. Ask applicability questions before requesting conditional materials.
+
+Require sufficient saved information for each applicable GS question on the client and server. Keep improvements optional, use the existing generation model and leave consultation and saving under applicant control. No proactive interview. An explicit session preference may reuse storage and optional AI choices for subsequent Project uploads. Existing per-version permissions, scanning and revocation remain authoritative. The owner authorized preparation of the stage constraint migration only.
+
+<!-- END D_P16_005_2026_12_15 -->
+
 <!-- BEGIN D_P16_004_2026_12_12 -->
 ## D-P16-004 — Provisional preparation and automatic document relevance
 

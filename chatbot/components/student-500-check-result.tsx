@@ -254,6 +254,7 @@ export function preparationFindingText(f: Finding, zh: boolean) {
     personal_checklist:
       "尚未确认个人官方清单。请核对 ImmiAccount 中的实际清单并记录参考。",
     public_sources: "相关官方要求尚待核实。请在递交前查看适用的官方来源。",
+    family_declaration: "请填写不随行家庭成员，或确认没有。",
     identity_details: "请填写护照资料。",
     education_history: "请填写学历、机构及学习日期。",
     employment_history: "请填写工作经历或确认没有工作经历。",
@@ -267,6 +268,18 @@ export function preparationFindingText(f: Finding, zh: boolean) {
     health_cover: "请填写健康保险安排或适用例外。",
   };
   if (text[f.id]) return text[f.id];
+  if (f.id.startsWith("document_") && f.action === "Wait for processing.")
+    return "文件正在处理，请稍候。";
+  if (
+    f.id.startsWith("document_") &&
+    f.action === "Check file access or verification availability."
+  )
+    return "文件暂无法核对，请检查访问权限。";
+  if (
+    f.id.startsWith("document_") &&
+    f.action === "Review manually or authorize AI checking."
+  )
+    return "请自行核对或授权 AI 核对。";
   if (f.id.startsWith("document_"))
     return f.classification === "missing"
       ? "待上传所需材料，或记录适用的替代证明。"
@@ -453,7 +466,10 @@ export function StepCheckResult({
       return;
     }
     const field = f.fields[0];
-    if (field === "applicationDate" || field === "dependants") {
+    if (
+      field === "applicationDate" ||
+      (field === "dependants" && f.id !== "family_declaration")
+    ) {
       onSelect?.("student500_planning");
       return;
     }
@@ -486,44 +502,14 @@ export function StepCheckResult({
         {definitions.map((r) => {
           const material = materials[r.id];
           const label = principal[r.id];
-          const applicable = check.requirements.find(
-            (v) => v.id === r.id
-          )?.applicability;
+          const row = check.requirements.find((v) => v.id === r.id);
+          const applicable = row?.applicability;
+          const state = row?.evidenceState;
           const linked = check.evidence.filter(
             (e) =>
               e.requirementIds?.includes(r.id) &&
               e.authorization.startsWith("available:") &&
               !e.authorization.endsWith(":no-ai-grant")
-          );
-          const pending = check.evidence.some(
-            (e) =>
-              material[3] &&
-              e.category === material[3] &&
-              !e.requirementIds?.includes(r.id) &&
-              e.uploadState === "scanning"
-          );
-          const unclassified = check.evidence.filter(
-            (e) =>
-              material[3] &&
-              e.category === material[3] &&
-              !e.requirementIds?.length &&
-              e.authorization.startsWith("available")
-          );
-          const unavailable = check.evidence.some(
-            (e) =>
-              material[3] &&
-              e.category === material[3] &&
-              (!e.requirementIds?.length || e.requirementIds.includes(r.id)) &&
-              e.authorization === "unavailable" &&
-              e.uploadState !== "scanning"
-          );
-          const withoutAiGrant = check.evidence.some(
-            (e) =>
-              material[3] &&
-              e.category === material[3] &&
-              (!e.requirementIds?.length || e.requirementIds.includes(r.id)) &&
-              e.authorization.startsWith("available:") &&
-              e.authorization.endsWith(":no-ai-grant")
           );
           const relevantPositive = (check.positiveChecks ?? []).filter(
             (p) => p.requirementId === r.id
@@ -547,26 +533,6 @@ export function StepCheckResult({
               f.fields.some((field) => fields[r.id]?.includes(field))
             );
           });
-          const unknownReason: Record<string, [string, string]> = {
-            current_visa: [
-              "Confirm where the application will be lodged.",
-              "请确认计划在境内还是境外递交。",
-            ],
-            family: [
-              "Confirm whether family members are included.",
-              "请确认是否包含家庭成员。",
-            ],
-            minors: [
-              "Confirm the applicant's age group.",
-              "请确认申请人的年龄组。",
-            ],
-            funds: ["Select the funding pathway.", "请选择资金路径。"],
-            income: ["Select the funding pathway.", "请选择资金路径。"],
-            gs_extra: [
-              "Confirm prior Student visas and where you will apply.",
-              "请确认曾持学生签证及计划递交地点。",
-            ],
-          };
           const content = (
             <div
               className="space-y-1 rounded-md bg-slate-50 p-2"
@@ -587,18 +553,24 @@ export function StepCheckResult({
                   {label ? label[zh ? 3 : 2] : zh ? r.information : material[1]}
                 </p>
               </details>
-              {applicable === "unknown" && unknownReason[r.id] && (
+              {row?.question && (
                 <p className="text-xs text-amber-900">
-                  {unknownReason[r.id][zh ? 1 : 0]}
+                  {row.question[zh ? 1 : 0]}
                 </p>
               )}
-              {material[3] && material[2] !== "support" && (
+              {applicable === "applicable" &&
+                row?.example &&
+                !linked.length && (
+                  <p className="text-xs">{row.example[zh ? 1 : 0]}</p>
+                )}
+              {((material[3] && applicable === "applicable") ||
+                (linked.length > 0 && applicable !== "not_applicable")) && (
                 <>
                   <p className="text-xs font-medium">
                     <span aria-hidden="true">
                       {linked.length ? "✓ " : "○ "}
                     </span>
-                    {applicable === "not_applicable"
+                    {state === "not_applicable"
                       ? zh
                         ? "不适用"
                         : "Not required"
@@ -606,22 +578,22 @@ export function StepCheckResult({
                         ? zh
                           ? "已上传"
                           : "Uploaded"
-                        : pending
+                        : state === "processing"
                           ? zh
                             ? "处理中"
                             : "Processing"
-                          : withoutAiGrant
+                          : state === "no_ai"
                             ? zh
                               ? "同类文件已关联；未授权 AI 核对"
                               : "File linked; AI checking not authorized"
-                            : unclassified.length
+                            : state === "linked"
                               ? zh
                                 ? "同类文件已关联；请确认是否相关"
                                 : "File linked; confirm relevance"
-                              : unavailable
+                              : state === "unavailable"
                                 ? zh
-                                  ? "文件不可用；请检查访问权限"
-                                  : "File unavailable; check access"
+                                  ? "暂无法核对，请检查文件权限"
+                                  : "Verification unavailable. Check file access."
                                 : zh
                                   ? "尚未上传相关文件"
                                   : "No relevant file uploaded"}
@@ -665,7 +637,7 @@ export function StepCheckResult({
                     <span className="font-medium">
                       {zh ? "核对：" : "Check: "}
                     </span>
-                    {applicable === "not_applicable"
+                    {state === "not_applicable"
                       ? zh
                         ? "无需核对"
                         : "Not required"
@@ -703,7 +675,7 @@ export function StepCheckResult({
                     onClick={manageFiles}
                     type="button"
                   >
-                    {linked.length
+                    {state !== "none"
                       ? zh
                         ? "管理文件"
                         : "Manage files"
@@ -742,6 +714,25 @@ export function StepCheckResult({
       <h4 className="font-semibold">
         {zh ? "本次准备检查" : "Current preparation check"}
       </h4>
+      {review && (
+        <details className="text-xs">
+          <summary>{zh ? "各步骤材料清单" : "Materials by step"}</summary>
+          {check.requirements
+            .filter((r) => r.applicability !== "not_applicable")
+            .map((r) => (
+              <p key={r.id}>
+                {zh
+                  ? baseline.requirements.find((item) => item.id === r.id)
+                      ?.title
+                  : materials[r.id][0]}{" "}
+                ·{" "}
+                {r.question?.[zh ? 1 : 0] ??
+                  r.example?.[zh ? 1 : 0] ??
+                  applicabilityLabel(r.applicability, zh)}
+              </p>
+            ))}
+        </details>
+      )}
       {positives.length > 0 && (
         <details className="text-xs">
           <summary className="cursor-pointer font-medium">

@@ -1036,6 +1036,7 @@ function Student500PanelInstance({
     "circumstances"
   );
   const [preparationDirty, setPreparationDirty] = useState(false);
+  const [unsavedGsInputs, setUnsavedGsInputs] = useState(false);
   const [detailsDirty, setDetailsDirty] = useState(false);
   const [editDraft, setEditDraft] = useState<Student500Draft>(
     working?.editDraft ?? EMPTY_STUDENT_500_DRAFT
@@ -1724,6 +1725,7 @@ function Student500PanelInstance({
             onChanged?.();
           }}
           onDirty={setDetailsDirty}
+          onUnsavedGsInputs={setUnsavedGsInputs}
           onOpenFiles={onOpenFiles}
           onOpenTask={
             onOpenTask
@@ -1742,6 +1744,7 @@ function Student500PanelInstance({
         workflowStep === "student500_gs" ||
         workflowStep === "student500_review") ? (
         <Student500PreparationSection
+          detailsDirty={detailsDirty || unsavedGsInputs}
           applicationId={detail.applicationId}
           applicationRevision={detail.revision}
           compact={Boolean(workflowStep)}

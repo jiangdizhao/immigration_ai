@@ -1,3 +1,4 @@
+import { student500StageForTask } from "@/lib/projects/stage-keys";
 import { z } from "zod";
 import type { ProjectGoal } from "../projects/project-goal";
 import type { ProjectState, ProjectStateStudent500 } from "./project-state";
@@ -372,4 +373,48 @@ export function resolveActiveStepContext(input: {
     throw new ActiveStepContextError("active_step_context_unavailable");
   }
   return context;
+}
+
+/** A workflow selection has already passed actor, Project and revision checks.
+ * A bound Chat must agree with it before any task-specific sources are used. */
+export function resolveStudentTask(
+  scope: {
+    actorUserId: string;
+    projectId: string;
+    chatId?: string;
+    activeStep?: ActiveStepContextV1 | null;
+  },
+  binding: string | undefined,
+  applications: readonly {
+    applicationId: string;
+    revision: number;
+    status: string;
+  }[]
+) {
+  const active = scope.activeStep;
+  if (!active || active.targetKind !== "student500_application") return null;
+  const stageKey = student500StageForTask(active.stepKey);
+  if (!stageKey) return null;
+  if (
+    !scope.actorUserId ||
+    !scope.chatId ||
+    scope.chatId !== active.chatId ||
+    scope.projectId !== active.projectId ||
+    (binding && binding !== stageKey)
+  )
+    throw new ActiveStepContextError("active_step_selection_invalid");
+  const app = applications.find(
+    (a) => a.applicationId === active.targetId && a.status !== "archived"
+  );
+  if (!app || active.matter?.kind !== "student500_application")
+    throw new ActiveStepContextError("active_step_context_unavailable");
+  if (app.revision !== active.matter.revision)
+    throw new ActiveStepContextError("active_step_selection_stale");
+  return {
+    actorUserId: scope.actorUserId,
+    projectId: scope.projectId,
+    applicationId: app.applicationId,
+    applicationRevision: app.revision,
+    stageKey,
+  };
 }

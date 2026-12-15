@@ -55,6 +55,7 @@ export type PositivePreparationCheck = {
   versionId?: string;
 };
 export type PreparationCheck = {
+  gsReadiness: import("./preparation/gs-readiness").GsReadiness;
   parameters: RequirementParameters;
   comparison: ReturnType<typeof student500PreparationComparison>;
   identity: string;
@@ -75,7 +76,22 @@ export type PreparationCheck = {
     runId?: string | null;
     requirementIds?: string[];
   }[];
-  requirements: { id: string; applicability: Applicability }[];
+  requirements: {
+    id: string;
+    step: Student500WorkspaceStep;
+    applicability: Applicability;
+    guidance: string;
+    question?: [string, string];
+    example?: [string, string];
+    evidenceState:
+      | "unavailable"
+      | "processing"
+      | "no_ai"
+      | "linked"
+      | "provided"
+      | "none"
+      | "not_applicable";
+  }[];
   positiveChecks: PositivePreparationCheck[];
   startedSteps: Student500WorkspaceStep[];
   findings: Finding[];

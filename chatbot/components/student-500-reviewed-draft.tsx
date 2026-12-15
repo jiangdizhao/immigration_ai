@@ -4,6 +4,7 @@ import { useState } from "react";
 import type { z } from "zod";
 import { Button } from "@/components/ui/button";
 import {
+  generationMessage,
   REVIEWED_GS_NOTICE,
   reviewedGsOutput,
 } from "@/lib/student-500/preparation/reviewed-gs";
@@ -16,7 +17,7 @@ export function Student500ReviewedDraft({
   projectId,
   applicationId,
   prepareDraft,
-  hasDraft,
+  draftId,
   locale,
   disabled,
   onBusy,
@@ -25,7 +26,7 @@ export function Student500ReviewedDraft({
   projectId: string;
   applicationId: string;
   prepareDraft: () => Promise<string | null>;
-  hasDraft: boolean;
+  draftId: string | null;
   locale: string;
   disabled: boolean;
   onBusy: (busy: boolean) => void;
@@ -37,17 +38,13 @@ export function Student500ReviewedDraft({
 }) {
   const zh = locale.startsWith("zh");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState("");
 
   async function generate() {
     setBusy(true);
     onBusy(true);
-    setError(false);
+    setError("");
     try {
-      const draftId = await prepareDraft();
-      if (!draftId) {
-        throw new Error("draft_unavailable");
-      }
       const response = await fetch(
         `/api/projects/${encodeURIComponent(projectId)}/student-500-applications/${encodeURIComponent(applicationId)}/reviewed-gs`,
         {
@@ -64,7 +61,11 @@ export function Student500ReviewedDraft({
         }
       );
       if (!response.ok) {
-        throw new Error("suggestions_unavailable");
+        const reason = await response.json().catch(() => ({}));
+        setError(
+          generationMessage(reason.status, zh, reason.section, reason.action)
+        );
+        return;
       }
       const data = await response.json();
       const proposal = reviewedGsOutput.parse(data.proposal);
@@ -75,9 +76,15 @@ export function Student500ReviewedDraft({
               typeof label === "string" ? label.slice(0, 160) : ""
             )
         : [];
-      apply(draftId, proposal.sections, labels);
+      // Do not create even an initial editor version for an inadequate request.
+      const base = draftId ?? (await prepareDraft());
+      if (!base) {
+        setError(generationMessage("sources_changed", zh));
+        return;
+      }
+      apply(base, proposal.sections, labels);
     } catch {
-      setError(true);
+      setError(generationMessage("generation_failed", zh));
     } finally {
       setBusy(false);
       onBusy(false);
@@ -101,7 +108,7 @@ export function Student500ReviewedDraft({
         type="button"
         variant="outline"
       >
-        {hasDraft
+        {draftId
           ? zh
             ? "生成 GS 措辞建议"
             : "Generate GS wording suggestions"
@@ -114,13 +121,7 @@ export function Student500ReviewedDraft({
           {zh ? "正在起草…" : "Generating GS working draft…"}
         </output>
       )}
-      {error && (
-        <p role="alert">
-          {zh
-            ? "暂无法生成草稿。请核对当前版本、已保存资料及已授权的文件。"
-            : "Draft generation is unavailable. Check the current draft, saved details and authorized documents."}
-        </p>
-      )}
+      {error && <p role="alert">{error}</p>}
     </section>
   );
 }

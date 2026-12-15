@@ -1,4 +1,8 @@
 "use client";
+import {
+  gsInputs,
+  type GsReadiness,
+} from "@/lib/student-500/preparation/gs-readiness";
 import { useSession } from "next-auth/react";
 import {
   useEffect,
@@ -500,11 +504,92 @@ const workingGsDrafts = new Map<
 >();
 
 /** Editable provisional GS draft with immutable version history. */
+export function GsInformation({
+  assessment,
+  zh,
+}: {
+  assessment: GsReadiness;
+  zh: boolean;
+}) {
+  const label = (key: keyof typeof gsInputs) => gsInputs[key][zh ? 1 : 0];
+  return (
+    <section data-testid="gs-readiness" className="space-y-2 text-sm">
+      <h4 className="font-semibold">
+        {assessment.ready
+          ? zh
+            ? "已填写必要项目，生成时将核对内容"
+            : "Required entries saved. Content will be checked during drafting."
+          : zh
+            ? "生成前请补充并保存"
+            : "Complete and save before generating"}
+      </h4>
+      {assessment.questions.map((q, index) => (
+        <div className="rounded border p-2" key={gsQuestions[index].en}>
+          <strong>
+            {index + 1}. {gsQuestions[index][zh ? "zh" : "en"]}
+          </strong>
+          <p className={q.missing.length ? "text-amber-900" : "text-slate-700"}>
+            {q.applicability === "not_applicable"
+              ? zh
+                ? "不适用"
+                : "Not applicable"
+              : q.missing.length
+                ? zh
+                  ? "待补充或核对"
+                  : "Needs attention"
+                : zh
+                  ? "已填写"
+                  : "Required entries recorded"}
+          </p>
+          {q.available.length > 0 && (
+            <p className="text-xs">
+              {zh ? "已有资料 · " : "Available · "}
+              {q.available.map(label).join(" / ")}
+            </p>
+          )}
+          {q.missing.map((k) => (
+            <button
+              key={k}
+              type="button"
+              className="block text-left text-blue-800 underline"
+              onClick={() => {
+                const target =
+                  k === "workConflict"
+                    ? "employmentStatus"
+                    : k === "confirmation"
+                      ? "gsNotesConfirmed"
+                      : k === "conflict"
+                        ? "course"
+                        : k === "gsOther" || k === "otherConflict"
+                          ? "gsOtherStatus"
+                          : k;
+                const field = document.querySelector<HTMLElement>(
+                  '[data-testid="student500-field-' + target + '"]'
+                );
+                field?.scrollIntoView({ block: "center" });
+                field?.focus();
+              }}
+            >
+              {label(k)}
+            </button>
+          ))}
+          {q.optional.length > 0 && (
+            <p className="text-xs">
+              {zh ? "可选补充 · " : "Optional · "}
+              {q.optional.map(label).join(" / ")}
+            </p>
+          )}
+        </div>
+      ))}
+    </section>
+  );
+}
 export function PreparationDraft({
   copy,
   handlers,
   view,
   onDirtyChange,
+  detailsDirty = false,
   registerStepSave,
   saveError,
   pending = false,
@@ -515,6 +600,7 @@ export function PreparationDraft({
   handlers: PreparationHandlers;
   view: PreparationView;
   onDirtyChange?: (dirty: boolean) => void;
+  detailsDirty?: boolean;
   registerStepSave?: (save: (() => Promise<boolean>) | null) => void;
   saveError?: PreparationErrorKind | null;
   pending?: boolean;
@@ -533,6 +619,8 @@ export function PreparationDraft({
   const [generated, setGenerated] = useState<Record<string, string>>(
     stored?.generated ?? {}
   );
+  const [translations, setTranslations] = useState<Record<string, string>>({});
+  const [copyStatus, setCopyStatus] = useState("");
   const [generationGaps, setGenerationGaps] = useState<Record<string, string>>(
     stored?.gaps ?? {}
   );
@@ -564,7 +652,7 @@ export function PreparationDraft({
       ? `/api/projects/${view.projectId}/student-500-applications/${view.applicationId}`
       : null,
     "student500_gs",
-    String(view.applicationRevision)
+    JSON.stringify([view.applicationRevision, latest?.draftId])
   );
   const wordLimit =
     check?.parameters.gsWordLimit ?? baselineParameters.gsWordLimit;
@@ -676,6 +764,9 @@ export function PreparationDraft({
             (section) => section.sectionKey === key && section.text.trim()
           )
       )
+    );
+    setTranslations(
+      Object.fromEntries(sections.map((s) => [s.sectionKey, s.translation]))
     );
     setGenerated(suggestions);
     setGenerationSources(
@@ -795,12 +886,32 @@ export function PreparationDraft({
           ))}
         </div>
       )}
+      {check?.gsReadiness ? (
+        <GsInformation assessment={check.gsReadiness} zh={zh} />
+      ) : (
+        <p role="status">
+          {zh
+            ? "正在核对资料，暂不能生成。"
+            : "Generation requires a current information check."}
+        </p>
+      )}
+      {detailsDirty && (
+        <p role="status">
+          {zh ? "请先保存修改。" : "Save your changes first."}
+        </p>
+      )}
       {!readOnly && !base?.stale && handlers.prepareDraft ? (
         <Student500ReviewedDraft
           applicationId={view.applicationId}
           apply={applyGenerated}
-          disabled={pending || dirty || newerVersion}
-          hasDraft={Boolean(base)}
+          disabled={
+            pending ||
+            dirty ||
+            newerVersion ||
+            detailsDirty ||
+            !check?.gsReadiness.ready
+          }
+          draftId={base?.draftId ?? null}
           locale={locale}
           onBusy={setGenerating}
           prepareDraft={async () =>
@@ -841,8 +952,8 @@ export function PreparationDraft({
             </p>
             <p>
               {zh
-                ? `请用英文作答，每题最多 ${wordLimit} 词。下方工作草稿仍可编辑。`
-                : `Answer in English, up to ${wordLimit} words per question. Edit the working sections below.`}
+                ? `可用中文提供资料生成英文草稿，每题最多 ${wordLimit} 词。下方工作草稿仍可编辑。`
+                : `Use Chinese or English notes to draft English answers of up to ${wordLimit} words per question. Edit the working sections below.`}
             </p>
             <ol className="ml-4 list-decimal space-y-1">
               {gsQuestions.map((question) => {
@@ -867,11 +978,34 @@ export function PreparationDraft({
                   >
                     {zh ? question.zh : question.en} · {words}/{wordLimit}{" "}
                     {zh ? "词" : "words"}
+                    {words > 0 && (
+                      <button
+                        type="button"
+                        className="ml-2 text-blue-800 underline"
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(
+                              copyReadyGsText(source)
+                            );
+                            setCopyStatus(zh ? "已复制" : "Copied");
+                          } catch {
+                            setCopyStatus(
+                              zh
+                                ? "请手动复制"
+                                : "Select and copy the answer manually"
+                            );
+                          }
+                        }}
+                      >
+                        {zh ? "复制回答" : "Copy answer"}
+                      </button>
+                    )}
                     {words === 0 && (zh ? " · 尚无答案" : " · No answer yet")}
                   </li>
                 );
               })}
             </ol>
+            <output>{copyStatus}</output>
             <p className="mt-1">
               {zh
                 ? "曾持学生签证，或在澳洲境内持非学生签证递交时，请核对额外问题。"
@@ -943,6 +1077,17 @@ export function PreparationDraft({
                         </span>
                       )}
                     </label>
+                    {translations[section.sectionKey] &&
+                      generated[section.sectionKey] && (
+                        <details className="text-xs">
+                          <summary>
+                            {zh
+                              ? "AI 建议原文的中文翻译"
+                              : "Chinese translation of the original suggestion"}
+                          </summary>
+                          <p lang="zh-CN">{translations[section.sectionKey]}</p>
+                        </details>
+                      )}
                     {generationGaps[section.sectionKey] ? (
                       <p className="text-xs text-amber-900">
                         {generationGaps[section.sectionKey]}
@@ -1380,6 +1525,7 @@ export function Student500PreparationView({
   locale,
   state,
   onDraftDirtyChange,
+  detailsDirty = false,
   registerStepSave,
   factLabels,
 }: {
@@ -1398,6 +1544,7 @@ export function Student500PreparationView({
   pendingKind?: string | null;
   state: PreparationSnapshot;
   onDraftDirtyChange?: (dirty: boolean) => void;
+  detailsDirty?: boolean;
   registerStepSave?: (save: (() => Promise<boolean>) | null) => void;
 }) {
   if (state.loading && !state.view) {
@@ -1506,6 +1653,7 @@ export function Student500PreparationView({
         locale={locale}
         mutationPending={state.pendingAction !== null}
         onDirtyChange={onDraftDirtyChange}
+        detailsDirty={detailsDirty}
         registerStepSave={registerStepSave}
         pending={state.loading || state.pendingAction !== null}
         saveError={state.error}
@@ -1554,6 +1702,7 @@ export function Student500PreparationSection({
   onDirtyChange,
   onChanged,
   onSaved,
+  detailsDirty = false,
   registerStepSave,
   locale = "en",
 }: {
@@ -1566,6 +1715,7 @@ export function Student500PreparationSection({
   onDirtyChange?: (dirty: boolean) => void;
   onChanged?: () => void;
   onSaved?: (save: BusinessSave) => void;
+  detailsDirty?: boolean;
   registerStepSave?: (save: (() => Promise<boolean>) | null) => void;
 }) {
   const [controller] = useState(() => createStudent500PreparationController());
@@ -1586,6 +1736,18 @@ export function Student500PreparationSection({
     useState<LinkableStudyEvidence | null>(null);
   const loadingEvidence = useRef(false);
 
+  useEffect(() => {
+    const reload = (event: Event) => {
+      if (
+        (event as CustomEvent).detail ===
+        `/api/projects/${projectId}/student-500-applications/${applicationId}`
+      )
+        controller.load(projectId, applicationId).catch(() => undefined);
+    };
+    window.addEventListener("student500-preparation-checked", reload);
+    return () =>
+      window.removeEventListener("student500-preparation-checked", reload);
+  }, [projectId, applicationId, controller]);
   const savedStudyKind = state.view?.schoolContext?.kind;
   const needsLinkedEvidence = needsLinkableStudyEvidence(
     pendingKind,
@@ -1778,6 +1940,7 @@ export function Student500PreparationSection({
       handlers={handlers}
       locale={locale}
       onDraftDirtyChange={onDirtyChange}
+      detailsDirty={detailsDirty}
       registerStepSave={registerStepSave}
       onSaveRecord={() => saveStudyAssociation().catch(() => undefined)}
       onSelectRecord={setProposedRecord}

@@ -133,3 +133,28 @@ test("an earlier Project fetch cannot commit after switching and a failed new fe
   assert.deepEqual(visibleDocuments, []);
   assert.equal(newProjectRequest.isCurrent(newProjectRequestId), true);
 });
+
+import { uploadChoiceScope, uploadSession } from "./project-upload-session";
+test("only an explicit session choice is reused and revocation clears it for every consumer", () => {
+  const session = uploadSession();
+  const notice = uploadChoiceScope("owner", "project", "v1")!;
+  assert.equal(session.read(), null);
+  session.update({ notice, ai: false });
+  assert.equal(session.read()?.ai, false);
+  for (const key of [
+    uploadChoiceScope("other", "project", "v1"),
+    uploadChoiceScope("owner", "other", "v1"),
+    uploadChoiceScope("owner", "project", "v2"),
+    uploadChoiceScope(undefined, "project", "v1"),
+  ])
+    assert.notEqual(key, notice);
+  session.update({ notice, ai: true });
+  const previous = session.read();
+  let cleared = false;
+  session.subscribe(() => {
+    cleared = session.read() === null;
+  });
+  session.update(null);
+  assert.ok(cleared);
+  assert.notEqual(previous, session.read());
+});

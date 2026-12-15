@@ -61,8 +61,63 @@ export function navigationCheck(
           },
         ];
       if (review || uncertain || stale || !applicable.length || !completed)
-        return [step, { status: "review", action: review?.action }];
+        return [
+          step,
+          {
+            status: "review",
+            action:
+              review?.action ??
+              requirements.find((r) => r?.question)?.question?.[0],
+          },
+        ];
       return [step, { status: "complete" }];
     })
+  );
+}
+
+// A poll can finish after Save and Check refreshed the rail. Invalidate only
+// when a new authorized evidence snapshot reaches the current workspace.
+export function evidenceRefreshKey(
+  endpoint: string,
+  applicationRevision: number,
+  detailsRevision: number,
+  check: PreparationCheck | null
+) {
+  if (
+    !check ||
+    check.applicationRevision !== applicationRevision ||
+    check.detailsRevision !== detailsRevision
+  )
+    return null;
+  return {
+    endpoint,
+    applicationRevision,
+    detailsRevision,
+    evidence: JSON.stringify(
+      check.evidence
+        .map((e) => [
+          e.assetId,
+          e.versionId,
+          e.runId,
+          e.authorization,
+          e.uploadState,
+          e.verificationState,
+          e.requirementIds,
+        ])
+        .sort()
+    ),
+  };
+}
+type Snapshot = NonNullable<ReturnType<typeof evidenceRefreshKey>>;
+export function shouldRefreshEvidence(
+  previous: Snapshot | null,
+  current: Snapshot
+) {
+  return (
+    previous !== null &&
+    previous.endpoint === current.endpoint &&
+    current.applicationRevision >= previous.applicationRevision &&
+    current.detailsRevision >= previous.detailsRevision &&
+    previous.evidence !== current.evidence
   );
 }

@@ -47,11 +47,7 @@ async function draft(request: Request, context: Context) {
     return preparationResponse({ status: "invalid_request" }, 400);
   }
   const validChat = async (base: string) => {
-    const step = key.data.step;
-    const stage =
-      step === "student500_education" || step === "student500_identity"
-        ? "student500_planning"
-        : step;
+    const stage = key.data.step;
     return (await listStageChatBindings(scope)).some(
       (b) => b.stageKey === stage && b.chatId === base
     );
@@ -64,6 +60,26 @@ async function draft(request: Request, context: Context) {
         key.data.kind === "chat" &&
         !(await validChat(draft.baseVersion))
       ) {
+        // Legacy unsent text was already keyed by step. Only rebase its read
+        // view when both the old and the new owner bindings are proven.
+        if (
+          key.data.step === "student500_identity" ||
+          key.data.step === "student500_education"
+        ) {
+          const owned = await listStageChatBindings(scope);
+          const next = owned.find((b) => b.stageKey === key.data.step);
+          if (
+            next &&
+            owned.some(
+              (b) =>
+                b.stageKey === "student500_planning" &&
+                b.chatId === draft.baseVersion
+            )
+          )
+            return preparationResponse({
+              draft: { ...draft, baseVersion: next.chatId },
+            });
+        }
         return preparationResponse({ status: "not_found" }, 404);
       }
       if (key.data.kind === "gs" && draft?.content) {

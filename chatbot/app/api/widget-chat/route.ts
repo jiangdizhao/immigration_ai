@@ -49,6 +49,11 @@ import {
 import { activeStepContextFailureResponse } from "@/lib/projects/active-step-http";
 import { guardProjectChatIngress } from "@/lib/projects/chat-ingress";
 import { projectContextRequestPayload } from "@/lib/projects/project-context";
+import {
+  student500CurrentMessage,
+  student500ScopedDocuments,
+} from "@/lib/projects/student500-frontend-history";
+import { student500TurnProvenance } from "@/lib/projects/student500-turn-provenance";
 import { preservePublicAnswer } from "@/lib/public-answer-preservation";
 import { checkIpRateLimit } from "@/lib/ratelimit";
 import { LEGAL_SERVICE_TIMEOUT_MS } from "@/lib/server-http-timeouts";
@@ -988,6 +993,7 @@ async function handleWidgetRequest(request: Request, requestId: string) {
           question,
           userMessageId: latestUserMessageId(safeMessages),
           assistantMode,
+          activeStepSelection,
           courseRequestIdentity: collectionRequestIdentity(courseTurn),
         })
       : { status: "unscoped" };
@@ -1144,15 +1150,6 @@ async function handleWidgetRequest(request: Request, requestId: string) {
       publicCourseTurn: Boolean(courseTurn),
       activeStepSelection: activeStepSelection ?? null,
     });
-    const {
-      evidence: customerDocumentEvidence,
-      manifest: workspaceDocumentManifest,
-    } = workspaceContext.documents;
-    const customerDocumentManifest = courseTurn
-      ? []
-      : workspaceDocumentManifest;
-    const customerDocumentStatus = workspaceContext.documents.status;
-
     if (turnStart.status === "proceed") {
       // Only the lease holder runs the Legal Check research stage; renew the
       // lease while it runs so a crashed attempt cannot hold the turn forever.
@@ -1188,6 +1185,19 @@ async function handleWidgetRequest(request: Request, requestId: string) {
 
     const currentProjectContext =
       await workspaceContext.refreshProjectContextBeforeProvider();
+    const scopedDocuments = student500ScopedDocuments(
+      currentProjectContext,
+      workspaceContext.documents
+    );
+    const {
+      evidence: customerDocumentEvidence,
+      manifest: workspaceDocumentManifest,
+    } = scopedDocuments;
+    const customerDocumentManifest = courseTurn
+      ? []
+      : workspaceDocumentManifest;
+    const customerDocumentStatus = scopedDocuments.status;
+
     const publicCoursePayload = courseTurn
       ? await courseTurnProviderPayload({
           turn: courseTurn,
@@ -1217,12 +1227,16 @@ async function handleWidgetRequest(request: Request, requestId: string) {
         political_gate_decision_id: gateDecision.decisionId,
         ...(publicCoursePayload ?? {
           matter_id: effectiveMatterId,
-          intake_facts: intakeFacts ?? {},
-          current_intake_facts: currentIntakeFacts ?? null,
+          intake_facts: currentProjectContext?.privateStudent500
+            ? {}
+            : (intakeFacts ?? {}),
+          current_intake_facts: currentProjectContext?.privateStudent500
+            ? null
+            : (currentIntakeFacts ?? null),
           frontend_messages: [
             ...serializeFrontendMessages(
               currentProjectContext?.privateStudent500
-                ? safeMessages.filter((entry) => entry.role === "user")
+                ? student500CurrentMessage(safeMessages)
                 : safeMessages
             ),
             ...(policyTopicContext ? [policyTopicContext] : []),
@@ -1327,6 +1341,15 @@ async function handleWidgetRequest(request: Request, requestId: string) {
         )
       : null;
     const persistedAssistantMetadata = {
+      student500TurnProvenance: student500TurnProvenance({
+        packet: currentProjectContext,
+        actorUserId: frontendUserId,
+        chatId: activeFrontendChatId,
+        clientTurnId,
+        turnId: turnStart.status === "proceed" ? turnStart.turnId : null,
+        userMessageId:
+          turnStart.status === "proceed" ? turnStart.userMessageId : null,
+      }),
       type: "metadata",
       compactSources,
       citations: normalizedCitations,

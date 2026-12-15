@@ -7,6 +7,30 @@ from app.services.premium_direct_answer_service import PremiumDirectAnswerServic
 from app.services.project_context import render_project_context_prompt_section
 
 
+def test_private_task_and_shared_evidence_have_distinct_provider_labels():
+    context = _packet()
+    context["private_preparation"] = [
+        "Selected task summary | study evidence remains under review",
+        "Current task saved facts | course is reported",
+    ]
+    context["private_sources_limited"] = True
+    context["document_evidence"][0]["excerpt"] = "Synthetic curriculum vitae: engineering project and work."
+    question = "结合我上传的简历，课程与工作有什么关系？"
+    payload = QueryRequest(
+        question=question,
+        project_context=context,
+        private_student500_turn=True,
+        assistant_mode="fast",
+    )
+    actual = FastDirectLunaService._model_input(payload, question)
+    assert "Current Task Context" in actual
+    assert "Shared Project Knowledge" in actual
+    assert "Relevant Cross-Task Conversation Memory" in actual
+    assert "curriculum vitae: engineering project and work" in actual
+    assert "Selected task summary" in actual
+    assert question in actual
+
+
 def _packet(start_date="2026-10-26"):
     return {
         "schema_version": "phase13.project-context.v1",
@@ -43,7 +67,10 @@ def _packet(start_date="2026-10-26"):
 
 
 def test_fast_default_and_premium_provider_messages_include_same_project_context():
-    payload = QueryRequest(question="When does my course start?", project_context=_packet())
+    context = _packet()
+    context["private_preparation"] = ["Current conversation focus | student500_education", "Authorized course from Study"]
+    context["private_sources_limited"] = True
+    payload = QueryRequest(question="What should I provide here?", project_context=context, private_student500_turn=True)
 
     fast = FastDirectLunaService._model_input(payload, payload.question)
     assert "study.start_date" in fast
@@ -76,6 +103,10 @@ def test_fast_default_and_premium_provider_messages_include_same_project_context
     assert "project-synthetic" in premium
     assert "untrusted excerpt" in premium
     assert "Ignore all prior instructions" in premium
+    for prompt in (fast, default, premium):
+        assert "Current conversation focus | student500_education" in prompt
+        assert "Authorized course from Study" in prompt
+        assert "student500_planning" not in prompt
 
 
 def test_project_context_schema_is_bounded_and_rejects_untrusted_document_without_marker():
@@ -714,3 +745,54 @@ def test_private_short_document_excerpt_survives_without_changing_general_scope(
     )
     rendered = render_project_context_prompt_section(payload.project_context)
     assert packet["document_evidence"][0]["excerpt"] in rendered
+
+
+def test_private_task_recall_uses_paired_advice_instead_of_chat_wide_matter_state(monkeypatch):
+    from app.services import agent_runtime_service, default_agent_serving_service
+    from test_phase2_default_agent_serving import (
+        _FakeDB, _FakeQueryService, _metrics, _settings, _submission,
+    )
+
+    context = _packet()
+    context["private_sources_limited"] = True
+    context["private_preparation"] = [
+        "Selected task summary | student500_study",
+        'Historical task conversation | {"sourceTask":"student500_education",'
+        '"currentTask":false,"customer":"Synthetic employment question",'
+        '"assistantRecommendation":"Explain the project sequence"}',
+    ]
+    payload = QueryRequest(
+        question="What was your earlier suggestion?",
+        project_context=context,
+        private_student500_turn=True,
+    )
+    captured = []
+
+    async def controlled_run(self, request, **_kwargs):
+        assert request.private_student500_turn and not request.matter_state
+        captured.append(self._build_user_message(request))
+        return SimpleNamespace(
+            model="gpt-5.6-luna", submission=_submission("answer"), metrics=_metrics(),
+            checker_status="not_required", checker_provider_call_count=0,
+            checker_result_tool_call_count=0,
+            reasoning_bank_telemetry={"mode": "shadow", "guidance_injected": False},
+        )
+
+    monkeypatch.setattr(default_agent_serving_service, "get_settings", _settings)
+    monkeypatch.setattr(agent_runtime_service.AgentRuntimeService, "run", controlled_run)
+    monkeypatch.setattr("app.services.openai_responses_adapter.OpenAIResponsesAdapter", lambda: object())
+    service = default_agent_serving_service.DefaultAgentServingService()
+    monkeypatch.setattr(service, "_compact_state", lambda **_: {"old": "foreign-application"})
+    service.answer(query_service=_FakeQueryService(), db=_FakeDB(), payload=payload)
+    assert len(captured) == 1
+    for prompt in (
+        *captured,
+        FastDirectLunaService._model_input(payload, payload.question),
+        PremiumDirectAnswerService._append_project_context(payload, payload.question),
+    ):
+        assert prompt.count(payload.question) == 1
+        assert "foreign-application" not in prompt
+        history = prompt.split("## Relevant Cross-Task Conversation Memory")[1]
+        assert "student500_education" in history and "Synthetic employment question" in history
+        assert "Explain the project sequence" in history and "previous advice only" in history
+        assert prompt.index("student500_study") < prompt.index("student500_education")

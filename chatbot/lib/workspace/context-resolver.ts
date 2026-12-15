@@ -206,11 +206,13 @@ export async function resolveWorkspaceContext(input: {
         publicCourseTurn: input.publicCourseTurn,
         privateKnowledge:
           !input.publicCourseTurn && projectContext.projectId
-            ? async () => {
+            ? async (activeStep) => {
                 const { readStudent500Knowledge } = await import(
                   "@/lib/projects/student500-knowledge"
                 );
                 return readStudent500Knowledge({
+                  activeStep,
+                  attachments: documents.manifest,
                   projectId: projectContext.projectId as string,
                   actorUserId: input.userId,
                   chatId: conversationId,

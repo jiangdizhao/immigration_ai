@@ -1,4 +1,5 @@
 "use client";
+import { useUploadSession, uploadChoiceScope } from "./project-upload-session";
 
 import { FileLock2, FileText, FileUp } from "lucide-react";
 import {
@@ -256,10 +257,13 @@ type DocumentsPanelProps = {
 
 export function ProjectDocumentsPanel(props: DocumentsPanelProps) {
   const enabled = props.enabled ?? false;
-  const key = `${props.projectId}:${enabled ? "enabled" : "disabled"}`;
-  return (
-    <ProjectDocumentsPanelInstance key={key} {...props} enabled={enabled} />
-  );
+  const key = JSON.stringify([props.projectId, enabled, props.local]);
+  return <ActorDocumentsPanel key={key} {...props} enabled={enabled} />;
+}
+
+function ActorDocumentsPanel(props: DocumentsPanelProps) {
+  const { actor } = useUploadSession(props.projectId);
+  return <ProjectDocumentsPanelInstance key={actor} {...props} />;
 }
 
 function ProjectDocumentsPanelInstance({
@@ -285,22 +289,31 @@ function ProjectDocumentsPanelInstance({
   const zh = locale.startsWith("zh");
   const [progress, setProgress] = useState<MaterialProgress | null>(null);
   const [noticeLoaded, setNoticeLoaded] = useState(false);
-  const [localConsent, setLocalConsent] = useState(false);
-  const [projectAiConsent, setProjectAiConsent] = useState(false);
+
   const [notice, setNotice] = useState<{
     version: string;
     en: string;
     zh: string;
   }>();
-  const [reuseChoices, setReuseChoices] = useState(false);
-  const batchRevision = useRef<number | null>(null);
+  const { actor, store, choice } = useUploadSession(projectId);
+  const scope = uploadChoiceScope(
+    actor,
+    projectId,
+    notice?.version ?? "local-synthetic-files-v1"
+  );
+  const remembered = scope && choice?.notice === scope ? choice : null;
+  const [accepted, setAccepted] = useState(false);
+  const [ai, setAi] = useState(false);
+  const [override, setOverride] = useState<boolean | null>(null);
+  const localConsent = !!remembered || accepted;
+  const projectAiConsent = remembered ? (override ?? remembered.ai) : ai;
   const clearBatch = useCallback(() => {
-    batchRevision.current = null;
-    setReuseChoices(false);
-    setLocalConsent(false);
-    setProjectAiConsent(false);
-  }, []);
-  const acceptedNotice = useRef<string | undefined>(undefined);
+    store.update(null);
+    setAccepted(false);
+    setAi(false);
+    setOverride(null);
+  }, [store]);
+  const loadedNotice = useRef<string | undefined>(undefined);
   const uploadOperation = useRef<string | null>(null);
   const mounted = useRef(false);
   useEffect(() => {
@@ -443,10 +456,6 @@ function ProjectDocumentsPanelInstance({
     setFile(nextFile);
     setUploadRejected(false);
     if (local) {
-      if (!reuseChoices) {
-        setLocalConsent(false);
-        setProjectAiConsent(false);
-      }
       setProgress(null);
     }
   }
@@ -483,11 +492,6 @@ function ProjectDocumentsPanelInstance({
         }
         if (requestGeneration.current.isCurrent(requestId)) {
           if (Number.isSafeInteger(body.uploadProjectRevision)) {
-            if (
-              batchRevision.current !== null &&
-              batchRevision.current !== body.uploadProjectRevision
-            )
-              clearBatch();
             setRevision((current) =>
               Math.max(current, body.uploadProjectRevision)
             );
@@ -500,17 +504,13 @@ function ProjectDocumentsPanelInstance({
             typeof nextNotice.zh === "string"
           ) {
             setNotice(nextNotice);
-            if (acceptedNotice.current !== nextNotice.version) {
-              clearBatch();
-            }
           } else {
-            if (
-              acceptedNotice.current &&
-              acceptedNotice.current !== "local-synthetic-files-v1"
-            )
-              clearBatch();
             setNotice(undefined);
           }
+          const version = nextNotice?.version ?? "local-synthetic-files-v1";
+          if (loadedNotice.current && loadedNotice.current !== version)
+            clearBatch();
+          loadedNotice.current = version;
           setNoticeLoaded(true);
           setNextOffset(
             Number.isSafeInteger(body.nextOffset) && body.nextOffset > offset
@@ -563,11 +563,6 @@ function ProjectDocumentsPanelInstance({
   );
 
   useEffect(() => {
-    if (
-      batchRevision.current !== null &&
-      projectRevision > batchRevision.current
-    )
-      clearBatch();
     setRevision((current) => Math.max(current, projectRevision));
     refresh().catch(() => setError(true));
     return () => requestGeneration.current.invalidate();
@@ -575,7 +570,12 @@ function ProjectDocumentsPanelInstance({
 
   async function uploadDocument(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!file || !enabled || uploadStatus) {
+    if (
+      !file ||
+      !enabled ||
+      uploadStatus ||
+      (remembered && store.read() !== remembered)
+    ) {
       return;
     }
     setBusy(true);
@@ -676,15 +676,13 @@ function ProjectDocumentsPanelInstance({
         });
       }
       if (typeof receipt?.projectRevision === "number") {
-        if (reuseChoices) batchRevision.current = receipt.projectRevision;
         setRevision(receipt.projectRevision);
       }
       uploadOperation.current = null;
       setFile(null);
-      if (!reuseChoices) {
-        setLocalConsent(false);
-        setProjectAiConsent(false);
-      }
+      setOverride(null);
+      setAccepted(false);
+      setAi(false);
       const rows = await refresh();
       if (mounted.current) {
         const uploaded = rows?.find(
@@ -1137,65 +1135,78 @@ function ProjectDocumentsPanelInstance({
           ) : null}
         </div>
       </div>
-      {local && noticeLoaded ? (
-        <label className="flex items-start gap-2 text-sm text-slate-700">
-          <input
-            checked={localConsent}
-            disabled={busy}
-            onChange={(event) => {
-              acceptedNotice.current = event.target.checked
-                ? (notice?.version ?? "local-synthetic-files-v1")
-                : undefined;
-              if (!event.target.checked) clearBatch();
-              setLocalConsent(event.target.checked);
-            }}
-            type="checkbox"
-          />
-          {notice
-            ? zh
-              ? notice.zh
-              : notice.en
-            : zh
-              ? "此文件仅供本地模拟测试。我允许在此项目中私密保存并提取资料，用于申请准备。"
-              : "This file is for local synthetic testing. I allow private storage and extraction for preparation in this Project."}
-        </label>
-      ) : null}
-      {local && noticeLoaded ? (
-        <div className="space-y-2 text-sm text-slate-700">
-          <p>
-            {zh
-              ? "文件通过安全检查后可下载或纳入申请资料包。"
-              : "Once this file passes its safety check, you can download it or include it in your application package."}
-          </p>
-          <label className="flex items-start gap-2">
-            <input
-              checked={projectAiConsent}
+      {local &&
+        noticeLoaded &&
+        (remembered ? (
+          <div className="space-y-1 text-sm">
+            <label className="flex gap-2">
+              <input
+                type="checkbox"
+                disabled={busy}
+                checked={projectAiConsent}
+                onChange={(e) => setOverride(e.target.checked)}
+              />
+              {zh ? "此文件允许 AI 使用" : "Allow AI for this file"}
+            </label>
+            <button
+              type="button"
               disabled={busy}
-              onChange={(event) => setProjectAiConsent(event.target.checked)}
-              type="checkbox"
-            />
-            {zh
-              ? "允许 AI 解读此文件、对照原文核对提取结果，并在我对此项目的对话中使用相关内容。我可以撤销授权。"
-              : "Allow AI to interpret this file and use relevant excerpts in my conversations in this Project. AI will also check extracted suggestions against the source. I can revoke this permission."}
-          </label>
-        </div>
-      ) : null}
-      {local && noticeLoaded && (
-        <label className="flex gap-2 text-sm">
-          <input
-            checked={reuseChoices}
-            disabled={busy || !localConsent}
-            onChange={(e) => {
-              setReuseChoices(e.target.checked);
-              batchRevision.current = e.target.checked ? revision : null;
-            }}
-            type="checkbox"
-          />
-          {zh
-            ? "在本次项目上传中沿用上述选项"
-            : "Use these choices for subsequent files in this Project upload session"}
-        </label>
-      )}
+              className="text-xs underline"
+              onClick={clearBatch}
+            >
+              {zh ? "更改本项目上传授权" : "Change Project upload permissions"}
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-2 text-sm">
+            <label className="flex gap-2">
+              <input
+                type="checkbox"
+                checked={accepted}
+                disabled={busy}
+                onChange={(e) => {
+                  setAccepted(e.target.checked);
+                  if (!e.target.checked) setAi(false);
+                }}
+              />
+              {notice
+                ? zh
+                  ? notice.zh
+                  : notice.en
+                : zh
+                  ? "我同意本项目私密保存及处理模拟测试文件。"
+                  : "I agree to private storage and processing of synthetic test files in this Project."}
+            </label>
+            <label className="flex gap-2">
+              <input
+                type="checkbox"
+                checked={ai}
+                disabled={busy}
+                onChange={(e) => setAi(e.target.checked)}
+              />
+              {zh
+                ? "可选：允许 AI 解读、核对文件并在本项目对话中使用相关内容。可随时撤销。"
+                : "Optional. Allow AI to interpret, check and use relevant content in this Project’s chats. You can revoke access."}
+            </label>
+            {scope && (
+              <button
+                type="button"
+                disabled={!accepted || busy}
+                className="text-xs underline"
+                onClick={() => {
+                  store.update({ notice: scope, ai });
+                  setAccepted(false);
+                  setAi(false);
+                  setOverride(null);
+                }}
+              >
+                {zh
+                  ? "本次打开项目期间沿用这些选项"
+                  : "Use these choices while this Project stays open"}
+              </button>
+            )}
+          </div>
+        ))}
       <button
         aria-describedby={uploadStatus ? uploadStatusId : undefined}
         className="rounded-lg bg-[#001736] px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
@@ -1688,7 +1699,7 @@ function ProjectDocumentsPanelInstance({
           <p className="text-[11px] leading-4 text-amber-800">
             {local
               ? zh
-                ? "仅供本地模拟文件测试。请勿上传真实个人资料。"
+                ? "仅限测试，请勿上传真实个人资料。"
                 : "Use synthetic test files only."
               : library || uploadOnly
                 ? null

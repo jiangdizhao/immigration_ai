@@ -1203,6 +1203,19 @@ function student500Tasks(
 
   const actor = taskResponsibleActor(state, targetKind, targetId);
   const tasks: WorkflowTaskProjectionV1[] = [];
+  const planningMissing =
+    application.missingInformationCodes.some((code) =>
+      [
+        "application_place",
+        "current_visa_subclass",
+        "as_of_date",
+        "immigration_history",
+        "applicant_age_band",
+      ].includes(code)
+    ) ||
+    application.savedProgress?.detailGaps?.some((code) =>
+      ["applicant_background", "study_objective"].includes(code)
+    );
   tasks.push(
     application.routeState === "recorded"
       ? applicableTask({
@@ -1212,17 +1225,14 @@ function student500Tasks(
           targetKind,
           targetId,
           revision: ownRevision,
-          progress:
-            application.missingInformationCodes.length > 0
-              ? "needs_information"
-              : application.progress === "not_started"
-                ? "not_started"
-                : "in_progress",
+          progress: planningMissing
+            ? "needs_information"
+            : application.progress === "not_started"
+              ? "not_started"
+              : "in_progress",
           reasonCodes: [
             "route_recorded_customer_context_only",
-            ...(application.missingInformationCodes.length > 0
-              ? ["student_context_missing_information"]
-              : []),
+            ...(planningMissing ? ["student_context_missing_information"] : []),
           ],
           responsibleActor: actor,
         })

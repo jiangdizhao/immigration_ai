@@ -1,6 +1,10 @@
 "use client";
 
-import { navigationCheck } from "@/lib/student-500/navigation-status";
+import {
+  navigationCheck,
+  evidenceRefreshKey,
+  shouldRefreshEvidence,
+} from "@/lib/student-500/navigation-status";
 import { useSession } from "next-auth/react";
 import { createPortal } from "react-dom";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
@@ -68,6 +72,49 @@ type Category = NonNullable<
 >[number]["category"];
 
 const fields: Partial<Record<Student500WorkspaceStep, Field[]>> = {
+  student500_gs: [
+    [
+      "background",
+      "Current circumstances and ties",
+      "目前情况及个人联系",
+      "long",
+    ],
+    ["educationHistory", "Education and qualifications", "教育与学历", "long"],
+    ["employmentHistory", "Employment and gaps", "工作及空档", "long"],
+    ["course", "Course", "课程"],
+    ["provider", "Provider", "院校"],
+    [
+      "studyObjective",
+      "Why Australia, this course and provider?",
+      "为何选择澳洲、该课程及院校？",
+      "long",
+    ],
+    [
+      "gsUnderstanding",
+      "Course requirements and study arrangements",
+      "课程要求及学习安排",
+      "long",
+    ],
+    [
+      "gsBenefits",
+      "How will this course help you?",
+      "课程将如何帮助你？",
+      "long",
+    ],
+    [
+      "gsFuture",
+      "What are your plans after study?",
+      "毕业后的个人计划",
+      "long",
+    ],
+    ["gsOther", "Other relevant information", "其他相关信息", "long"],
+    [
+      "gsVisaExplanation",
+      "Explain your visa history or change of visa",
+      "说明签证经历或转签原因",
+      "long",
+    ],
+  ],
   student500_planning: [
     ["visaHistory", "Visa history and circumstances", "签证历史及情况", "long"],
     ["travelHistory", "Travel history", "旅行经历", "long"],
@@ -210,6 +257,7 @@ const fields: Partial<Record<Student500WorkspaceStep, Field[]>> = {
 };
 
 const categories: Partial<Record<Student500WorkspaceStep, Category>> = {
+  student500_planning: "background",
   student500_identity: "identity",
   student500_education: "background",
   student500_study: "study",
@@ -334,6 +382,7 @@ export function Student500StepWorkspace({
   step,
   locale,
   onDirty,
+  onUnsavedGsInputs,
   onOpenFiles,
   onOpenTask,
   fileUpload,
@@ -355,6 +404,7 @@ export function Student500StepWorkspace({
   step: Student500WorkspaceStep;
   locale: string;
   onDirty: (dirty: boolean) => void;
+  onUnsavedGsInputs?: (dirty: boolean) => void;
   onOpenFiles?: () => void;
   onOpenTask?: (step: Student500WorkspaceStep) => void;
   fileUpload?: Student500FileUpload;
@@ -490,7 +540,21 @@ export function Student500StepWorkspace({
     setDeclaration(nextDeclaration);
     checkpoint.edit({ details: value, declaration: nextDeclaration });
   }
-  const stepFields = fields[step] ?? [];
+  const stepFields = (fields[step] ?? []).filter(
+    ([key]) =>
+      step !== "student500_gs" ||
+      (key === "gsOther"
+        ? draft.gsOtherStatus !== "none" || !!draft.gsOther?.trim()
+        : key === "employmentHistory"
+          ? draft.employmentStatus !== "no_work" ||
+            !!draft.employmentHistory?.trim()
+          : key === "gsVisaExplanation"
+            ? draft.previousStudentVisa === "yes" ||
+              (application.context.applicationPlace === "onshore" &&
+                !!application.context.currentVisaSubclass &&
+                application.context.currentVisaSubclass !== "500")
+            : true)
+  );
   const guidanceFields = new Map(
     Object.entries(groupedGuideFields).flatMap(([gap, keys]) => {
       const missing = keys.find((key) => !saved?.details[key]);
@@ -529,16 +593,50 @@ export function Student500StepWorkspace({
     JSON.stringify([
       checkEpoch,
       application.revision,
+      applicationRevision,
       saved?.revision,
       documentState,
       documents.map((d) => [
         d.versionId,
+        d.processing?.runId,
+        d.lifecycle,
+        d.currentVersion,
+        d.securityStatus,
+        d.storageStatus,
         d.interpretationStatus,
         d.downloadAvailable,
         d.aiGrantId,
       ]),
     ])
   );
+  const lastEvidence = useRef<ReturnType<typeof evidenceRefreshKey>>(null);
+  useEffect(() => {
+    const next = evidenceRefreshKey(
+      endpoint,
+      applicationRevision,
+      saved?.revision ?? 0,
+      currentCheck.check
+    );
+    if (
+      !next ||
+      status !== "ready" ||
+      applicationRevision < application.revision
+    )
+      return;
+    if (shouldRefreshEvidence(lastEvidence.current, next)) {
+      window.dispatchEvent(
+        new CustomEvent("student500-evidence-changed", { detail: endpoint })
+      );
+    }
+    lastEvidence.current = next;
+  }, [
+    endpoint,
+    applicationRevision,
+    application.revision,
+    saved?.revision,
+    currentCheck.check,
+    status,
+  ]);
   const rawAssessment =
     currentCheck.check?.comparison ??
     student500PreparationComparison(applicantDetails, {
@@ -830,6 +928,8 @@ export function Student500StepWorkspace({
             next.some((row) => {
               const before = prior.get(row.versionId);
               return (
+                row.processing?.runId !== before?.processing?.runId ||
+                row.storageStatus !== before?.storageStatus ||
                 row.interpretationStatus !== before?.interpretationStatus ||
                 row.aiGrantId !== before?.aiGrantId ||
                 row.currentVersion !== before?.currentVersion ||
@@ -949,6 +1049,13 @@ export function Student500StepWorkspace({
     window.addEventListener("beforeunload", warnOnLeave);
     return () => window.removeEventListener("beforeunload", warnOnLeave);
   }, [dirty]);
+
+  useEffect(() => {
+    onUnsavedGsInputs?.(
+      step === "student500_gs" && (dirty || status !== "ready")
+    );
+    return () => onUnsavedGsInputs?.(false);
+  }, [dirty, status, step, onUnsavedGsInputs]);
 
   useEffect(() => {
     onDirty(status === "saving");
@@ -1433,6 +1540,15 @@ export function Student500StepWorkspace({
               ],
               [
                 "student500_gs",
+                "gsOtherStatus",
+                "Additional information / 其他信息",
+                [
+                  ["none", "None / 没有"],
+                  ["provided", "I have additional information / 有其他信息"],
+                ],
+              ],
+              [
+                "student500_gs",
                 "previousStudentVisa",
                 "Previously held a Student visa / 曾持学生签证",
                 [
@@ -1442,7 +1558,11 @@ export function Student500StepWorkspace({
               ],
             ] as const
           )
-            .filter(([target]) => target === step)
+            .filter(
+              ([target, field]) =>
+                target === step ||
+                (step === "student500_gs" && field === "employmentStatus")
+            )
             .map(([, field, label, options]) => (
               <label className="block" key={field}>
                 {zh ? label.split(" / ")[1] : label.split(" / ")[0]}
@@ -1452,6 +1572,9 @@ export function Student500StepWorkspace({
                   onChange={(e) =>
                     editDetails({
                       ...draft,
+                      ...(field !== "englishRoute"
+                        ? { gsNotesConfirmed: undefined }
+                        : {}),
                       [field]: e.target.value || undefined,
                     })
                   }
@@ -1503,6 +1626,13 @@ export function Student500StepWorkspace({
                 </select>
               </label>
             )}
+          {step === "student500_gs" && (
+            <p className="text-sm">
+              {zh
+                ? "可用中文或英文填写。请核对已填内容，保存并检查后再生成。"
+                : "Use Chinese or English. Review the saved details, then save and check before generating."}
+            </p>
+          )}
           {stepFields
             .filter(
               ([key]) =>
@@ -1524,6 +1654,10 @@ export function Student500StepWorkspace({
                 ) =>
                   editDetails({
                     ...draft,
+                    ...(fields.student500_gs?.some(([f]) => f === key)
+                      ? { gsNotesConfirmed: undefined }
+                      : {}),
+                    ...(key === "gsFuture" ? { gsFutureUse: undefined } : {}),
                     [key]:
                       key === "fundsCurrency"
                         ? event.target.value.toUpperCase()
@@ -1674,6 +1808,72 @@ export function Student500StepWorkspace({
               </select>
             </label>
           ) : null}
+          {step === "student500_gs" && (
+            <label className="block space-y-1 text-sm">
+              {zh
+                ? "上面的毕业计划具体说明了如何运用所学？"
+                : "How does your plan above use this training?"}
+              <select
+                className="block w-full rounded border p-2"
+                data-testid="student500-field-gsFutureUse"
+                disabled={
+                  archived || status === "saving" || !draft.gsFuture?.trim()
+                }
+                value={draft.gsFutureUse ?? ""}
+                onChange={(e) =>
+                  editDetails({
+                    ...draft,
+                    gsFutureUse: (e.target.value ||
+                      undefined) as Student500PreparationDetails["gsFutureUse"],
+                    gsNotesConfirmed: undefined,
+                  })
+                }
+              >
+                <option value="">
+                  {zh
+                    ? "还没说明，请先补充毕业计划"
+                    : "Not explained yet. Complete your plan first."}
+                </option>
+                <option value="work">
+                  {zh
+                    ? "用于就业或职业发展"
+                    : "Employment or career development"}
+                </option>
+                <option value="enterprise">
+                  {zh ? "用于创业或经营" : "Starting or running a business"}
+                </option>
+                <option value="study">
+                  {zh ? "用于深造或研究" : "Further study or research"}
+                </option>
+                <option value="other">
+                  {zh
+                    ? "计划中已说明其他具体用途"
+                    : "Another use explained in my plan"}
+                </option>
+              </select>
+            </label>
+          )}
+          {step === "student500_gs" && (
+            <label className="flex gap-2 text-sm">
+              <input
+                disabled={archived || status === "saving"}
+                data-testid="student500-field-gsNotesConfirmed"
+                type="checkbox"
+                checked={draft.gsNotesConfirmed === "confirmed"}
+                onChange={(e) =>
+                  editDetails({
+                    ...draft,
+                    gsNotesConfirmed: e.target.checked
+                      ? "confirmed"
+                      : undefined,
+                  })
+                }
+              />
+              {zh
+                ? "我已核对上述资料，确认每项回答与问题相关，且如实反映我的情况及计划。"
+                : "I have checked that each entry answers its question and reflects my circumstances and plans."}
+            </label>
+          )}
           {category || review || step === "student500_gs" ? (
             <details
               className="border-t border-slate-100 pt-2 text-sm"

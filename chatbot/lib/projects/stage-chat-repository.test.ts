@@ -325,3 +325,30 @@ test("find-or-create fails closed when the binding cannot be observed", async ()
       error.code === "outcome_unavailable"
   );
 });
+
+test("all ten Student tasks reopen distinct owner Chats and preserve Planning", async () => {
+  const { student500TaskStages, student500StageForTask } = await import(
+    "./stage-keys"
+  );
+  const { repository, calls } = harness();
+  const open = (
+    stageKey: (typeof student500TaskStages)[keyof typeof student500TaskStages]
+  ) =>
+    repository.findOrCreateStageChat({
+      actorUserId: actor,
+      projectId: projectA,
+      stageKey,
+    });
+  const planning = await open("student500_planning");
+  const ids = new Set<string>();
+  for (const [key, expected] of Object.entries(student500TaskStages)) {
+    const stage = student500StageForTask(key);
+    assert.equal(stage, expected);
+    const chat = await open(expected);
+    assert.equal((await open(expected)).chatId, chat.chatId);
+    ids.add(chat.chatId);
+  }
+  assert.equal(ids.size, 10);
+  assert.equal(calls.creates.length, 10);
+  assert.equal((await open("student500_planning")).chatId, planning.chatId);
+});

@@ -24,7 +24,17 @@ async function check(request: Request, ctx: Context) {
   try {
     const params = new URL(request.url).searchParams;
     const step = params.get("step");
-    let check = await currentPreparationCheck(scope);
+    // The first opening of a step may bind its Chat during this read.
+    // Recompose once against fresh authority. Never return the discarded result.
+    let check = await currentPreparationCheck(scope).catch((error) => {
+      if (
+        request.method === "GET" &&
+        error instanceof Error &&
+        error.message === "check_inputs_changed"
+      )
+        return currentPreparationCheck(scope);
+      throw error;
+    });
     if (request.method === "GET" && isStudent500WorkspaceStep(step)) {
       await queuePublicTopics(step);
     }

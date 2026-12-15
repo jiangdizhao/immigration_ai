@@ -51,8 +51,8 @@ import {
 } from "./interpretation";
 import {
   type DocumentVerificationView,
-  storedDocumentVerification,
   type StoredDocumentVerification,
+  storedDocumentVerification,
 } from "./semantic-verification";
 import { SEMANTIC_VERIFICATION_VERSION } from "./semantic-verification-contract";
 import {
@@ -462,7 +462,11 @@ export class PostgresProjectDocumentEvidencePersistence
     actorUserId: string;
     projectId: string;
     terms: string[];
+    allowedVersionIds?: string[];
   }) {
+    if (input.allowedVersionIds && input.allowedVersionIds.length === 0) {
+      return [];
+    }
     // Rank only the actor's opted-in records. Raw text leaves persistence only
     // after revalidating the selected version, scan, extraction run and grant.
     const matches = await this.database.execute<{
@@ -491,11 +495,20 @@ export class PostgresProjectDocumentEvidencePersistence
       ) r on r.status = 'completed' and r.verdict in ('complete', 'partial')
       join "ProjectDocumentEvidenceUnit" e on e."projectId" = v."projectId" and e."processingRunId" = r.id
         and e."versionId" = v."versionId" and e.generation = r.generation
-      where v."projectId" = ${input.projectId} and v."storageStatus" = 'stored' and v."securityStatus" = 'clean'
+      left join "ProjectDocumentDisplayName" dn on dn."versionId" = v."versionId" and dn."projectId" = v."projectId"
+      where ${
+        input.allowedVersionIds
+          ? sql`v."versionId" in (${sql.join(
+              input.allowedVersionIds.map((id) => sql`${id}::uuid`),
+              sql`, `
+            )})`
+          : sql`true`
+      }
+        and v."projectId" = ${input.projectId} and v."storageStatus" = 'stored' and v."securityStatus" = 'clean'
         and not exists (select 1 from "ProjectDocumentVersion" later where later."assetId" = v."assetId"
           and later."projectId" = v."projectId" and later."versionNumber" > v."versionNumber")
       order by (select count(*) from jsonb_array_elements_text(${JSON.stringify(input.terms)}::jsonb) as term(value)
-        where position(term.value in lower(e.excerpt)) > 0) desc,
+        where position(term.value in lower(concat_ws(' ', e.excerpt, dn."displayName"))) > 0) desc,
         -- Interleave unit positions on lexical ties so a long document can
         -- contribute beyond the opening pages within the same candidate bound.
         mod(e.ordinal - 1, 4), v."createdAt" desc, e.ordinal asc, e.id
@@ -793,6 +806,33 @@ export class PostgresProjectDocumentEvidencePersistence
       }
       return read(tx, verified);
     });
+  }
+
+  /** Exact current extraction, authenticated scan and consent, including the
+   * identity of the authorization rather than just a granted boolean. */
+  conversationSource(input: InterpretationTarget) {
+    return this.withOwnedExtraction(
+      { ...input, requireProjectAiConsent: true },
+      async (tx) => {
+        const grantId = await this.projectAiGrant(tx, input);
+        if (!grantId) {
+          return null;
+        }
+        const [record] = await tx.execute<{
+          attemptId: string;
+          reviewRevision: number;
+          status: string;
+          verification: unknown;
+        }>(sql`
+          select "attemptId", "reviewRevision", status,
+            proposal::jsonb -> 'semanticVerification' as verification
+          from "ProjectDocumentInterpretation"
+          where "projectId" = ${input.projectId} and "actorUserId" = ${input.actorUserId}
+            and "versionId" = ${input.versionId} and "runId" = ${input.runId}
+        `);
+        return { grantId, interpretationRevision: digest(record ?? null) };
+      }
+    );
   }
 
   readInterpretation(input: InterpretationTarget) {

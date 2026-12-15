@@ -12,6 +12,8 @@
  */
 export const STUDENT_500_CHAT_STAGES = [
   "student500_planning",
+  "student500_identity",
+  "student500_education",
   "student500_study",
   "student500_english",
   "student500_finance",
@@ -21,11 +23,7 @@ export const STUDENT_500_CHAT_STAGES = [
   "student500_package",
 ] as const;
 
-export const STUDENT_500_WORKSPACE_STEPS = [
-  ...STUDENT_500_CHAT_STAGES,
-  "student500_identity",
-  "student500_education",
-] as const;
+export const STUDENT_500_WORKSPACE_STEPS = STUDENT_500_CHAT_STAGES;
 
 export type Student500WorkspaceStep =
   (typeof STUDENT_500_WORKSPACE_STEPS)[number];
@@ -58,13 +56,7 @@ export function student500WorkspaceStepForTask(
 }
 
 export function student500StageForTask(step: string) {
-  const workspaceStep = student500WorkspaceStepForTask(step);
-  // The existing persisted vocabulary has eight Student 500 Chat stages.
-  // These related tasks keep distinct form and context identities in Planning's Chat.
-  return workspaceStep === "student500_identity" ||
-    workspaceStep === "student500_education"
-    ? "student500_planning"
-    : workspaceStep;
+  return student500WorkspaceStepForTask(step);
 }
 
 export const PROJECT_CONVERSATION_STAGE_KEYS = [

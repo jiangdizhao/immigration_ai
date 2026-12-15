@@ -64,6 +64,8 @@ export type WidgetTurnStart =
       executionAttempt: number;
       /** Durable turn row whose execution lease must be renewed while running. */
       turnId: string;
+      /** Message identity assigned by the durable turn ledger. */
+      userMessageId?: string | null;
       pendingAssistantParts: unknown[] | null;
     }
   | {
@@ -172,6 +174,7 @@ export async function beginWidgetTurn(input: {
   userMessageId?: string | null;
   assistantMode: string;
   courseRequestIdentity?: string;
+  activeStepSelection?: import("@/lib/workspace/active-step-context").ActiveStepSelectionV1;
 }): Promise<WidgetTurnStart> {
   const service = getConversationTurnService();
   let started: Awaited<ReturnType<typeof service.beginTurn>>;
@@ -184,6 +187,16 @@ export async function beginWidgetTurn(input: {
       userMessageId: input.userMessageId ?? null,
       assistantMode: input.assistantMode,
       courseRequestIdentity: input.courseRequestIdentity,
+      // This hint partitions idempotency only. Authority comes from the
+      // validated server projection paired at successful completion.
+      studentTaskIdentity:
+        input.activeStepSelection?.targetKind === "student500_application"
+          ? [
+              input.activeStepSelection.projectId,
+              input.activeStepSelection.targetId,
+              input.activeStepSelection.stepKey,
+            ]
+          : undefined,
     });
   } catch (error) {
     if (
@@ -269,6 +282,7 @@ export async function beginWidgetTurn(input: {
     executionOwnerId: started.executionOwnerId,
     executionAttempt,
     turnId: started.turnId,
+    userMessageId: started.userMessageId,
     pendingAssistantParts: started.pendingAssistantParts,
   };
 }

@@ -375,6 +375,19 @@ test("category alone requires review and supported exact-version date conflict i
   });
   assert.equal(
     result.findings.find((f) => f.id === "document_course")?.classification,
+    "review"
+  );
+  assert.equal(
+    result.requirements.find((r) => r.id === "course")?.evidenceState,
+    "linked"
+  );
+  assert.ok(
+    !result.positiveChecks.some(
+      (p) => p.requirementId === "course" && p.versionId === versionId
+    )
+  );
+  assert.equal(
+    check().findings.find((f) => f.id === "document_course")?.classification,
     "missing"
   );
   const matched = check({

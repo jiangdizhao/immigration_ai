@@ -1058,6 +1058,79 @@ test("the first Finance packet survives bounded dispatch while other content is 
   );
 });
 
+test("question-relevant bilingual evidence survives pressure alongside the selected task", async () => {
+  const { activeStepSelectionForTask } = await import(
+    "@/lib/workspace/active-step-context"
+  );
+  const projectId = "123e4567-e89b-42d3-a456-426614174000";
+  const applicationId = "123e4567-e89b-42d3-a456-426614174002";
+  const chatId = "123e4567-e89b-42d3-a456-426614174001";
+  const current = state();
+  current.project.id = projectId;
+  current.matters.student500Applications = [studentRecord(applicationId, null)];
+  const task = buildProjectWorkflowProjection(current).tasks.find(
+    (item) =>
+      item.stepKey === "study_evidence_coe" && item.targetId === applicationId
+  );
+  assert.ok(task);
+  const anchors = [
+    "Selected task summary | 当前课程",
+    "Current task saved facts | 已保存",
+    "Current task preparation guidance | 课程",
+  ];
+  const evidence = Array.from({ length: 8 }, (_, index) => ({
+    evidenceRef: `source-${index}`,
+    versionId: `version-${index}`,
+    runId: `run-${index}`,
+    mimeType: "application/pdf",
+    locator: { kind: "page", page: index + 1 },
+    excerpt:
+      index === 0
+        ? `curriculum vitae: engineering project and employment. ${"资料".repeat(400)}`
+        : "无关材料".repeat(300),
+    contentUntrusted: true as const,
+  }));
+  const packet = await refreshProjectAssistantContext({
+    actorUserId: "owner",
+    actorType: "regular",
+    chatId,
+    question: "结合我上传的简历，我的工作项目与课程有什么关系？",
+    activeStepSelection: activeStepSelectionForTask(task),
+    resolved: {
+      projectId,
+      privateStudent500: true,
+      contextEnabled: () => true,
+      packet: null,
+      diagnostic: "no_authorized_content",
+      refreshBeforeProvider: async () => null,
+    },
+    loadState: async () => ({ kind: "ok", state: current }),
+    privateKnowledge: async () => ({
+      excerpts: evidence,
+      preparation: [
+        ...anchors,
+        ...Array.from({ length: 5 }, () => "其他资料".repeat(300)),
+      ],
+      validateBeforeDispatch: async () => true,
+    }),
+  });
+  assert.ok(packet);
+  assert.deepEqual(packet.privatePreparation?.slice(0, 3), anchors);
+  assert.match(packet.documentEvidence[0].excerpt, /curriculum vitae/);
+  assert.ok(
+    new TextEncoder().encode(
+      JSON.stringify({
+        facts: packet.confirmedProjectFacts,
+        excerpts: packet.documentEvidence,
+        preparation: packet.privatePreparation,
+      })
+    ).length <= 10_500
+  );
+  const serialized = JSON.stringify(projectContextRequestPayload(packet));
+  assert.match(serialized, /curriculum vitae/);
+  assert.match(serialized, /Selected task summary/);
+});
+
 test("a mismatched Project cannot load private Finance amounts", async () => {
   const wrong = state();
   wrong.project.id = "project-b";
@@ -1129,4 +1202,153 @@ test("all widget schemas discard browser-supplied Project context fields", async
     assert.equal("project_assistant_context" in parsed, false);
     assert.equal("project_context" in parsed, false);
   }
+});
+
+test("multiple application task withholds unattributed Project-wide context", async () => {
+  const { activeStepSelectionForTask } = await import(
+    "@/lib/workspace/active-step-context"
+  );
+  const current = state();
+  const projectId = "123e4567-e89b-42d3-a456-426614174000";
+  const applicationId = "123e4567-e89b-42d3-a456-426614174002";
+  const otherId = "123e4567-e89b-42d3-a456-426614174003";
+  const chatId = "123e4567-e89b-42d3-a456-426614174010";
+  current.project.id = projectId;
+  current.matters.student500Applications = [
+    studentRecord(applicationId, null),
+    studentRecord(otherId, null),
+  ];
+  const task = buildProjectWorkflowProjection(current).tasks.find(
+    (item) =>
+      item.targetId === applicationId && item.stepKey === "study_evidence_coe"
+  );
+  assert.ok(task);
+  const packet = await refreshProjectAssistantContext({
+    actorUserId: "synthetic-owner",
+    actorType: "regular",
+    chatId,
+    activeStepSelection: activeStepSelectionForTask(task),
+    resolved: {
+      projectId,
+      privateStudent500: true,
+      contextEnabled: () => true,
+      packet: null,
+      diagnostic: "no_authorized_content",
+      refreshBeforeProvider: async () => ({
+        schemaVersion: "phase13.project-context.v1",
+        contextOrigin: "project_chat",
+        projectId,
+        confirmedProjectFacts: [{ value: "OTHER_APPLICATION_SECRET" }] as never,
+        documentEvidence: [],
+      }),
+    },
+    loadState: async () => ({ kind: "ok", state: current }),
+    privateKnowledge: async () => ({
+      projectApplicationCount: 2,
+      preparation: ["Selected task summary | CoE"],
+      excerpts: [],
+      validateBeforeDispatch: async () => true,
+    }),
+  });
+  const providerPayload = JSON.stringify(projectContextRequestPayload(packet));
+  assert.ok(providerPayload.includes("Selected task summary | CoE"));
+  assert.ok(providerPayload.includes(applicationId));
+  assert.ok(!providerPayload.includes(otherId));
+  assert.ok(!providerPayload.includes("OTHER_APPLICATION_SECRET"));
+});
+
+test("server-selected Student task determines normalized private focus and application", async () => {
+  const { activeStepSelectionForTask, resolveStudentTask } = await import(
+    "@/lib/workspace/active-step-context"
+  );
+  const projectId = "123e4567-e89b-42d3-a456-426614174000";
+  const applicationId = "123e4567-e89b-42d3-a456-426614174002";
+  const current = state();
+  current.project.id = projectId;
+  const app = studentRecord(applicationId, null);
+  current.matters.student500Applications = [app];
+  const tasks = buildProjectWorkflowProjection(current).tasks;
+  for (const [index, [step, binding]] of [
+    ["visa_planning", "student500_planning"],
+    ["identity_contact_family", "student500_identity"],
+    ["education_employment_history", "student500_education"],
+  ].entries()) {
+    const task = tasks.find(
+      (t) => t.stepKey === step && t.targetId === applicationId
+    );
+    assert.ok(task, step);
+    const chatId = "123e4567-e89b-42d3-a456-42661417401" + index;
+    const packet = await refreshProjectAssistantContext({
+      actorUserId: "owner",
+      actorType: "regular",
+      chatId,
+      question: "这里需要上传什么？",
+      activeStepSelection: activeStepSelectionForTask(task),
+      resolved: {
+        projectId,
+        privateStudent500: true,
+        contextEnabled: () => true,
+        packet: null,
+        diagnostic: "no_authorized_content",
+        refreshBeforeProvider: async () => null,
+      },
+      loadState: async () => ({ kind: "ok", state: current }),
+      privateKnowledge: async (activeStep) => {
+        const scope = { projectId, chatId, actorUserId: "owner", activeStep };
+        const apps = [
+          {
+            applicationId,
+            revision: app.provenance.revision,
+            status: app.status,
+          },
+        ];
+        const resolved = resolveStudentTask(scope, binding, apps);
+        assert.equal(resolved?.applicationId, applicationId);
+        assert.throws(() =>
+          resolveStudentTask(scope, "student500_package", apps)
+        );
+        assert.throws(() => resolveStudentTask(scope, binding, []));
+        assert.throws(() =>
+          resolveStudentTask(scope, binding, [{ ...apps[0], revision: 99 }])
+        );
+        return {
+          preparation: [
+            "Current conversation focus | " + resolved?.stageKey,
+            "Authorized course from Study",
+          ],
+          excerpts: [],
+          validateBeforeDispatch: async () => true,
+        };
+      },
+    });
+    const payload = projectContextRequestPayload(packet) as {
+      project_context: { private_preparation: string[] };
+      project_assistant_context: { activeStep: { stepKey: string } };
+    };
+    assert.equal(payload.project_assistant_context.activeStep.stepKey, step);
+    assert.deepEqual(payload.project_context.private_preparation, [
+      "Current conversation focus | " + binding,
+      "Authorized course from Study",
+    ]);
+  }
+});
+
+test("Planning progress only requests local information", () => {
+  const current = state();
+  const planning = (missing: string[]) => {
+    current.matters.student500Applications = [
+      {
+        ...studentRecord("visa-only", null, "offshore"),
+        missingInformationCodes: missing,
+      },
+    ];
+    return buildProjectWorkflowProjection(current).tasks.find(
+      (t) => t.stepKey === "visa_planning"
+    )!;
+  };
+  assert.equal(planning(["oshc_evidence"]).progress, "in_progress");
+  assert.equal(
+    planning(["oshc_evidence", "as_of_date"]).progress,
+    "needs_information"
+  );
 });

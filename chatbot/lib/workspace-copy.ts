@@ -1551,7 +1551,7 @@ const zh: WorkspaceCopy = {
     projectNameInvalid: "名称最多 100 个字符，且不能包含换行或控制字符。",
     createDialogTitle: "新建项目",
     createDialogDescription:
-      "这会创建一个空项目容器，用于保存您自己的项目对话。项目文件、共享事实和学习流程尚未开放。",
+      "创建后，请选择项目目标。项目对话会单独保存。",
     createDialogCancel: "取消",
     createDialogConfirm: "创建项目",
     creatingProject: "正在创建项目…",
@@ -3463,7 +3463,7 @@ const en: WorkspaceCopy = {
       "Names are at most 100 characters and must not contain line breaks or control characters.",
     createDialogTitle: "Create Project",
     createDialogDescription:
-      "This creates an empty Project container for your own Project Chats. Project files, shared facts and study workflows are not available yet.",
+      "Choose a goal after creating the Project. Its conversations are saved separately.",
     createDialogCancel: "Cancel",
     createDialogConfirm: "Create Project",
     creatingProject: "Creating Project…",

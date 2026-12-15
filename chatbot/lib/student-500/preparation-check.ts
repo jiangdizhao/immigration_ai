@@ -1,3 +1,4 @@
+import { assessGs } from "./preparation/gs-readiness";
 import { createHash } from "node:crypto";
 import type { Student500WorkspaceStep } from "@/lib/projects/stage-keys";
 import type { ReviewedDocumentField } from "@/lib/project-documents/interpretation";
@@ -12,7 +13,11 @@ import type {
 import { canonicalJson } from "./preparation/contracts";
 import { student500PreparationComparison } from "./preparation-comparison";
 import type { Student500PreparationDetails } from "./preparation-details";
-import { materials } from "./requirement-materials";
+import {
+  materialExamples,
+  materialQuestions,
+  materials,
+} from "./requirement-materials";
 import { parseIeltsOverall } from "./workspace-requirements";
 import type { RequirementParameters } from "./requirement-parameters";
 import baseline from "./requirements-baseline.json";
@@ -60,6 +65,10 @@ function applicability(
   switch (condition) {
     case "always":
       return "applicable";
+    case "exceptions":
+      return c.historyDeclaration === "not_declared"
+        ? "unknown"
+        : yes(c.historyDeclaration === "declared_some");
     case "onshore":
       return c.applicationPlace === "unknown"
         ? "unknown"
@@ -102,7 +111,10 @@ function applicability(
           !!c.currentVisaSubclass &&
           c.currentVisaSubclass !== "500")
         ? "applicable"
-        : d.previousStudentVisa === "no" && c.applicationPlace === "offshore"
+        : d.previousStudentVisa === "no" &&
+            (c.applicationPlace === "offshore" ||
+              (c.applicationPlace === "onshore" &&
+                c.currentVisaSubclass === "500"))
           ? "not_applicable"
           : "unknown";
     default:
@@ -146,6 +158,88 @@ const gaps: Record<string, [Student500WorkspaceStep, string]> = {
     "Record the OSHC arrangement or exception.",
   ],
 };
+export const stepFields: Partial<Record<Student500WorkspaceStep, string[]>> = {
+  student500_planning: [
+    "background",
+    "studyObjective",
+    "visaHistory",
+    "travelHistory",
+  ],
+  student500_identity: [
+    "currentName",
+    "previousNames",
+    "passportCountry",
+    "passportNumber",
+    "passportExpiry",
+    "citizenships",
+    "contactEmail",
+    "contactPhone",
+    "contactAddress",
+    "representative",
+    "dependants",
+    "accompanyingPartners",
+    "accompanyingChildren",
+  ],
+  student500_study: [
+    "provider",
+    "course",
+    "courseCricos",
+    "courseStart",
+    "courseEnd",
+    "studyEvidenceNotes",
+  ],
+  student500_education: [
+    "background",
+    "educationHistory",
+    "employmentHistory",
+    "employmentStatus",
+  ],
+  student500_english: [
+    "englishRoute",
+    "englishTest",
+    "englishScore",
+    "englishDate",
+    "englishExemption",
+    "exemptionVersion",
+    "englishReportedProficiency",
+    "englishPlannedExam",
+  ],
+  student500_finance: [
+    "fundingPath",
+    "availableFunds",
+    "fundsCurrency",
+    "tuitionDueAud",
+    "travelAud",
+    "stayDays",
+    "fundingContributions",
+    "fundingSource",
+    "fundingIntentions",
+    "fundingAnnualIncomeAud",
+    "schoolCostsAud",
+    "sponsor",
+    "financeExplanation",
+    "useStandardFundsBasis",
+    "standardFamilySharesStay",
+  ],
+  student500_other: [
+    "healthCover",
+    "healthCoverStart",
+    "healthCoverEnd",
+    "health",
+    "character",
+  ],
+  student500_gs: [
+    "previousStudentVisa",
+    "gsOtherStatus",
+    "gsUnderstanding",
+    "gsBenefits",
+    "gsFuture",
+    "gsOther",
+    "gsVisaExplanation",
+  ],
+  student500_review: ["personalChecklistReference", "officialRequestReference"],
+};
+
 export function buildPreparationCheck(
   input: Inputs,
   checkedAt: string
@@ -177,10 +271,82 @@ export function buildPreparationCheck(
     context,
     rules.parameters
   );
-  const requirements = requirementBundle.requirements.map((r) => ({
-    id: r.id,
-    applicability: applicability(r.condition, input),
-  }));
+  const requirements: PreparationCheck["requirements"] =
+    requirementBundle.requirements.map((r) => {
+      const applies = applicability(
+        r.id === "exceptions" ? "exceptions" : r.condition,
+        input
+      );
+      const [title, instructions, kind, category] = materials[r.id];
+      const example = materialExamples[r.id];
+      const question =
+        applies === "unknown" ? materialQuestions[r.id] : undefined;
+      const candidates = input.evidence.filter(
+        (e) =>
+          e.requirementIds?.includes(r.id) ||
+          (!e.requirementIds?.length && e.category === category)
+      );
+      const evidenceState =
+        applies === "not_applicable"
+          ? "not_applicable"
+          : candidates.some(
+                (e) =>
+                  e.requirementIds?.includes(r.id) &&
+                  e.authorization.startsWith("available:") &&
+                  !e.authorization.endsWith(":no-ai-grant")
+              )
+            ? "provided"
+            : candidates.some(
+                  (e) =>
+                    e.uploadState === "scanning" ||
+                    ["queued", "processing", "pending"].includes(
+                      e.verificationState ?? ""
+                    )
+                )
+              ? "processing"
+              : candidates.some((e) => e.authorization.endsWith(":no-ai-grant"))
+                ? "no_ai"
+                : candidates.some(
+                      (e) =>
+                        e.authorization.startsWith("available:") &&
+                        !["unavailable", "failed"].includes(
+                          e.verificationState ?? ""
+                        )
+                    )
+                  ? "linked"
+                  : candidates.length ||
+                      (category && input.documentCatalogAvailable === false)
+                    ? "unavailable"
+                    : "none";
+      const guidance = [
+        title,
+        kind,
+        applies,
+        question?.[0] ??
+          (applies === "applicable" ? (example?.[0] ?? instructions) : ""),
+        category || candidates.length ? "Evidence: " + evidenceState : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      return {
+        id: r.id,
+        step: r.step,
+        applicability: applies,
+        example,
+        question,
+        evidenceState,
+        guidance,
+      };
+    });
+  if (context.dependants === "none" && !d.dependants?.trim())
+    add(
+      "family_declaration",
+      "student500_identity",
+      "missing",
+      "Family declaration",
+      "Record non-accompanying family or confirm none.",
+      ["dependants"]
+    );
   for (const code of comparison.detailGaps) {
     const gap = gaps[code];
     if (
@@ -458,6 +624,18 @@ export function buildPreparationCheck(
     )
       continue;
     if (!linked.length) {
+      if (requirement.evidenceState !== "none") {
+        const action = {
+          unavailable: "Check file access or verification availability.",
+          processing: "Wait for processing.",
+          no_ai: "Review manually or authorize AI checking.",
+          linked: "Confirm the linked file is relevant.",
+          provided: "Review the original.",
+          not_applicable: "",
+        }[requirement.evidenceState];
+        add("document_" + requirement.id, rule.step, "review", title, action);
+        continue;
+      }
       add(
         "document_" + requirement.id,
         rule.step,
@@ -467,9 +645,10 @@ export function buildPreparationCheck(
         title,
         input.documentCatalogAvailable === false
           ? "Originals are unavailable for verification. Review document access."
-          : kind === "ordinary"
-            ? "Link an available original or record the applicable alternative."
-            : "Check the individual evidence requirement and exact supporting version."
+          : (requirement.example?.[0] ??
+              (kind === "ordinary"
+                ? "Link an available original or record the applicable alternative."
+                : "Check the individual evidence requirement and exact supporting version."))
       );
       continue;
     }
@@ -857,82 +1036,6 @@ export function buildPreparationCheck(
       "Review the applicable official sources before lodgement."
     );
   }
-  const stepFields: Partial<Record<Student500WorkspaceStep, string[]>> = {
-    student500_planning: [
-      "background",
-      "studyObjective",
-      "visaHistory",
-      "travelHistory",
-    ],
-    student500_identity: [
-      "currentName",
-      "previousNames",
-      "passportCountry",
-      "passportNumber",
-      "passportExpiry",
-      "citizenships",
-      "contactEmail",
-      "contactPhone",
-      "contactAddress",
-      "representative",
-      "dependants",
-      "accompanyingPartners",
-      "accompanyingChildren",
-    ],
-    student500_study: [
-      "provider",
-      "course",
-      "courseCricos",
-      "courseStart",
-      "courseEnd",
-      "studyEvidenceNotes",
-    ],
-    student500_education: [
-      "background",
-      "educationHistory",
-      "employmentHistory",
-      "employmentStatus",
-    ],
-    student500_english: [
-      "englishRoute",
-      "englishTest",
-      "englishScore",
-      "englishDate",
-      "englishExemption",
-      "exemptionVersion",
-      "englishReportedProficiency",
-      "englishPlannedExam",
-    ],
-    student500_finance: [
-      "fundingPath",
-      "availableFunds",
-      "fundsCurrency",
-      "tuitionDueAud",
-      "travelAud",
-      "stayDays",
-      "fundingContributions",
-      "fundingSource",
-      "fundingIntentions",
-      "fundingAnnualIncomeAud",
-      "schoolCostsAud",
-      "sponsor",
-      "financeExplanation",
-      "useStandardFundsBasis",
-      "standardFamilySharesStay",
-    ],
-    student500_other: [
-      "healthCover",
-      "healthCoverStart",
-      "healthCoverEnd",
-      "health",
-      "character",
-    ],
-    student500_gs: ["previousStudentVisa"],
-    student500_review: [
-      "personalChecklistReference",
-      "officialRequestReference",
-    ],
-  };
   const evidenceCategoriesByStep: Partial<
     Record<Student500WorkspaceStep, string[]>
   > = {
@@ -987,6 +1090,12 @@ export function buildPreparationCheck(
     canonicalJson(a).localeCompare(canonicalJson(b))
   );
   return {
+    gsReadiness: assessGs(
+      d,
+      applicability("prior_visa", input),
+      findings,
+      positiveChecks
+    ),
     parameters: rules.parameters,
     comparison,
     identity: inputDigest({ ...input, evidence }),

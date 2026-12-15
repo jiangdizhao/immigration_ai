@@ -69,6 +69,9 @@ export type ProjectContextPacket = {
   omittedFacts?: number;
   privateStudent500?: boolean;
   privatePreparation?: string[];
+  /** Server-only. Never included in projectContextRequestPayload. */
+  student500Snapshot?: import("./student500-source-snapshot").Student500SourceSnapshot;
+  student500SingleApplication?: boolean;
   privateSourcesLimited?: boolean;
 };
 

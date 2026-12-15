@@ -10,13 +10,20 @@ import {
 } from "@/lib/project-documents/configured-runtime";
 import { combineEvidence, matchingRequirements } from "./automatic-evidence";
 import { automaticEvidence } from "./automatic-evidence-runtime";
+import { scopeDocumentVersions } from "./document-version-scope";
 import type { PreparationCheck } from "./optimization-contracts";
 import { student500PreparationDetailsForOwner } from "./postgres-repository";
 import { student500PreparationService } from "./preparation/runtime";
 import { buildPreparationCheck } from "./preparation-check";
 import { currentPublicRules } from "./public-rules";
 
-type Scope = { actorUserId: string; projectId: string; applicationId: string };
+type Scope = {
+  actorUserId: string;
+  projectId: string;
+  applicationId: string;
+  /** Optional server-derived exact versions for a narrower provider projection. */
+  allowedDocumentVersionIds?: readonly string[];
+};
 export async function currentPreparationCheck(scope: Scope) {
   const project = await projectFoundationRepository.authorizeProjectRead(scope);
   const saved = await student500PreparationDetailsForOwner(scope);
@@ -50,7 +57,11 @@ export async function currentPreparationCheck(scope: Scope) {
             .catch(() => []) ?? [])
         : [],
     ]);
-  const bound = combineEvidence(details, automatic);
+  const bound = scopeDocumentVersions(
+    combineEvidence(details, automatic),
+    scope.allowedDocumentVersionIds,
+    (entry) => entry.versionId
+  );
   const evidence = await Promise.all(
     bound.map(async (e) => {
       const m = metadata.find(
@@ -113,8 +124,10 @@ export async function currentPreparationCheck(scope: Scope) {
       details,
       evidence,
       documentCatalogAvailable: documentsAllowed,
-      documentFields: documentFields.filter(
-        (f) => f.suggestionStatus === "supported"
+      documentFields: scopeDocumentVersions(
+        documentFields.filter((f) => f.suggestionStatus === "supported"),
+        scope.allowedDocumentVersionIds,
+        (f) => f.document.versionId
       ),
       rules,
       gsWords:

@@ -526,6 +526,7 @@ export function createConversationTurnService(deps: {
     userMessageId?: string | null;
     assistantMode?: string | null;
     courseRequestIdentity?: string;
+    studentTaskIdentity?: readonly string[];
   }): Promise<BeginTurnResult> {
     if (!CLIENT_TURN_ID_PATTERN.test(input.clientTurnId)) {
       throw new ConversationTurnInputError();
@@ -537,13 +538,20 @@ export function createConversationTurnService(deps: {
       input.userMessageId ??
       deterministicMessageId(`user:${input.chatId}:${input.clientTurnId}`);
     const requestHash = requestHashForQuestion(
-      input.courseRequestIdentity
+      input.studentTaskIdentity
         ? JSON.stringify([
-            "catalogue-course-turn-v1",
+            "student-task-v1",
+            input.studentTaskIdentity,
             input.question,
             input.courseRequestIdentity,
           ])
-        : input.question
+        : input.courseRequestIdentity
+          ? JSON.stringify([
+              "catalogue-course-turn-v1",
+              input.question,
+              input.courseRequestIdentity,
+            ])
+          : input.question
     );
     const base = {
       clientTurnId: input.clientTurnId,

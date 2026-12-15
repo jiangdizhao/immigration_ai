@@ -1,3 +1,57 @@
+## Student 500 conversation memory R4 · 15 December 2026
+
+**CROSS_TASK_MEMORY_READY_FOR_OWNER_RETEST · LIVE_PRODUCTION_NO_GO**. The completed R4 candidate uses server-paired version-2 history and revalidates exact source permissions in all three private modes. The 28-turn synthetic route and provider-input run passed, including fresh connections, indirect revocation, supersession, withdrawal, reused Chats across applications and legacy exclusion. Original CV replay passed. Focused checks passed 120 TypeScript and 19 Python tests, with 96/96 pages built and 49 unchanged baseline diagnostics. Synthetic fixtures were cleaned. No paid calls or deployment. Live response quality awaits separate owner retesting. See the [final R4 evidence](../../STUDENT500_CONVERSATION_MEMORY_CLOSURE_R4_REPORT.md#final-r4-offline-acceptance).
+
+---
+
+## Student 500 cross-task memory repair R3 · 15 December 2026
+
+**CROSS_TASK_MEMORY_PARTIALLY_IMPLEMENTED · LIVE_PRODUCTION_NO_GO.** Private widget requests now withhold unproven browser history, multi-application provider checks filter exact bound document versions, and unattributed Project-wide facts/indexes are withheld. A server-derived partial assistant provenance marker is explicitly ineligible for recall. The recovered synthetic CV still reaches actual Fast provider input; the isolated frontend build passed. Same-chat continuity is temporarily reduced, new cross-task conversation recall is not implemented, and complete application/authorization isolation is not demonstrated. See [R3 report](../../STUDENT500_CROSS_TASK_MEMORY_REPAIR_R3_REPORT.md). No paid calls, DB writes, migrations, Git integration or deployment.
+
+---
+
+## Student 500 cross-task memory repair R2 · 15 December 2026
+
+**CROSS_TASK_MEMORY_PARTIALLY_IMPLEMENTED · LIVE_PRODUCTION_NO_GO.** Bounded multilingual search and relevance-aware private context selection now bring the recovered synthetic CV and a finance example into the actual Fast provider input while retaining the selected-task anchor. Exact-version document retrieval is limited to saved application bindings for multi-application Projects, and uses existing preparation associations only in a single-application Project. No paid calls. Legacy assistant conversation recall is not implemented; existing Project-scoped shared checks/facts and reused current-chat history still need application and evidence-provenance isolation. Do not treat this as owner-retest ready. See [R2 report](../../STUDENT500_CROSS_TASK_MEMORY_REPAIR_R2_REPORT.md) for evidence, validation, limitations and next work. No database writes, migration, deployment or Git integration.
+
+---
+
+## Student 500 cross-task memory investigation · 15 December 2026
+
+**CROSS_TASK_MEMORY_NOT_READY · LIVE_PRODUCTION_NO_GO.** No product implementation was made. The historical CoE prompt lacked relevant CV excerpts after a Chinese-to-English lexical match failure and bounded selection. The same retrieval weakness can affect other document types. Project-level automatic document association and legacy task Chats lack established per-application provenance. Broadening retrieval without resolving those boundaries risks cross-application disclosure. The exact historical trimming stage remains unproven. See [the investigation report](../../STUDENT500_CROSS_TASK_MEMORY_REPAIR_REPORT.md) for the offline multilingual comparison, safe-scope limitation, A–H status and possible bounded approaches. No paid calls, database writes, migration, commit or deployment. The prior 43-path candidate, protected owner edits and index remain intact.
+
+---
+
+## Student 500 commercial usability · Task 4 · 15 December 2026
+
+**READY_FOR_OWNER_AND_LAWYER_RETEST · LIVE_PRODUCTION_NO_GO**. Local, uncommitted on `phase16-student500-end-to-end-agent` at `177cec0ea6b668ad0bfcab69afa7dc5560150619`. [Final report](/home/rico/STUDENT500_COMMERCIAL_USABILITY_TASK4_FINAL.md). Owner and lawyer acceptance remain open.
+
+The server prioritizes selected-step facts and gaps. Fast remains Luna. Only reviewed GS moved to Luna, with a single conditional bilingual draft or section-specific information request and validation before initial draft creation. Authorized evidence changes now refresh the matching journey. Offline review → correction → review passed, without a live document rerun. 51 frontend and 4 selected backend tests passed, zero skipped, 9 deselected. One isolated candidate build passed 96/96. The 49 existing working-tree TypeScript diagnostics and earlier unrelated failure remain recorded below.
+
+Six approved synthetic requests on the verified isolated product-test environment through 0064. Planning separated the global OSHC issue but still mentioned it in both replies. Education used Alex’s history. Four- and five-question GS cases passed. Version 2 survived UI reload and DOCX/PDF comparison. Irrelevant confirmed plans produced question 3 guidance and no draft. Watch scope drift, bracketed references and translation quality in retesting. No retries, migrations, ordinary legal DB, AWS operations, publication or production authorization. Stop for owner review.
+
+---
+
+## Student 500 commercial usability · Task 2 · 15 December 2026
+
+**COMMERCIAL_USABILITY_NO_GO · LIVE_PRODUCTION_NO_GO**. One authenticated synthetic Project on `phase16-student500-end-to-end-agent` at `177cec0ea6b668ad0bfcab69afa7dc5560150619`. The owner approved 0064 on the isolated product-test database only and up to 28 synthetic requests. Migration verified through 0064 with unchanged historical row digests at migration. Ten task bindings persisted. No ordinary legal DB or AWS change.
+
+One correction round addressed local document readiness, concurrent check reads, Project wording, task focus and GS gating. Planning still led with insurance despite the correct task input. The English score conflict was actionable in the workspace while the rail stayed amber. The only GS call returned Chinese in both fields and omitted one section. HTTP 422 kept it out of the editor. Downloads contained no generated answers. No manual replacement or regeneration.
+
+10 provider requests, 33 focused tests passed plus an offline minor and visa-history check, corrected build 96/96. Task 1 baseline failures remain recorded below. No second correction, deployment or acceptance sign-off. Owner decision pending. [Task 2 report](/home/rico/STUDENT500_COMMERCIAL_USABILITY_TASK2_ACCEPTANCE.md)
+
+---
+
+## Student 500 commercial usability · Task 1 · 15 December 2026
+
+Local candidate on `phase16-student500-end-to-end-agent` at `177cec0ea6b668ad0bfcab69afa7dc5560150619`. Ten task Chats use the existing binding mechanism. Server-selected task context, conditional material guidance, a saved-information GS gate with bilingual drafting and optional session-scoped upload choices are connected. See D-P16-005.
+
+The isolated HEAD plus candidate production build passed. Focused offline results were 141 passes, one route-import failure reproduced at HEAD and zero skips. The working checkout retains 49 baseline TypeScript diagnostics. No paid or live acceptance run. Generation quality and broad semantic relevance of self-confirmed prose need independent customer testing. Before opening Identity or Education Chats against PostgreSQL, obtain explicit migration authorization and verify the isolated target and ledger for 0064. No database or AWS changes. Preserve the 57 owner changes and index. `LIVE_PRODUCTION_NO_GO`.
+
+[Implementation report](/home/rico/STUDENT500_COMMERCIAL_USABILITY_TASK1_2026_12_15.md)
+
+---
+
 ## Student 500 workspace simplification · local candidate · 15 December 2026
 
 All ten steps use more compact requirement cards, grouped document fields and expandable supporting details. An offline synthetic browser fixture covered English, finance and conflict displays in both languages; it does not replace an authenticated customer journey. See /home/rico/STUDENT500_OPTIMIZATION_2026_12_14.md for evidence and limits. No deployment or migration; `LIVE_PRODUCTION_NO_GO` remains.
